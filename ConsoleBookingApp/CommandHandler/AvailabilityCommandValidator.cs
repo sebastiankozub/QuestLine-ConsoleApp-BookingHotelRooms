@@ -26,7 +26,7 @@ public class AvailabilityCommandValidator
         {
             from = to = DateOnly.TryParseExact(date, "yyyyMMdd", out var dateOnly) ? dateOnly : throw new AvailabilityCommandHandlerParseException();
         }
-        if (date.Length >= 17)
+        else if (date.Length >= 17)
         {
             var dateRange = date.Split('-').Select(x => x.Trim()).ToArray();
 
