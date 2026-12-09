@@ -35,10 +35,12 @@ internal class NotResolvedCommandLineProcessorResult : CommandLineProcessorResul
 internal class HelpCommandLineProcessorResult : CommandLineProcessorResult   // TODO add aliases
 {
     private readonly Dictionary<string, IOldCommandHandler> _commandLineHandlers;
+    private readonly IEnumerable<string> _handlerNames;
 
-    public HelpCommandLineProcessorResult(Dictionary<string, IOldCommandHandler> commandLineHandler)
+    public HelpCommandLineProcessorResult(Dictionary<string, IOldCommandHandler> commandLineHandler, IEnumerable<string> handlerNames)
     {
         _commandLineHandlers = commandLineHandler;
+        _handlerNames = handlerNames;
 
         Success = true;
         Result = BuildHelpInfo();
@@ -52,6 +54,9 @@ internal class HelpCommandLineProcessorResult : CommandLineProcessorResult   // 
 
         foreach (var handler in _commandLineHandlers)
             sb.AppendLine($"{handler.Value.DefaultCommandName}()");
+
+        foreach (var handlerName in _handlerNames.Where(n => !_commandLineHandlers.ContainsKey(n)).Order())
+            sb.AppendLine($"{handlerName}()");
 
         sb.AppendLine("Help()");
         sb.AppendLine("Exit()");

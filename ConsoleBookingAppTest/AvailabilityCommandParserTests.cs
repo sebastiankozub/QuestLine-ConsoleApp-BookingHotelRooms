@@ -1,36 +1,54 @@
-﻿//using BookingData.Model;
-//using ConsoleBookingApp.OldCommandHandler;
+﻿using ConsoleBookingApp.CommandHandler;
 
-//[TestFixture]
-//public class AvailabilityCommandValidatorTests
-//{
-//    [Test]
-//    public void Validate_ValidInput_ReturnsTrue(string hotelId, (DateOnly from, DateOnly to) availabilityPerdiod, string roomType)
-//    {
-//        // Arrange
-//        //string hotelId = "ABC";
-//        //var availabilityPeriod = (new DateOnly(2022, 1, 1), new DateOnly(2022, 1, 5));
-//        //string roomType = "Standard";
+namespace ConsoleBookingAppTest;
 
-//        // Act
-//        bool result = SearchCommandValidator.Validate(hotelId, availabilityPeriod, roomType);
+public class AvailabilityCommandParserTests
+{
+    [TestCaseSource(nameof(ParserTestPositiveCases))]
+    public (string hotelId, (DateOnly from, DateOnly to) availabitlityPeriod, string roomType)
+    Parse_Returns_ParsedValues(string[] parameters)
+    {
+        return AvailabilityCommandValidator.Parse(parameters);
+    }
 
-//        // Assert
-//        Assert.IsTrue(result);
-//    }
+    [TestCaseSource(nameof(ParserTestNegativeCases))]
+    public void Parse_Throws_AvailabilityCommandHandlerParseException(string[] parameters)
+    {
+        Assert.That(() => AvailabilityCommandValidator.Parse(parameters),
+            Throws.Exception.TypeOf<AvailabilityCommandHandlerParseException>());
+    }
 
-//    [Test]
-//    public void Parse_ValidParameters_ReturnsParsedValues(string[] parameters)
-//    {
-//        // Arrange
-//        //string[] parameters = { "ABC", "3", "Standard" };
+    private static IEnumerable<TestCaseData> ParserTestPositiveCases()
+    {
+        yield return new TestCaseData(arg: new[] { "H1", "20270115", "SGL" })
+            .Returns(("H1", (new DateOnly(2027, 1, 15), new DateOnly(2027, 1, 15)), "SGL"))
+            .SetName("Single date - from and to are the same day");
 
-//        // Act
-//        var result = SearchCommandValidator.Parse(parameters);
+        yield return new TestCaseData(arg: new[] { "H1", "20240901", "DBL" })
+            .Returns(("H1", (new DateOnly(2024, 9, 1), new DateOnly(2024, 9, 1)), "DBL"))
+            .SetName("Single date in the past - historical lookup allowed");
 
-//        // Assert
-//        Assert.AreEqual("ABC", result.hotelId);
-//        Assert.AreEqual((new DateOnly(2022, 1, 2), new DateOnly(2022, 1, 4)), result.availabitlityPeriod);
-//        Assert.AreEqual("Standard", result.roomType);
-//    }
-//}
+        yield return new TestCaseData(arg: new[] { "H1", "20270101-20270105", "DBL" })
+            .Returns(("H1", (new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 5)), "DBL"))
+            .SetName("Date range");
+
+        yield return new TestCaseData(arg: new[] { "H1", "20270101 - 20270105", "DBL" })
+            .Returns(("H1", (new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 5)), "DBL"))
+            .SetName("Date range with spaces around dash");
+
+        yield return new TestCaseData(arg: new[] { "H1", "20270105-20270101", "DBL" })
+            .Returns(("H1", (new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 5)), "DBL"))
+            .SetName("Reversed date range is swapped");
+    }
+
+    private static IEnumerable<TestCaseData> ParserTestNegativeCases()
+    {
+        yield return new TestCaseData(arg: new[] { "H1", "20271340", "SGL" }).SetName("Single date - invalid month and day");
+        yield return new TestCaseData(arg: new[] { "H1", "2027011", "SGL" }).SetName("Single date - too short");
+        yield return new TestCaseData(arg: new[] { "H1", "202701151", "SGL" }).SetName("Single date - too long");
+        yield return new TestCaseData(arg: new[] { "H1", "20270101-2027010", "SGL" }).SetName("Range - second date too short");
+        yield return new TestCaseData(arg: new[] { "H1", "20270101-20270105-20270110", "SGL" }).SetName("Range - three dates");
+        yield return new TestCaseData(arg: new[] { "H1", "20270115" }).SetName("Missing room type");
+        yield return new TestCaseData(arg: new[] { "H1", "", "SGL" }).SetName("Empty date");
+    }
+}

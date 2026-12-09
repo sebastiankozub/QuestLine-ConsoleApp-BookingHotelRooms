@@ -49,11 +49,12 @@ internal class CommandLineProcessor
         if (string.IsNullOrEmpty(commandLine))
             return new ExitCommandLineProcessorResult(givenCommand, _closeApplicationAction); 
 
-        if (givenCommand == null)        
-            return new InvalidFormatCommandLineProcessorResult(_helpCommand);        
+        // LineCommandParser signals a malformed line with an empty command name
+        if (string.IsNullOrEmpty(givenCommand))
+            return new InvalidFormatCommandLineProcessorResult(_helpCommand);
 
-        if (givenCommand == _helpCommand)        
-            return new HelpCommandLineProcessorResult(_oldCommandLineHandlers);
+        if (givenCommand == _helpCommand)
+            return new HelpCommandLineProcessorResult(_oldCommandLineHandlers, _newHandlerDefaultNames.Keys);
         
         if (givenCommand == _exitCommand)        
             return new ExitCommandLineProcessorResult(givenCommand, _closeApplicationAction);
@@ -76,7 +77,8 @@ internal class CommandLineProcessor
         }
 
         // SERVICE NEW HANDLER
-        var defaultHandlerName = _newHandlerDefaultNames[givenCommand];   // can throw exception when key found - will change into alias resolver
+        if (!_newHandlerDefaultNames.TryGetValue(givenCommand, out var defaultHandlerName))  // TODO replace with alias resolver
+            return new NotResolvedCommandLineProcessorResult(commandLine);
 
         using var scope = _serviceProvider.CreateScope();
 
@@ -85,6 +87,17 @@ internal class CommandLineProcessor
         if (handler != null)
         {
             var handlerResult = await handler.HandleAsync(givenParameters);
+
+            if (handlerResult is ExceptionHandlerResult exceptionHandlerResult)
+            {
+                return new CommandLineProcessorResult
+                {
+                    Message = exceptionHandlerResult.Message,
+                    Success = false,
+                    ExceptionMessage = exceptionHandlerResult.ExceptionMessage,
+                    PostProcess = null
+                };
+            }
 
             if (handlerResult is CommandHandlerResult commandHandlerResult)
             {
@@ -116,7 +129,15 @@ internal class CommandLineProcessor
                     PostProcess = null
                 };
             }
-        }   
+
+            // any other IHandlerResult implementation - the handler was found, so do not report "not found"
+            return new CommandLineProcessorResult
+            {
+                Message = handlerResult.Message,
+                Success = handlerResult.Success,
+                PostProcess = null
+            };
+        }
 
         return new NotResolvedCommandLineProcessorResult(commandLine);        
     }
