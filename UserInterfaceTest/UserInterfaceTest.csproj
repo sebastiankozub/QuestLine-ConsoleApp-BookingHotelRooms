@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ConsoleBookingApp\ConsoleBookingApp.csproj" />
+    <ProjectReference Include="..\QuickConsole.Abstractions\QuickConsole.Abstractions.csproj" />
   </ItemGroup>
 
   <ItemGroup>

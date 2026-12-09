@@ -65,7 +65,7 @@ public class RoomAvailabilityServiceTests
         _mockDataContext.SetupGet(x => x.Hotels).Returns(hotels);
 
         // Act
-        var result = await _roomAvailabilityService.GetRoomAvailabilityByRoomType(hotelId, availabilityPeriod, roomType, aggregated);
+        var result = (await _roomAvailabilityService.GetRoomAvailabilityByRoomType(hotelId, availabilityPeriod, roomType, aggregated)).Value;
 
         // Assert
         Assert.That(result, Is.Not.Null);
@@ -131,7 +131,7 @@ public class RoomAvailabilityServiceTests
         _mockDataContext.SetupGet(x => x.Hotels).Returns(hotels);
 
         // Act
-        var result = await _roomAvailabilityService.GetRoomAvailabilityByRoomType(hotelId, availabilityPeriod, roomType, aggregated);
+        var result = (await _roomAvailabilityService.GetRoomAvailabilityByRoomType(hotelId, availabilityPeriod, roomType, aggregated)).Value;
 
         // Assert
         Assert.That(result, Is.Not.Null);
@@ -151,5 +151,42 @@ public class RoomAvailabilityServiceTests
         //CollectionAssert.AreEquivalent(expectedAvailability, result.ToList()); 
         CollectionAssert.AreEqual(expectedAvailability, result.ToList());
     }
-}
 
+    [Test]
+    public async Task GetRoomAvailabilityByRoomType_UnknownHotel_ReturnsNotFoundFailure()
+    {
+        _mockDataContext.SetupGet(x => x.Bookings).Returns(new List<Booking>());
+        _mockDataContext.SetupGet(x => x.Hotels).Returns(new List<Hotel>());
+
+        var result = await _roomAvailabilityService.GetRoomAvailabilityByRoomType(
+            "nope", (new DateOnly(2022, 1, 1), new DateOnly(2022, 1, 2)), "Standard");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsFailure, Is.True);
+            Assert.That(result.Error.Code, Is.EqualTo(QuickConsole.Abstractions.Error.NotFoundCode));
+            Assert.That(result.Error.Message, Does.Contain("nope"));
+        });
+    }
+
+    [Test]
+    public async Task GetRoomAvailabilityByRoomType_RoomTypeNotOffered_ReturnsNotFoundFailure()
+    {
+        var hotels = new List<Hotel>
+        {
+            new () { Id = "123", Name = "California", Rooms = [ new() { RoomId = "100", RoomType = "Standard" } ], RoomTypes = [] }
+        };
+        _mockDataContext.SetupGet(x => x.Bookings).Returns(new List<Booking>());
+        _mockDataContext.SetupGet(x => x.Hotels).Returns(hotels);
+
+        var result = await _roomAvailabilityService.GetRoomAvailabilityByRoomType(
+            "123", (new DateOnly(2022, 1, 1), new DateOnly(2022, 1, 2)), "Deluxe");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsFailure, Is.True);
+            Assert.That(result.Error.Code, Is.EqualTo(QuickConsole.Abstractions.Error.NotFoundCode));
+            Assert.That(result.Error.Message, Does.Contain("Deluxe"));
+        });
+    }
+}

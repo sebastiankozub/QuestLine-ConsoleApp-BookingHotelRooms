@@ -1,5 +1,6 @@
 using BookingData.Model;
 using ConsoleBookingApp.CommandHandler;
+using QuickConsole.Abstractions;
 
 namespace ConsoleBookingAppTest;
 
@@ -11,14 +12,20 @@ public class SearchCommandParserTests
     public (string hotelId, (DateOnly from, DateOnly to) availabitlityPeriod, string roomType) 
     Parse_Returns_ParsedValues(string[] parameters)
     {
-        return SearchCommandValidator.Parse(parameters);
+        return SearchCommandValidator.Parse(parameters).Value;
     }
 
     [TestCaseSource(nameof(ParserTestNegativeCases))]
-    public void Parse_Throws_SearchCommandHandlerParseException(string[] parameters)
+    public void Parse_Fails_WithParseError(string[] parameters)
     {
-        Assert.That(() => SearchCommandValidator.Parse(parameters),
-            Throws.Exception.TypeOf<SearchCommandHandlerParseException>());
+        var result = SearchCommandValidator.Parse(parameters);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsFailure, Is.True);
+            Assert.That(result.Error.Code, Is.EqualTo(Error.ParseCode));
+            Assert.That(result.Error.Message, Is.Not.Empty);
+        });
     }
 
     //public static object[] DivideCases =
@@ -72,19 +79,19 @@ public class SearchCommandParserTests
         var testCaseDaysAsString = testCaseDays.Select(d => d.ToString()).ToArray();
 
         string[][] p1 = [[" A B ", testCaseDaysAsString[0], "Standard "]];
-        yield return new TestCaseData(p1).SetName("Parse_Throws_SearchCommandHandlerParseException1");
+        yield return new TestCaseData(p1).SetName("Parse_Fails_WithParseError1");
 
         string[][] p2 = [["D E", testCaseDaysAsString[1], "Deluxe"]];
-        yield return new TestCaseData(p2).SetName("Parse_Throws_SearchCommandHandlerParseException2");
+        yield return new TestCaseData(p2).SetName("Parse_Fails_WithParseError2");
 
         string[][] p3 = [["G666HI", testCaseDaysAsString[2], "Standard"]];
-        yield return new TestCaseData(p3).SetName("Parse_Throws_SearchCommandHandlerParseException3");
+        yield return new TestCaseData(p3).SetName("Parse_Fails_WithParseError3");
 
         string[][] p4 = [["101   0101    010", testCaseDaysAsString[3], " S Standard"]];
-        yield return new TestCaseData(p4).SetName("Parse_Throws_SearchCommandHandlerParseException4");
+        yield return new TestCaseData(p4).SetName("Parse_Fails_WithParseError4");
 
         string[][] p5 = [[" AB ", testCaseDaysAsString[4], "Sta         ndard"]];
-        yield return new TestCaseData(p5).SetName("Parse_Throws_SearchCommandHandlerParseException5");
+        yield return new TestCaseData(p5).SetName("Parse_Fails_WithParseError5");
     }
 }
 

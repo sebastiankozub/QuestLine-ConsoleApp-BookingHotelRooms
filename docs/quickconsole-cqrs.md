@@ -57,6 +57,10 @@ type, and caches that lookup per type. That's about 50 lines. MediatR moved to a
 
 ## 2. Report outcomes as values, not exceptions
 
+> **Status:** implemented in `QuickConsole.Abstractions` (`Error`, `Result`, `Result<T>`, `Unit`) and used by
+> the handler base classes, the booking validators and `RoomAvailabilityService`. The typed `ICommand`/
+> `IQuery` contracts and dispatcher from section 1 are not built yet.
+
 Exceptions are for unexpected faults (bugs, I/O failures). Expected outcomes such as a validation
 failure, "hotel not found" or "no rooms free" are returned as a `Result`:
 

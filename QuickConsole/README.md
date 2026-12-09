@@ -26,10 +26,10 @@ prints the result.
    └─ QueryHandler<T>     → QueryHandlerResult   { string[] ResultData }
         │
         ▼  template method inside the base class
-   BuildParametersForHandleInternal(string[])   parse/validate raw args
-   HandleInternalAsync(parameters)  → T         call your services
-   BuildResultFrom(T)               → result    format output
-   (any exception → ExceptionHandlerResult)
+   BuildParametersForHandleInternal(string[])   → Result<parameters>   parse/validate raw args
+   HandleInternalAsync(parameters)              → Result<T>            call your services
+   BuildResultFrom(T)                           → result               format output
+   (a failed Result → FailureHandlerResult; an unexpected exception → Error.Unexpected)
 ```
 
 Key design ideas:
@@ -44,8 +44,10 @@ Key design ideas:
   To add a command, you add a class.
 * **Per-command DI scope.** Every command runs in its own `IServiceScope`, so scoped services
   (DbContext-like objects, unit of work) behave the way they would in ASP.NET.
-* **Exceptions become results.** The handler base classes catch exceptions and return an
-  `ExceptionHandlerResult`, so a failing command doesn't crash the REPL.
+* **Failures are values.** Expected failures (bad input, unknown hotel) are returned as a failed
+  `Result` / `Result<T>` from `QuickConsole.Abstractions`, carrying an `Error(Code, Message)`. The
+  handler base classes catch only unexpected exceptions and turn them into an `Unexpected` error, so
+  a failing command never crashes the REPL.
 * **Configuration through the options pattern.** The prompt and the built-in command aliases come from
   the `UserInterface` section and are validated with DataAnnotations.
 
@@ -100,23 +102,27 @@ await provider.RunQuickConsole();                           // blocks in the REP
 
 ### 2.4 Write a query
 
+Reference `QuickConsole.Abstractions` (it holds `Result`, `Result<T>`, `Error` and `Unit`; it has no
+console dependencies, so your service layer can use it too).
+
 ```csharp
 public class ListOrdersQuery(IOrderService orders)
     : QueryHandler<IReadOnlyList<Order>>("ListOrders")        // name the user types
 {
-    protected override Task<Dictionary<string, IEnumerable<object>>> BuildParametersForHandleInternal(string[] p)
+    protected override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] p)
     {
         if (p.Length != 1 || string.IsNullOrWhiteSpace(p[0]))
-            throw new ArgumentException("Usage: ListOrders(customerId)");
+            return Task.FromResult(Result.Failure<Dictionary<string, IEnumerable<object>>>(
+                Error.Parse("Usage: ListOrders(customerId)")));
 
-        return Task.FromResult(new Dictionary<string, IEnumerable<object>>
+        return Task.FromResult(Result.Success(new Dictionary<string, IEnumerable<object>>
         {
             ["customerId"] = [p[0]]
-        });
+        }));
     }
 
-    protected override async Task<IReadOnlyList<Order>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> p)
-        => await orders.GetByCustomerAsync((string)p["customerId"].First());
+    protected override async Task<Result<IReadOnlyList<Order>>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> p)
+        => await orders.GetByCustomerAsync((string)p["customerId"].First());   // service returns a Result
 
     public override IHandlerResult BuildResultFrom(IReadOnlyList<Order> result)
         => new QueryHandlerResult { ResultData = result.Select(o => $"{o.Id}  {o.Total:C}").ToArray() };
@@ -127,18 +133,24 @@ public class ListOrdersQuery(IOrderService orders)
 
 ```csharp
 public class CancelOrderCommand(IOrderService orders)
-    : CommandHandler<bool>("CancelOrder")                   // T must be a struct (current limitation)
+    : CommandHandler<Unit>("CancelOrder")                   // Unit = nothing to return
 {
-    protected override Task<Dictionary<string, IEnumerable<object>>> BuildParametersForHandleInternal(string[] p)
-        => Task.FromResult(new Dictionary<string, IEnumerable<object>> { ["id"] = [int.Parse(p[0])] });
+    protected override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] p)
+        => Task.FromResult(int.TryParse(p.FirstOrDefault(), out var id)
+            ? Result.Success(new Dictionary<string, IEnumerable<object>> { ["id"] = [id] })
+            : Result.Failure<Dictionary<string, IEnumerable<object>>>(Error.Parse("Usage: CancelOrder(orderId)")));
 
-    protected override Task<bool> HandleInternalAsync(Dictionary<string, IEnumerable<object>> p)
-        => orders.CancelAsync((int)p["id"].First());
+    protected override async Task<Result<Unit>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> p)
+        => await orders.CancelAsync((int)p["id"].First())      // returns Result.Failure(Error.NotFound(...)) if missing
+            is { IsSuccess: true } ? Unit.Value : Error.NotFound("No such order");
 
-    public override CommandHandlerResult BuildResultFrom(bool ok)
-        => new() { Success = ok, ResultData = ok ? "Cancelled" : "Not found" };
+    public override CommandHandlerResult BuildResultFrom(Unit _)
+        => new() { ResultData = "Cancelled" };
 }
 ```
+
+`Result<T>` converts implicitly from a value (`return value;`) and from an `Error` (`return Error.NotFound("…");`).
+Use `Map` / `Bind` to chain steps that can fail.
 
 That's all. No registration is needed: the class is picked up on the next start.
 
@@ -162,15 +174,15 @@ call `HandleAsync(new[] { "C42" })`. Assert on the returned `IHandlerResult`; no
 
 ## 3. Current status (December 2026)
 
-Builds on .NET 8 and all 53 tests pass. The REPL works end to end for the sample app.
+Builds on .NET 8 and all 87 tests pass. The REPL works end to end for the sample app.
 
 | Area | State |
 |------|-------|
 | Line parser `Name(a, b)` | ✅ works, unit-tested |
-| New handler model (`IHandler`, `CommandHandler<T>`, `QueryHandler<T>`) | ✅ works: `TestCommand()` and `QueryAutoAdded()` run |
+| Handler model (`IHandler`, `CommandHandler<T>`, `QueryHandler<T>`) | ✅ works; all booking commands (`Search`, `Availability`, `Save`) use it |
+| `Result` / `Result<T>` / `Error` / `Unit` (`QuickConsole.Abstractions`) | ✅ used by handlers, validators and `RoomAvailabilityService`; unexpected exceptions become `Error.Unexpected` |
 | Auto-discovery and keyed DI registration | ✅ works |
-| Legacy handler model (`IOldCommandHandler`) | ⚠️ still used by the real booking commands (`Search`, `Availability`, `Save`) and runs side by side with the new model |
-| Aliases | ⚠️ hard-coded for `Search`/`Availability` in `CommandLineProcessor.IsAlias`; `HandlerNameResolver`/`QuickHandlerAliasStore` are stubs |
+| Aliases | ⚠️ resolved by `CommandLineProcessor.IsAlias`, hard-coded for `Search`/`Availability`; `HandlerNameResolver`/`QuickHandlerAliasStore` are stubs |
 | Run arguments (`--switch value`) | ❌ `RunCommandArgsParser.Parse()` parses hard-coded sample data; the other methods throw `NotImplementedException`; `QuickEntryPoint.Run()` is never called |
 | Typed parameters (`Parameter`, `ParameterBuiler`) | ❌ stub |
 | `AddQuickOptions(string)` / `AddQuickOptions(QuickConsoleConfiguration)` | ❌ empty stubs |
@@ -185,16 +197,19 @@ These are covered by `UserInterfaceTest/CommandLineProcessorTests.cs`:
 * When a handler throws, the result is a failure that carries the original exception message, instead
   of "not found".
 * A handler that returns a custom `IHandlerResult` type is no longer reported as "not found".
-* `Help()` now lists the new-model handlers as well.
+* `Help()` lists every handler.
+* The legacy `IOldCommandHandler` model is gone; `Search`, `Availability` and `Save` are ordinary
+  `QueryHandler` / `CommandHandler` classes.
+* Errors are returned as `Result` values with a code and a real message (for example
+  `[Parse] ... Usage: Availability(hotelId, yyyyMMdd | yyyyMMdd-yyyyMMdd, roomType)`) instead of
+  exception type names.
 
 ### Known issues
 
-5. **Captive dependencies.** `CommandLineProcessor` is a singleton that receives transient dictionaries.
-   Legacy handlers are therefore created once at startup and live for the whole app, and building the
-   name map resolves every new handler from the root provider.
-6. **Generic DI types are registered.** `Dictionary<string,string>` and
-   `Dictionary<string,IOldCommandHandler>` are registered directly, so any other registration of the
-   same type in the host app would collide with them.
+5. **Captive dependencies.** `CommandLineProcessor` is a singleton that receives a transient
+   dictionary, and building the name map resolves every handler from the root provider.
+6. **Generic DI type is registered.** `Dictionary<string,string>` is registered directly, so any other
+   registration of the same type in the host app would collide with it.
 7. **`AddQuickRunCommandArgs` is registered twice** in the sample app: once inside `AddQuickConsole` with
    `Environment.GetCommandLineArgs()`, and once explicitly with `args`. The last registration wins.
 
@@ -206,7 +221,6 @@ These pieces stop QuickConsole from being generic:
 * `UserInterfaceCommandsOptions.Search` / `.Availability`, and the matching branches in `IsAlias`
 * the `"CONSOLE BOOKING APP"` banner in `ConsoleAppInterface`
 * `InternalsVisibleTo ConsoleBookingAppTest`
-* `AvailabilityCommandHandlerResult` / `SearchCommandHandlerResult` in `OldCommandHandlerResult.cs`
 
 ---
 
@@ -216,9 +230,7 @@ Ordered roughly by value for the effort.
 
 ### Finish the core
 1. ~~Fix the dispatcher bugs~~ (done; see "Fixed" above).
-2. **Migrate `Search`/`Availability`/`Save` to `QueryHandler<T>`/`CommandHandler<T>`.** Then delete
-   `OldCommandHandler` and the dual dispatch path. `SearchTestGenericCommandHandler` is a copy of
-   `SearchCommandHandler` and can go.
+2. ~~Migrate `Search`/`Availability`/`Save` to the handler base classes and delete `OldCommandHandler`~~ (done).
 3. **Move booking-specific code out of the library** (list above). Generate the banner text from
    options.
 4. **Replace the reflection scan and string maps with a registry.** Build a
@@ -247,8 +259,7 @@ Ordered roughly by value for the effort.
 8. **Pipeline behaviours** (MediatR-style decorators) for validation (FluentValidation or
    DataAnnotations on the request record), logging, timing and exception mapping. This replaces the
    per-handler `try/catch` and the `*Validator` static classes.
-9. **Relax `where T : struct`** on `CommandHandler<T>`. Commands commonly return an id, a DTO or
-   nothing (a `Unit` type).
+9. ~~Relax `where T : struct` and add `Unit`~~ (done; `CommandHandler<T>` now accepts any non-null `T`).
 
 ### Host and I/O
 10. **Build on `Microsoft.Extensions.Hosting`.** Use `Host.CreateApplicationBuilder(args)` with

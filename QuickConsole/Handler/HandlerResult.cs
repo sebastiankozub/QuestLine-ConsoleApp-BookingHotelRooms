@@ -1,4 +1,4 @@
-﻿namespace QuickConsole.Handler;
+namespace QuickConsole.Handler;
 
 public interface IHandlerResult
 {
@@ -33,11 +33,11 @@ public class QueryHandlerResult : IQueryHandlerResult
     public Action? PostResultAction { get; set; }
 }
 
-public class ExceptionHandlerResult : IHandlerResult
+/// <summary>Result of a handler that failed; carries the <see cref="Abstractions.Error"/> to show to the user.</summary>
+public class FailureHandlerResult(Abstractions.Error error) : IHandlerResult
 {
     public bool Success { get; set; } = false;
     public string? Message { get; set; }
     public Action? PostResultAction { get; set; }
-    public required string ExceptionMessage { get; set; }
-    public required Type ExceptionType { get; set; }
+    public Abstractions.Error Error { get; } = error;
 }

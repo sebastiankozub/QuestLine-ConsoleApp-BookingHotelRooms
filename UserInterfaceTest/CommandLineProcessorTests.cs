@@ -2,7 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using QuickConsole.Core;
 using QuickConsole.Handler;
-using QuickConsole.OldCommandHandler;
+using QuickConsole.Abstractions;
 using QuickConsole.Options;
 
 namespace UserInterfaceTest;
@@ -22,6 +22,8 @@ public class CommandLineProcessorTests
             .AddKeyedTransient<IHandler, EchoQueryHandler>(nameof(EchoQueryHandler))
             .AddKeyedTransient<IHandler, ThrowingCommandHandler>(nameof(ThrowingCommandHandler))
             .AddKeyedTransient<IHandler, CustomResultHandler>(nameof(CustomResultHandler))
+            .AddKeyedTransient<IHandler, FailingQueryHandler>(nameof(FailingQueryHandler))
+            .AddKeyedTransient<IHandler, SearchLikeHandler>(nameof(SearchLikeHandler))
             .BuildServiceProvider();
 
         var handlerNames = new Dictionary<string, string>
@@ -29,19 +31,20 @@ public class CommandLineProcessorTests
             ["Echo"] = nameof(EchoQueryHandler),
             ["Boom"] = nameof(ThrowingCommandHandler),
             ["Custom"] = nameof(CustomResultHandler),
+            ["Fail"] = nameof(FailingQueryHandler),
+            ["Search"] = nameof(SearchLikeHandler),
         };
 
         var options = Options.Create(new UserInterfaceCommandsOptions
         {
             Help = "Help",
             Exit = "Exit",
-            Search = "Search",
+            Search = "Srch",
             Availability = "Availability",
         });
 
         _processor = new CommandLineProcessor(
             new LineCommandParser(),
-            new Dictionary<string, IOldCommandHandler>(),
             handlerNames,
             options,
             code => _exitCode = code,
@@ -88,7 +91,33 @@ public class CommandLineProcessorTests
         {
             Assert.That(result, Is.Not.InstanceOf<NotResolvedCommandLineProcessorResult>());
             Assert.That(result.Success, Is.False);
-            Assert.That(result.ExceptionMessage, Is.EqualTo(ThrowingCommandHandler.ErrorMessage));
+            Assert.That(result.Error?.Code, Is.EqualTo(Error.UnexpectedCode));
+            Assert.That(result.Error?.Message, Is.EqualTo(ThrowingCommandHandler.ErrorMessage));
+        });
+    }
+
+    [Test]
+    public async Task HandlerReturnsFailedResult_IsReportedWithItsErrorCodeAndMessage()
+    {
+        var result = await _processor.ProcessCommandAsync("Fail()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Success, Is.False);
+            Assert.That(result.Error, Is.EqualTo(Error.Validation(FailingQueryHandler.ErrorMessage)));
+            Assert.That(result.ExceptionMessage, Is.EqualTo("[Validation] " + FailingQueryHandler.ErrorMessage));
+        });
+    }
+
+    [Test]
+    public async Task Alias_IsResolvedToTheHandlerCommand()
+    {
+        var result = await _processor.ProcessCommandAsync("Srch(x)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Success, Is.True);
+            Assert.That(result.Result, Is.EqualTo("x" + Environment.NewLine));
         });
     }
 
@@ -147,11 +176,11 @@ public class CommandLineProcessorTests
         public override IHandlerResult BuildResultFrom(string[] internalHandlerResult)
             => new QueryHandlerResult { ResultData = internalHandlerResult };
 
-        protected override Task<Dictionary<string, IEnumerable<object>>> BuildParametersForHandleInternal(string[] parameters)
-            => Task.FromResult(new Dictionary<string, IEnumerable<object>> { ["values"] = parameters });
+        protected override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] parameters)
+            => Task.FromResult(Result.Success(new Dictionary<string, IEnumerable<object>> { ["values"] = parameters }));
 
-        protected override Task<string[]> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
-            => Task.FromResult(parametersDictionary["values"].Cast<string>().ToArray());
+        protected override Task<Result<string[]>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
+            => Task.FromResult(Result.Success(parametersDictionary["values"].Cast<string>().ToArray()));
     }
 
     public class ThrowingCommandHandler() : CommandHandler<int>("Boom")
@@ -161,10 +190,10 @@ public class CommandLineProcessorTests
         public override CommandHandlerResult BuildResultFrom(int internalHandlerResult)
             => new() { ResultData = internalHandlerResult.ToString() };
 
-        protected override Task<Dictionary<string, IEnumerable<object>>> BuildParametersForHandleInternal(string[] parameters)
-            => Task.FromResult(new Dictionary<string, IEnumerable<object>>());
+        protected override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] parameters)
+            => Task.FromResult(Result.Success(new Dictionary<string, IEnumerable<object>>()));
 
-        protected override Task<int> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
+        protected override Task<Result<int>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
             => throw new InvalidOperationException(ErrorMessage);
     }
 
@@ -175,11 +204,11 @@ public class CommandLineProcessorTests
         public override IHandlerResult BuildResultFrom(bool internalHandlerResult)
             => new CustomResult { Success = internalHandlerResult, Message = ResultMessage };
 
-        protected override Task<Dictionary<string, IEnumerable<object>>> BuildParametersForHandleInternal(string[] parameters)
-            => Task.FromResult(new Dictionary<string, IEnumerable<object>>());
+        protected override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] parameters)
+            => Task.FromResult(Result.Success(new Dictionary<string, IEnumerable<object>>()));
 
-        protected override Task<bool> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
-            => Task.FromResult(true);
+        protected override Task<Result<bool>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
+            => Task.FromResult(Result.Success(true));
 
         private class CustomResult : IHandlerResult
         {
@@ -187,5 +216,31 @@ public class CommandLineProcessorTests
             public string? Message { get; set; }
             public Action? PostResultAction { get; set; }
         }
+    }
+
+    public class FailingQueryHandler() : QueryHandler<bool>("Fail")
+    {
+        public const string ErrorMessage = "Input rejected";
+
+        public override IHandlerResult BuildResultFrom(bool internalHandlerResult)
+            => new QueryHandlerResult { ResultData = [] };
+
+        protected override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] parameters)
+            => Task.FromResult(Result.Failure<Dictionary<string, IEnumerable<object>>>(Error.Validation(ErrorMessage)));
+
+        protected override Task<Result<bool>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
+            => Task.FromResult(Result.Success(true));
+    }
+
+    public class SearchLikeHandler() : QueryHandler<string[]>("Search")
+    {
+        public override IHandlerResult BuildResultFrom(string[] internalHandlerResult)
+            => new QueryHandlerResult { ResultData = internalHandlerResult };
+
+        protected override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] parameters)
+            => Task.FromResult(Result.Success(new Dictionary<string, IEnumerable<object>> { ["values"] = parameters }));
+
+        protected override Task<Result<string[]>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
+            => Task.FromResult(Result.Success(parametersDictionary["values"].Cast<string>().ToArray()));
     }
 }

@@ -1,10 +1,9 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 
 using QuickConsole.Configuration;
 using QuickConsole.Core;
 using QuickConsole.Handler;
-using QuickConsole.OldCommandHandler;
 using QuickConsole.Options;
 using QuickConsole.RunCommand;
 using System;
@@ -57,22 +56,9 @@ public static class ConfigureServices
 
     public static IServiceCollection AddQuickHandlers(this IServiceCollection services)
     {
-        // CONSOLE COMMAND HANDLERS  // Substituting with new command handlers
-        var commandLineHandlers = AppDomain.CurrentDomain.GetAssemblies()
-            .SelectMany(s => s.GetTypes())
-            .Where(x => !x.IsAbstract && x.IsClass && (x.GetInterface(nameof(IOldCommandHandler)) == typeof(IOldCommandHandler)));
-        //        typeof(ConsoleBookingAppEntry).Assembly.GetTypes()
-         //   .Where(x => !x.IsAbstract && x.IsClass && x.GetInterface(nameof(IOldCommandHandler)) == typeof(IOldCommandHandler));
+        services.AddSingleton<ConsoleAppInterface>();
 
-        foreach (var commandLineHandler in commandLineHandlers)
-        {
-            services.Add(new ServiceDescriptor(typeof(IOldCommandHandler), commandLineHandler, ServiceLifetime.Transient));
-        }
-        services
-            .AddTransient(sp => sp.GetServices<IOldCommandHandler>().ToDictionary(h => h.DefaultCommandName))
-            .AddSingleton<ConsoleAppInterface>();
-
-        // NEW COMMAND HANDLERS 
+        // COMMAND HANDLERS
         var type = typeof(IHandler);
 
         var handlers = AppDomain.CurrentDomain.GetAssemblies()

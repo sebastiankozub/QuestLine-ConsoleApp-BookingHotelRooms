@@ -1,4 +1,5 @@
-﻿using ConsoleBookingApp.CommandHandler;
+using ConsoleBookingApp.CommandHandler;
+using QuickConsole.Abstractions;
 
 namespace ConsoleBookingAppTest;
 
@@ -8,14 +9,20 @@ public class AvailabilityCommandParserTests
     public (string hotelId, (DateOnly from, DateOnly to) availabitlityPeriod, string roomType)
     Parse_Returns_ParsedValues(string[] parameters)
     {
-        return AvailabilityCommandValidator.Parse(parameters);
+        return AvailabilityCommandValidator.Parse(parameters).Value;
     }
 
     [TestCaseSource(nameof(ParserTestNegativeCases))]
-    public void Parse_Throws_AvailabilityCommandHandlerParseException(string[] parameters)
+    public void Parse_Fails_WithParseError(string[] parameters)
     {
-        Assert.That(() => AvailabilityCommandValidator.Parse(parameters),
-            Throws.Exception.TypeOf<AvailabilityCommandHandlerParseException>());
+        var result = AvailabilityCommandValidator.Parse(parameters);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsFailure, Is.True);
+            Assert.That(result.Error.Code, Is.EqualTo(Error.ParseCode));
+            Assert.That(result.Error.Message, Does.Contain("Usage: Availability"));
+        });
     }
 
     private static IEnumerable<TestCaseData> ParserTestPositiveCases()
