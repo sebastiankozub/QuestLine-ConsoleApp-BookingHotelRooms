@@ -1,5 +1,6 @@
-﻿using BookingApp.Service;
+using BookingApp.Service;
 using BookingData.Model;
+using QuickConsole.Abstractions;
 using QuickConsole.Handler;
 
 namespace ConsoleBookingApp.Handlers;
@@ -17,16 +18,16 @@ public class AutoQueryHandler(IRoomAvailabilityService roomAvailabilityService) 
         };
     }
 
-    protected async override Task<Dictionary<string, IEnumerable<object>>> BuildParametersForHandleInternal(string[] parameters)
+    protected async override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] parameters)
     {
         var parametersDictionary = new Dictionary<string, IEnumerable<object>>();  // IHandler abstract build generic parameters builder
-        return await Task.FromResult(parametersDictionary);
+        return await Task.FromResult(Result.Success(parametersDictionary));
     }
 
-    protected async override Task<List<Booking>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
+    protected async override Task<Result<List<Booking>>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
     {
 
 
-        return await Task.FromResult(new List<Booking>());
+        return await Task.FromResult(Result.Success(new List<Booking>()));
     }
 }

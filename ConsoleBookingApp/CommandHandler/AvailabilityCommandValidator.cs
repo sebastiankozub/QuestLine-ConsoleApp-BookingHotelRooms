@@ -1,22 +1,20 @@
-﻿
+using QuickConsole.Abstractions;
 
 namespace ConsoleBookingApp.CommandHandler;
 
 public class AvailabilityCommandValidator
 {
-    public static (string hotelId, (DateOnly from, DateOnly to) availabitlityPeriod, string roomType) Parse(string[] parameters)
+    public const string Usage = "Usage: Availability(hotelId, yyyyMMdd | yyyyMMdd-yyyyMMdd, roomType)";
+
+    public static Result<(string hotelId, (DateOnly from, DateOnly to) availabitlityPeriod, string roomType)> Parse(string[] parameters)
     {
         parameters = parameters.Select(p => p.Trim()).ToArray();
 
-        if (parameters.Any(p => string.IsNullOrEmpty(p)))
-            throw new AvailabilityCommandHandlerParseException();
-
-        if (parameters.Length != 3)
-            throw new AvailabilityCommandHandlerParseException();
+        if (parameters.Length != 3 || parameters.Any(p => string.IsNullOrEmpty(p)))
+            return Error.Parse($"Expected 3 non-empty parameters. {Usage}");
 
         var hotelId = parameters[0];
         var roomType = parameters[2];
-
         var date = parameters[1];
 
         DateOnly from;
@@ -24,40 +22,41 @@ public class AvailabilityCommandValidator
 
         if (date.Length == 8)
         {
-            from = to = DateOnly.TryParseExact(date, "yyyyMMdd", out var dateOnly) ? dateOnly : throw new AvailabilityCommandHandlerParseException();
+            if (!DateOnly.TryParseExact(date, "yyyyMMdd", out var singleDate))
+                return Error.Parse($"'{date}' is not a valid date. {Usage}");
+
+            from = to = singleDate;
         }
         else if (date.Length >= 17)
         {
             var dateRange = date.Split('-').Select(x => x.Trim()).ToArray();
 
-            if (dateRange.Length != 2 || dateRange.Any(date => date.Length != 8))
-                throw new AvailabilityCommandHandlerParseException();
+            if (dateRange.Length != 2 || dateRange.Any(d => d.Length != 8))
+                return Error.Parse($"'{date}' is not a valid date range. {Usage}");
 
-            from = DateOnly.TryParseExact(dateRange[0], "yyyyMMdd", out var dateOnlyFrom) ? dateOnlyFrom : throw new AvailabilityCommandHandlerParseException();
-            to = DateOnly.TryParseExact(dateRange[1], "yyyyMMdd", out var dateOnlyTo) ? dateOnlyTo : throw new AvailabilityCommandHandlerParseException();
+            if (!DateOnly.TryParseExact(dateRange[0], "yyyyMMdd", out from)
+                || !DateOnly.TryParseExact(dateRange[1], "yyyyMMdd", out to))
+                return Error.Parse($"'{date}' is not a valid date range. {Usage}");
         }
         else
-            throw new AvailabilityCommandHandlerParseException();
+            return Error.Parse($"'{date}' is not a valid date or date range. {Usage}");
 
         if (from > to)
             (from, to) = (to, from);
 
-        return new(hotelId, (from, to), roomType);
+        return (hotelId, (from, to), roomType);
     }
 
-    public  static bool Validate(string hotelId, (DateOnly from, DateOnly to) availabilityPerdiod, string roomType)
+    public static Result Validate(string hotelId, (DateOnly from, DateOnly to) availabilityPerdiod, string roomType)
     {
-        if (hotelId.Length > 10 || hotelId.Length < 2)
-            throw new AvailabilityCommandHandlerValidateException();
-
-        if (roomType.Length > 10 || roomType.Length < 2)
-            throw new AvailabilityCommandHandlerValidateException();
+        var identifiers = CommandInputRules.ValidateIdentifiers(hotelId, roomType);
+        if (identifiers.IsFailure)
+            return identifiers;
 
         //if (availabilityPerdiod.from < DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1) || let search for historical data
         if (availabilityPerdiod.to < availabilityPerdiod.from)
-            throw new AvailabilityCommandHandlerValidateException();
+            return Error.Validation("The end of the period cannot be before its start.");
 
-        return true;
+        return Result.Success();
     }
 }
-

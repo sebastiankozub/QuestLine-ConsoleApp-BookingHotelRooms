@@ -1,4 +1,3 @@
-﻿using QuickConsole.OldCommandHandler;
 using System.Text;
 
 namespace QuickConsole.Core;
@@ -10,6 +9,7 @@ internal class CommandLineProcessorResult
     public Action<int>? PostProcess { get; set; }
     public string? Result { get; set; }
     public string? ExceptionMessage { get; set; }
+    public Abstractions.Error? Error { get; set; }
 }
 
 internal class EmptyCommandLineProcessorResult : CommandLineProcessorResult
@@ -34,12 +34,10 @@ internal class NotResolvedCommandLineProcessorResult : CommandLineProcessorResul
 
 internal class HelpCommandLineProcessorResult : CommandLineProcessorResult   // TODO add aliases
 {
-    private readonly Dictionary<string, IOldCommandHandler> _commandLineHandlers;
     private readonly IEnumerable<string> _handlerNames;
 
-    public HelpCommandLineProcessorResult(Dictionary<string, IOldCommandHandler> commandLineHandler, IEnumerable<string> handlerNames)
+    public HelpCommandLineProcessorResult(IEnumerable<string> handlerNames)
     {
-        _commandLineHandlers = commandLineHandler;
         _handlerNames = handlerNames;
 
         Success = true;
@@ -52,10 +50,7 @@ internal class HelpCommandLineProcessorResult : CommandLineProcessorResult   // 
         var sb = new StringBuilder();
         sb.AppendLine("Available commands:");
 
-        foreach (var handler in _commandLineHandlers)
-            sb.AppendLine($"{handler.Value.DefaultCommandName}()");
-
-        foreach (var handlerName in _handlerNames.Where(n => !_commandLineHandlers.ContainsKey(n)).Order())
+        foreach (var handlerName in _handlerNames.Order())
             sb.AppendLine($"{handlerName}()");
 
         sb.AppendLine("Help()");

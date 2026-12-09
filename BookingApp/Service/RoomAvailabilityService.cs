@@ -1,52 +1,44 @@
-﻿using BookingData;
+using BookingData;
+using QuickConsole.Abstractions;
 using System.Collections.ObjectModel;
 
 namespace BookingApp.Service;
 
 public class RoomAvailabilityService(IDataContext dataContext) : BookingAppService(dataContext), IRoomAvailabilityService
 {
-    public async Task<IEnumerable<RoomAvaialabilityServiceResult>> GetRoomAvailabilityByRoomType(string hotelId, (DateOnly from, DateOnly to) availabilityPerdiod, string roomType, bool aggregated = false)
+    public async Task<Result<IEnumerable<RoomAvaialabilityServiceResult>>> GetRoomAvailabilityByRoomType(string hotelId, (DateOnly from, DateOnly to) availabilityPerdiod, string roomType, bool aggregated = false)
     {
         var bookings = _dataContext.Bookings;
         var hotels = _dataContext.Hotels;
 
-        try
+        return await Task.Run<Result<IEnumerable<RoomAvaialabilityServiceResult>>>(() =>
         {
-            return await Task<IEnumerable<RoomAvaialabilityServiceResult>>.Run(() =>
+            var hotel = hotels.SingleOrDefault(hotel => hotel.Id == hotelId);
+            if (hotel is null)
+                return Error.NotFound($"Hotel with given id {hotelId} not found");
+
+            var roomsOfGivenType = hotel.Rooms.Count(room => room.RoomType == roomType);
+            if (roomsOfGivenType == 0)
+                return Error.NotFound($"Hotel with given id {hotelId} does not offer any room of type {roomType}");
+
+            var dates = ListOfDates(availabilityPerdiod.from, availabilityPerdiod.to);
+
+            var bookingsByDay = dates.Select(date => new
             {
-                var dates = ListOfDates(availabilityPerdiod.from, availabilityPerdiod.to);
-
-                var bookingsByDay = dates.Select(date => new
-                {
-                    Date = date,
-                    BookingCount = bookings
-                        .Where(b => b.RoomType == roomType && b.HotelId == hotelId && b.Arrival <= date && b.Departure >= date)
-                        .Count()
-                });
-
-                var hotel = hotels.SingleOrDefault(hotel => hotel.Id == hotelId) ??
-                    throw new RoomAvailabilityServiceException($"Hotel with given id {hotelId} not found");
-
-                var roomsOfGivenType = hotel.Rooms.Count(room => room.RoomType == roomType);
-
-                var hotelAvailability = roomsOfGivenType == 0 ?
-                    throw new RoomAvailabilityServiceException($"Hotel with given id {hotelId} does not offer any room of type {roomType}") : roomsOfGivenType;
-
-                var hotelAvailabilityPerDay = Enumerable.Repeat(hotelAvailability, dates.Count);
-
-                var roomAvailability = hotelAvailabilityPerDay
-                    .Zip(bookingsByDay, (a, b) => new RoomAvaialabilityServiceResult(b.Date, 1, a - b.BookingCount));
-
-                if (aggregated)
-                    return AggregateAvailabilityByDate(roomAvailability);
-                else
-                    return roomAvailability;
+                Date = date,
+                BookingCount = bookings
+                    .Where(b => b.RoomType == roomType && b.HotelId == hotelId && b.Arrival <= date && b.Departure >= date)
+                    .Count()
             });
-        }
-        catch (Exception exception)
-        {
-            throw new RoomAvailabilityServiceException(exception.Message);
-        }
+
+            var hotelAvailabilityPerDay = Enumerable.Repeat(roomsOfGivenType, dates.Count);
+
+            var roomAvailability = hotelAvailabilityPerDay
+                .Zip(bookingsByDay, (a, b) => new RoomAvaialabilityServiceResult(b.Date, 1, a - b.BookingCount));
+
+            return Result.Success<IEnumerable<RoomAvaialabilityServiceResult>>(
+                aggregated ? AggregateAvailabilityByDate(roomAvailability) : roomAvailability);
+        });
     }
 
     public static ReadOnlyCollection<DateOnly> ListOfDates(DateOnly from, DateOnly to)
@@ -101,7 +93,7 @@ public class RoomAvailabilityService(IDataContext dataContext) : BookingAppServi
 
 public interface IRoomAvailabilityService
 {
-    Task<IEnumerable<RoomAvaialabilityServiceResult>> GetRoomAvailabilityByRoomType(
+    Task<Result<IEnumerable<RoomAvaialabilityServiceResult>>> GetRoomAvailabilityByRoomType(
         string hotelId, (DateOnly from, DateOnly to) availabilityPerdiod, string roomType, bool aggregated = false);
 }
 
@@ -140,12 +132,3 @@ public struct RoomAvaialabilityServiceResult(DateOnly day, uint sameCountPeriod,
 //        return HashCode.Combine<DateOnly, uint, int, long>(Day, SameCountPeriod, RoomAvailabilityCount, RoomUniqueCode);
 //    }
 //}
-
-public class RoomAvailabilityServiceException : Exception
-{
-    public RoomAvailabilityServiceException()
-            : base(nameof(RoomAvailabilityServiceException)) { }
-
-    public RoomAvailabilityServiceException(string? message)
-      : base(message ?? nameof(RoomAvailabilityServiceException)) { } 
-}

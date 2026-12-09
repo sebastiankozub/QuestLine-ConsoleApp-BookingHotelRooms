@@ -1,4 +1,3 @@
-﻿using QuickConsole.OldCommandHandler;
 using QuickConsole.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using System.Text;
@@ -12,7 +11,6 @@ namespace QuickConsole.Core;
 internal class CommandLineProcessor
 {
     private readonly ILineCommandParser _parser;
-    private readonly Dictionary<string, IOldCommandHandler> _oldCommandLineHandlers;
     //private readonly Dictionary<string, IHandler> _handlers;
     private readonly Dictionary<string, string> _newHandlerDefaultNames;
 
@@ -25,14 +23,13 @@ internal class CommandLineProcessor
 
     private readonly IServiceProvider _serviceProvider;
 
-    public CommandLineProcessor(ILineCommandParser parser, Dictionary<string, IOldCommandHandler> oldCommandHandlers,
+    public CommandLineProcessor(ILineCommandParser parser,
         Dictionary<string, string> newHandlerDefaultNames,
         IOptions<UserInterfaceCommandsOptions> userInterfaceCommandsOptions, Action<int>? closeApplicationAction, IServiceProvider serviceProvider)
     {
         _serviceProvider = serviceProvider;
 
         _parser = parser;
-        _oldCommandLineHandlers = oldCommandHandlers;
         _newHandlerDefaultNames = newHandlerDefaultNames;
         _uiCommandsOptions = userInterfaceCommandsOptions.Value;
 
@@ -54,29 +51,14 @@ internal class CommandLineProcessor
             return new InvalidFormatCommandLineProcessorResult(_helpCommand);
 
         if (givenCommand == _helpCommand)
-            return new HelpCommandLineProcessorResult(_oldCommandLineHandlers, _newHandlerDefaultNames.Keys);
+            return new HelpCommandLineProcessorResult(_newHandlerDefaultNames.Keys);
         
         if (givenCommand == _exitCommand)        
             return new ExitCommandLineProcessorResult(givenCommand, _closeApplicationAction);
 
-        //old handlers
-        if ((IsAlias(givenCommand, out var commandFromAlias) 
-            && _oldCommandLineHandlers.TryGetValue(commandFromAlias, out var commandHandler))  // not possible to null reference exception
-            || _oldCommandLineHandlers.TryGetValue(givenCommand, out commandHandler))  
-        {
-            var commandResult = await commandHandler.HandleAsync(givenParameters);
+        if (IsAlias(givenCommand, out var commandFromAlias) && commandFromAlias is not null)
+            givenCommand = commandFromAlias;
 
-            return new CommandLineProcessorResult
-            {
-                Message = commandResult.Message,
-                Success = commandResult.Success,
-                Result = commandResult.ResultData,
-                ExceptionMessage = commandResult.ExceptionMessage,
-                PostProcess = null
-            };
-        }
-
-        // SERVICE NEW HANDLER
         if (!_newHandlerDefaultNames.TryGetValue(givenCommand, out var defaultHandlerName))  // TODO replace with alias resolver
             return new NotResolvedCommandLineProcessorResult(commandLine);
 
@@ -88,13 +70,14 @@ internal class CommandLineProcessor
         {
             var handlerResult = await handler.HandleAsync(givenParameters);
 
-            if (handlerResult is ExceptionHandlerResult exceptionHandlerResult)
+            if (handlerResult is FailureHandlerResult failureHandlerResult)
             {
                 return new CommandLineProcessorResult
                 {
-                    Message = exceptionHandlerResult.Message,
+                    Message = failureHandlerResult.Message,
                     Success = false,
-                    ExceptionMessage = exceptionHandlerResult.ExceptionMessage,
+                    Error = failureHandlerResult.Error,
+                    ExceptionMessage = failureHandlerResult.Error.ToString(),
                     PostProcess = null
                 };
             }
