@@ -187,23 +187,21 @@ public interface IDispatcher
   | 1 | `ExceptionBehavior` | unexpected exceptions become `Error.Unexpected`; cancellation becomes `Error.Cancelled`. |
   | 2 | `LoggingBehavior` | request name, outcome and duration through `ILogger`. |
   | 3 | `ValidationBehavior` | DataAnnotations on the record plus any `IValidator<TRequest>`; every violation in one `Error.Validation`. |
-  | 4 | `UnitOfWorkBehavior` | commands only: `IUnitOfWork.CommitAsync` after success, if the app registered one. |
-  | 5 | `EventBehavior` | commands only: publishes the events the handler raised, after commit. |
-  | – | your own | `IPipelineBehavior<TRequest, TResponse>`, ordered by an `Order` property. |
+  | 4 | `EventBehavior` | commands only: publishes the events the handler raised, after it succeeds. |
+  | – | your own | `IPipelineBehavior<TRequest, TResponse>`, ordered by an `Order` property; for example saving after each command. |
 
   Today the dispatcher runs `IValidator<T>` and catches exceptions itself; both move into behaviours.
 
-### 4.3 Persistence, events and the two sides
+### 4.3 Events, and what is left to the app
 
-* The framework knows only `IUnitOfWork { Task CommitAsync(CancellationToken) }`, and only if the app
-  registers it. Files, EF Core or an external API all plug in the same way, or not at all.
 * **Events:** `IEvent`, `IEventHandler<TEvent>` and `IEventCollector` (`events.Raise(new RoomBooked(...))`),
-  published in process, in order, after the commit. A failing event handler is reported but does not
-  undo the command.
-* **Write side:** handlers depend on ports the app defines (`IBookingStore`). **Read side:** query
-  handlers depend on read ports (`IAvailabilityReader`), kept current by event handlers (projections).
-* **Consistency:** with files or an external system there is no atomic commit across the write and the
-  projection, so projections must be idempotent.
+  published in process, in order, after the command succeeds. A failing event handler is reported but
+  does not undo the command.
+* **Persistence is the app's business.** The framework has no unit of work, repositories or storage
+  format. Handlers depend on ports the app defines; when to save is the app's choice, for example in its
+  own behaviour.
+* **Read side:** query handlers depend on read ports the app defines, which it may keep current with
+  event handlers (projections). See the booking sample in [quickconsole-cqrs.md](quickconsole-cqrs.md).
 
 ---
 
@@ -302,7 +300,7 @@ aliases, and basic line editing. Off when input is redirected.
 
 | Segment | Done | Open |
 |---|---|---|
-| cqrs | contracts, dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` | behaviours, extra error codes, unit of work, events |
+| cqrs | contracts, dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` | behaviours, extra error codes, events |
 | params | line parser, registry, positional binder, aliases, `DateRange`, `RequiredArgument` | own project, startup-argument records, quoted/named/rest, converters, descriptions |
 | app | `QuickConsoleApp`, `IConsoleShell`, loop, `Help`, `Exit`, `OnStart` | `Help(Name)`, cancellation, run modes, output helpers, line editing |
 | cross-cutting | tests for each segment | testing package, sample, template, packaging |
@@ -317,7 +315,8 @@ aliases, and basic line editing. Off when input is redirected.
 | D2 | Reflection or source generator | **Reflection first**, generator later | Value sooner; the generator only changes how metadata is produced. |
 | D3 | Positional or named arguments | **Both** | Positional is fastest to type; named makes long commands readable. |
 | D4 | Commands return a value | **Allowed** (`ICommand<TResponse>`) | Strict void commands force a follow-up query to learn an id. |
-| D5 | Events | **In process, after commit** | Needed for projections and the read side; kept small. |
+| D5 | Events | **In process, after the command succeeds** | Lets apps build projections and notifications; kept small. |
+| D11 | Persistence and saving | **Left to the app** | Stores differ too much; an app-level behaviour covers saving after commands. |
 | D6 | Where `Result` lives | **`QuickConsole.Abstractions`** | Services use it without referencing the console. |
 | D7 | Target frameworks | **net8.0 now; net10.0 when the repo moves** | Keeps CI green; nothing newer is needed. |
 | D8 | Who writes output | **The app's shell**; QuickConsole offers helpers | Apps differ most in what they show. |

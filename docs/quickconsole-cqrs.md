@@ -1,15 +1,17 @@
 # Making QuickConsole fully CQRS
 
-This document covers the **cqrs** segment of QuickConsole: what is in place, what is still missing to
-call it full CQRS, and how the booking sample gets there. The whole framework is described in
-[quickconsole-framework-design.md](quickconsole-framework-design.md); the slices named here (C1–C9) are
-in [quickconsole-implementation-plan.md](quickconsole-implementation-plan.md).
+This document covers the **cqrs** segment of QuickConsole: what the framework has, what it still needs,
+and what is left to the application. The whole framework is described in
+[quickconsole-framework-design.md](quickconsole-framework-design.md); the slices named here are in
+[quickconsole-implementation-plan.md](quickconsole-implementation-plan.md).
 
 State as of December 2026.
 
 ---
 
 ## 1. Where it stands
+
+### 1.1 Framework
 
 | CQRS property | State | Where |
 |---|---|---|
@@ -19,15 +21,20 @@ State as of December 2026.
 | Outcomes are values, not exceptions | ✅ | `Result`, `Result<T>`, `Error` |
 | Rules run before the handler | ✅ | `IValidator<T>`, run by the dispatcher |
 | Handlers know nothing about the console | ✅ | the app's shell sends and displays |
-| Cross-cutting behaviour written once | ❌ | validation and exception handling are hard-wired in the dispatcher |
-| Saving is a consequence of a command | ❌ | the user types `Save()` |
-| Commands announce what happened | ❌ | no events |
-| A separate read side | ❌ | queries recalculate availability from the bookings list on every call |
-| Queries cannot write | ❌ | query handlers can take `IDataContext` and change it |
+| Handlers depend on ports the app defines | ✅ | any service registered in DI |
+| Cross-cutting behaviour written once | ❌ | validation and exception handling are hard-wired in the dispatcher (C1–C5) |
+| Commands can announce what happened | ❌ | no events (C6) |
 
-**In short:** the message side is done, and commands and queries are separate in the types. What is
-missing is the part that makes the separation pay off: a pipeline, writes that commit and raise events,
-and a read side kept up to date by those events.
+### 1.2 Left to the application
+
+The framework does not decide how an app stores data, when it saves, or how it builds its read side.
+**Persistence is the app's business.** These are choices each app makes with the tools above:
+
+| Choice | Booking sample today | Possible later (sample slices) |
+|---|---|---|
+| When data is saved | the user types `Save()` | the sample may add its own behaviour that saves after each successful command (S3) |
+| Separate write and read sides | queries recalculate availability from the bookings list | a read model kept current by events (S2) |
+| Queries cannot write | query handlers could take `IDataContext` | query handlers depend only on read ports without write methods (S2) |
 
 ---
 
@@ -67,14 +74,14 @@ the same way, and run modes will map error codes to exit codes.
 
 ---
 
-## 3. What is missing
+## 3. What the framework still needs
 
 ### 3.1 Pipeline (C1–C5)
 
 Behaviours wrap every request, outermost first:
 
 ```
-request → Exception → Logging → Validation → [commands] UnitOfWork → [commands] Events → handler
+request → Exception → Logging → Validation → [app's own behaviours] → handler
 ```
 
 * `IPipelineBehavior<TRequest, TResponse>` with an order, composed by the dispatcher (C2).
@@ -83,26 +90,28 @@ request → Exception → Logging → Validation → [commands] UnitOfWork → [
   violation at once (C4).
 * `LoggingBehavior` records request name, outcome and duration (C5).
 
-Behaviours see whether a request is a command or a query, which is how the next two steps apply to
-commands only.
+Behaviours see whether a request is a command or a query, so an app's own behaviour can act on commands
+only. Saving after each successful command is one example; it belongs to the app, not the framework.
 
-### 3.2 Saving as a consequence of a command (C6)
-
-* The framework knows one optional port: `IUnitOfWork { Task CommitAsync(CancellationToken ct); }`.
-* `UnitOfWorkBehavior` commits after every successful command and never after a query or a failure.
-* An app whose store has no commit step (an external API, for example) does not register it.
-* In the sample, `DataContext` implements it and the `Save()` command is removed.
-
-### 3.3 Events (C7)
+### 3.2 Events (C6)
 
 * Handlers raise events through `IEventCollector`: `events.Raise(new RoomBooked(...))`.
-* After the commit, `EventBehavior` publishes them in process, in order, to every `IEventHandler<T>`.
+* After the command succeeds, `EventBehavior` publishes them in process, in order, to every
+  `IEventHandler<T>`.
 * Events from a failed command are dropped. A failing event handler is reported but does not undo the
   command.
+* What events are for (projections, notifications, audit) is up to the app.
 
-### 3.4 Write side (C8)
+---
 
-Command handlers depend on write ports the app defines, never on the store directly:
+## 4. The booking sample on top
+
+The sample shows how an app uses the framework for real write and read sides. None of this is in the
+framework.
+
+### 4.1 Write side (S1)
+
+Command handlers depend on write ports, never on the store directly:
 
 ```csharp
 public interface IBookingStore
@@ -111,11 +120,11 @@ public interface IBookingStore
 }
 ```
 
-The sample gains a real command, `BookRoom(HotelId, Stay, RoomType)`. It checks that a room is free for
-the whole stay, returns `Error.Conflict` if not, adds the booking and raises `RoomBooked`. The
-placeholder `TestCommand` and `QueryAutoAdded` go at the same time.
+A real command, `BookRoom(HotelId, Stay, RoomType)`, checks that a room is free for the whole stay,
+returns `Error.Conflict` if not, adds the booking and raises `RoomBooked`. The placeholder `TestCommand`
+and `QueryAutoAdded` go at the same time.
 
-### 3.5 Read side (C9)
+### 4.2 Read side (S2)
 
 Query handlers depend only on read ports:
 
@@ -126,34 +135,31 @@ public interface IAvailabilityReader
 }
 ```
 
-* In the sample it is an in-memory table (hotel → room type → day → free rooms), built from the bookings
-  at startup and updated by an `IEventHandler<RoomBooked>` (a projection).
-* `Search` and `Availability` become lookups instead of recalculating on every call.
-* A SQL view, a cache or an external service would fit the same port.
+* An in-memory table (hotel → room type → day → free rooms), built from the bookings at startup and
+  updated by an `IEventHandler<RoomBooked>` (a projection).
+* `Search` and `Availability` become lookups instead of recalculating on every call, and their handlers
+  stop taking `IDataContext`, so queries cannot write.
+* **Consistency:** in one process the projection runs right after the command, so readers see their own
+  writes. With files or an external system, projections must be idempotent, and the read model can be
+  rebuilt from the bookings at startup.
 
-**Queries cannot write** follows from this: read ports expose no write methods, and query handlers stop
-taking `IDataContext`. An analyzer could enforce it later (X5).
+### 4.3 Saving (S3, optional)
 
-### 3.6 Consistency
-
-In one process the projection runs right after the commit, so readers see their own writes. With files
-or an external system there is no atomic commit across the write and the projection, so:
-
-* projections must be idempotent (replaying `RoomBooked` changes nothing);
-* the read model can be rebuilt from the write side at startup.
+The sample keeps `Save()` by default. As an example of an app-level behaviour, it may add a
+`SaveAfterCommandBehavior` that calls `DataContext.SaveAsync()` after each successful command.
 
 ---
 
-## 4. What "fully CQRS" does not mean here
+## 5. What "fully CQRS" does not mean here
 
-* **No separate read database.** One process and one store are enough for a console app; the read model
-  lives in memory or behind a port.
-* **No event sourcing.** Events announce changes; the bookings remain the source of truth.
+* **No persistence in the framework.** No unit of work, no repositories, no storage format.
+* **No separate read database.** The read side is whatever the app puts behind its read ports.
+* **No event sourcing.** Events announce changes; the app's data remains the source of truth.
 * **No message broker or outbox** unless an app adds one behind its own ports.
 
 ---
 
-## 5. Order
+## 6. Order
 
-The pipeline comes first because every later step is a behaviour: C1–C5, then C6 (unit of work), C7
-(events), C8 (write side and `BookRoom`) and C9 (read side). After C9 every row in section 1 is ✅.
+C1–C5 (pipeline), then C6 (events). After C6 every row in section 1.1 is ✅. The sample slices S1–S3
+follow and show the framework in use.

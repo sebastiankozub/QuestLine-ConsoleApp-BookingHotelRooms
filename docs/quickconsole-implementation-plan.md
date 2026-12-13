@@ -1,7 +1,8 @@
 # QuickConsole: implementation plan
 
 Plan for building the framework described in [quickconsole-framework-design.md](quickconsole-framework-design.md).
-The work is split into one track per segment (**cqrs**, **params**, **app**) plus a cross-cutting track.
+The work is split into one track per segment (**cqrs**, **params**, **app**), a cross-cutting track, and a
+sample track for the booking app, which shows the framework in use but is not part of it.
 
 ## 1. How the work is organised
 
@@ -40,7 +41,8 @@ The work is split into one track per segment (**cqrs**, **params**, **app**) plu
 
 ### 3.1 cqrs track
 
-**Goal:** cross-cutting behaviour written once around every request, then real write and read sides.
+**Goal:** cross-cutting behaviour written once around every request, and events. Persistence stays the
+app's business: no unit of work or repositories in the framework.
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
@@ -49,11 +51,8 @@ The work is split into one track per segment (**cqrs**, **params**, **app**) plu
 | C3 Exception behaviour | Move the dispatcher's `try/catch` into a behaviour; `OperationCanceledException` becomes `Error.Cancelled`. | S | C1, C2 | tests, including cancellation; dispatcher has no `try/catch`. |
 | C4 Validation behaviour | Move `IValidator<T>` out of the invoker; add DataAnnotations on record parameters; all violations in one `Error.Validation`. | M | C2 | booking rules expressed as attributes or validators; old tests ported. |
 | C5 Logging behaviour | `ILogger` scope with request name, outcome code and duration. | S | C2 | tests with a fake logger. |
-| C6 Unit of work | `IUnitOfWork`, `UnitOfWorkBehavior` for commands only. Sample: `DataContext` implements it; `Save()` is removed. | S | C2 | commits only on success, never for queries; absent registration is fine. |
-| C7 Events | `IEvent`, `IEventHandler<T>`, `IEventCollector`, publish after commit; a failing event handler does not undo the command. | M | C6 | tests for order, failure isolation, events dropped on a failed command. |
-| C8 `BookRoom` (sample) | Write port `IBookingStore`; availability check, `Error.Conflict` when full, raises `RoomBooked`. Remove the placeholder `TestCommand` and `QueryAutoAdded`. | M | C7 | book a room, then `Availability` shows one less. |
-| C9 Read model (sample) | `IAvailabilityReader` built at startup and updated by `RoomBooked`; `Search` and `Availability` read from it, and query handlers no longer take `IDataContext`. | M | C8 | same results as the calculation for the sample data; replaying an event changes nothing. |
-| C10 Timing (optional) | Slow-request warning threshold from configuration. | S | C5 | – |
+| C6 Events | `IEvent`, `IEventHandler<T>`, `IEventCollector`, published after the command succeeds; a failing event handler does not undo the command. | M | C2 | tests for order, failure isolation, events dropped on a failed command. |
+| C7 Timing (optional) | Slow-request warning threshold from configuration. | S | C5 | – |
 
 ### 3.2 params track
 
@@ -93,6 +92,16 @@ the app.
 | X4 Packaging | NuGet metadata for Abstractions, Cqrs, Params, QuickConsole, Testing; CI packs; versioning rule. | S | P1 | packages install into a fresh project. |
 | X5 Analyzers, generator (optional) | Build-time checks; generated registry and invokers. | L | X4 | metadata equality tests against the reflection version. |
 
+### 3.5 Sample track (booking app)
+
+**Goal:** show real write and read sides built on the framework. Nothing here goes into the framework.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| S1 `BookRoom` | Write port `IBookingStore`; availability check, `Error.Conflict` when full, raises `RoomBooked`. Remove the placeholder `TestCommand` and `QueryAutoAdded`. | M | C6 | book a room, then `Availability` shows one less. |
+| S2 Read model | `IAvailabilityReader` built at startup and updated by `RoomBooked`; `Search` and `Availability` read from it, and query handlers no longer take `IDataContext`. | M | S1 | same results as the calculation for the sample data; replaying an event changes nothing. |
+| S3 Save after commands (optional) | The sample's own `SaveAfterCommandBehavior`, as an example of an app-level behaviour. | S | C2 | saves only after successful commands; `Save()` still works. |
+
 ---
 
 ## 4. Suggested order
@@ -104,14 +113,15 @@ The first group gives the largest gain for every new command; later groups can r
 3. **Session control:** A2, A3.
 4. **Richer input and help:** P3, P4, P7, A1, then P5, P6.
 5. **Testing and getting started:** X1, X2, X3, X4.
-6. **Write and read sides:** C6, C7, C8, C9.
-7. **Polish:** A4, A5, A6, C10, X5.
+6. **Events and the sample's write and read sides:** C6, S1, S2, S3.
+7. **Polish:** A4, A5, A6, C7, X5.
 
 ```
-cqrs    C1─C2─C3─C4─C5 ··········· C6─C7─C8─C9
+cqrs    C1─C2─C3─C4─C5 ··········· C6
 params            P1─P2 ── P3─P4─P7 ─ P5─P6
 app                    A2─A3 ─────── A1 ······ A4 A5 A6
 cross                        X1─X2─X3─X4 ······ X5
+sample                                       S1─S2 S3
 ```
 
 ---
@@ -132,7 +142,7 @@ cross                        X1─X2─X3─X4 ······ X5
 | Validation attributes cannot express a rule | logic leaks into handlers | `IValidator<T>` with DI as the escape hatch (C4) |
 | Shell contract changes (A2, A3) break apps | every app's shell needs edits | do both in one release; the booking shell is the check |
 | Line editing differs between terminals | broken input on some consoles | only when interactive; fall back to `ReadLine` (A6) |
-| Projection drift on files or external stores | stale reads | idempotent projections, rebuild at startup (C9) |
+| Projection drift on files or external stores | stale reads | idempotent projections, rebuild at startup (S2) |
 
 ## 7. Tracking checklist
 
@@ -141,11 +151,8 @@ cross                        X1─X2─X3─X4 ······ X5
 - [ ] C3 exception behaviour
 - [ ] C4 validation behaviour
 - [ ] C5 logging behaviour
-- [ ] C6 unit of work
-- [ ] C7 events
-- [ ] C8 `BookRoom`
-- [ ] C9 read model
-- [ ] C10 timing (optional)
+- [ ] C6 events
+- [ ] C7 timing (optional)
 - [ ] P1 params project
 - [ ] P2 startup-argument records
 - [ ] P3 quoted values
@@ -164,6 +171,9 @@ cross                        X1─X2─X3─X4 ······ X5
 - [ ] X3 template
 - [ ] X4 packaging
 - [ ] X5 analyzers, generator (optional)
+- [ ] S1 `BookRoom` (sample)
+- [ ] S2 read model (sample)
+- [ ] S3 save after commands (sample, optional)
 
 ## 8. Smoke script for the sample app
 
