@@ -2,8 +2,8 @@
 
 QuickConsole is a small framework for building interactive console apps on CQRS quickly. It reads the
 startup arguments and the command lines, turns `Search(H1, 30, SGL)` into a request object, and handles
-`Help` and `Exit`. **The application decides what happens with a request:** it calls `Send` and
-displays the outcome, in one class called the shell.
+`Help` and `Exit`, and sends the request through the dispatcher. **The application decides what the
+user sees:** it displays each outcome in one class called the shell.
 
 [samples/BookingApp](../samples/BookingApp) is the reference consumer. Its booking logic is only sample content.
 
@@ -12,17 +12,17 @@ displays the outcome, in one class called the shell.
 ## 1. Approach
 
 ```
- QuickConsole        startup arguments → services → prompt loop
-     │                 line  "Name(a, b, c)"  →  request record      (Help/Exit answered here)
-     ▼
- your IConsoleShell  calls IDispatcher.SendAsync(request), shows the result or error
-     │
+ QuickConsole        startup arguments → services → console host (prompt loop)
+     │                 line  "Name(a, b, c)"  →  session  →  request record   (Help/Exit answered here)
      ▼
  QuickConsole.Cqrs   new DI scope → IValidator<T> → your handler → Result
+     │
+     ▼
+ your IConsoleShell  the host passes it each outcome: ShowResult, ShowError, ShowHelp, ShowExit
 ```
 
 QuickConsole has three segments that work together: **cqrs** (requests, handlers, dispatcher),
-**params** (text into typed values) and **app** (builder, prompt loop, shell contract). See
+**params** (text into typed values) and **app** (builder, session, console host, shell contract). See
 [the design](../docs/quickconsole-framework-design.md#2-the-three-segments); the state of the cqrs
 segment is in [quickconsole-cqrs.md](../docs/quickconsole-cqrs.md).
 
@@ -30,7 +30,7 @@ segment is in [quickconsole-cqrs.md](../docs/quickconsole-cqrs.md).
 |---|---|---|
 | `QuickConsole.Abstractions` | shared | request and handler contracts, `IValidator<T>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
 | `QuickConsole.Cqrs` | cqrs | `Dispatcher` and handler registration; nothing about consoles |
-| `QuickConsole` | app, params | `QuickConsoleApp`, `IConsoleShell`, prompt loop; parser and argument binder (to move into `QuickConsole.Params`); never writes to the console |
+| `QuickConsole` | app, params | `QuickConsoleApp`, `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IConsoleShell`; parser and argument binder (to move into `QuickConsole.Params`); never writes to the console |
 
 Key design ideas:
 
@@ -105,12 +105,11 @@ turn one specific exception into a meaningful error.
 ### 2.3 Write the shell
 
 ```csharp
-class OrderShell(IDispatcher dispatcher) : IConsoleShell
+class OrderShell : IConsoleShell
 {
-    public async Task ExecuteAsync(string line, object request)
+    // the session has already sent the request; the shell only shows what came back
+    public void ShowResult(string line, object request, Result<object> result)
     {
-        var result = await dispatcher.SendAsync(request);
-
         if (result.IsFailure) ShowError(line, result.Error);
         else Console.WriteLine((request, result.Value) switch
         {
@@ -190,13 +189,18 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
   typo of a name or alias.
 * A blank line no longer ends the session: it shows the prompt again. `Exit()` or the end of input
   leaves.
+* A host-neutral session (`ICommandSession`) turns each line into a `SessionOutcome`: the line, the
+  request, the `Result` and its kind (result, help, exit, blank, parse error). The prompt loop is now
+  the console host on top of it. The session sends the request, so the shell's `ExecuteAsync(line,
+  request)` became `ShowResult(line, request, result)`: a shell no longer needs `IDispatcher`. Apps get
+  a session of their own in a later slice (`BuildSessionAsync`).
 
 ---
 
 ## 4. What comes next
 
 See [the implementation plan](../docs/quickconsole-implementation-plan.md). The review fixes are done
-(configuration in DI moved to the params track). Next comes a host-neutral session: output becomes data (output items shaped by renderers and delivered by
+(configuration in DI moved to the params track). The host-neutral session is in place; next, output becomes data (output items shaped by renderers and delivered by
 sinks), so the same app runs in the console, inside a desktop app such as a WinForms form, or in a
 terminal window. `IConsoleShell` is replaced along the way. Then the cqrs pipeline behaviours,
 cancellation and run modes, and a separate params project. Validation moves to FluentValidation

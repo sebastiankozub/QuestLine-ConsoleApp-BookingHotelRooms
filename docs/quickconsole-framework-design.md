@@ -344,8 +344,14 @@ touch its controls directly. The session does not use `ConfigureAwait(false)` on
 Long commands run asynchronously; one command runs at a time per session (a second `ExecuteAsync` while
 one is running waits).
 
-`IConsoleShell` is today's single presentation class; it is replaced by renderers and the console host
-(plan slice H2). The booking app's formats become renderers.
+The session exists (plan slice H1): `RunAsync` builds it and the prompt loop is the console host on top
+of it. Until H3 it is built only inside `RunAsync`, and `IAsyncDisposable` waits until the session owns
+the service provider. A constructor that rejects a value (F6) gives kind parse error with code
+`Validation`: the kind says where the line stopped, the code says why.
+
+`IConsoleShell` is today's single presentation class: the console host passes it each outcome
+(`ShowResult`, `ShowError`, `ShowHelp`, `ShowExit`) and it no longer sends requests. It is replaced by
+renderers and sinks (plan slice H2). The booking app's formats become renderers.
 
 ### 6.2 Built-in commands
 
@@ -456,7 +462,7 @@ usage line.
 |---|---|---|
 | cqrs | contracts, dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` | behaviours, extra error codes and error details, FluentValidation, events |
 | params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, "did you mean", constructor rejections as validation, `DateRange`, `RequiredArgument` | own project, startup-argument records, quoted/named/rest, converters, descriptions |
-| app | `QuickConsoleApp`, `IConsoleShell`, loop, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session | session API, output items and sinks, embedding, default renderers, WinForms sample, terminal window host, configuration in DI, inline handlers, `Help(Name)`, cancellation, run modes, JSON output, prompting, console text sink, line editing |
+| app | `QuickConsoleApp`, `IConsoleShell`, session API with the console host on top, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session | output items and sinks, embedding, default renderers, WinForms sample, terminal window host, configuration in DI, inline handlers, `Help(Name)`, cancellation, run modes, JSON output, prompting, console text sink, line editing |
 | cross-cutting | tests for each segment | testing package with snapshots, sample, template, scaffolding, packaging, add-ons |
 
 The review of December 2026 found gaps that became the fixes track in the plan; it is closed. F1 and F3–F7

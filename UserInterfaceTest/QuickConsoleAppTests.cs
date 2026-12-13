@@ -40,18 +40,19 @@ public class QuickConsoleAppTests
     {
         public List<string> Calls { get; } = [];
         public List<object> Requests { get; } = [];
-        public bool ThrowOnExecute { get; set; }
+        public List<Result<object>> Results { get; } = [];
+        public bool ThrowOnShowResult { get; set; }
         public int Prompts { get; private set; }
 
         public void ShowPrompt() => Prompts++;
 
-        public Task ExecuteAsync(string line, object request)
+        public void ShowResult(string line, object request, Result<object> result)
         {
-            if (ThrowOnExecute)
+            if (ThrowOnShowResult)
                 throw new InvalidOperationException("broken shell");
 
             Requests.Add(request);
-            return Task.CompletedTask;
+            Results.Add(result);
         }
 
         public void ShowError(string line, Error error) => Calls.Add($"error {error.Code}");
@@ -159,13 +160,14 @@ public class QuickConsoleAppTests
     }
 
     [Test]
-    public async Task TypedRequests_AreHandedToTheShell_UntilExit()
+    public async Task TypedRequests_AreShownByTheShell_UntilExit()
     {
         var shell = await Run(["Note(x)", "Exit()", "Note(x)"]);
 
         Assert.Multiple(() =>
         {
             Assert.That(shell.Requests, Is.EqualTo(new object[] { new NoteCommand("x") }));
+            Assert.That(shell.Results.Select(r => r.Value), Is.EqualTo(new object[] { Unit.Value }));
             Assert.That(shell.Calls, Is.EqualTo(new[] { "exit [Exit()]" }));
         });
     }
@@ -202,7 +204,7 @@ public class QuickConsoleAppTests
     [Test]
     public async Task ShellThatThrows_DoesNotEndTheSession()
     {
-        _shell.ThrowOnExecute = true;
+        _shell.ThrowOnShowResult = true;
 
         var shell = await Run(["Note(x)", "Exit()"]);
 
