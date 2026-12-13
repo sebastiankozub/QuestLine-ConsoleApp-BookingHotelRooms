@@ -13,7 +13,7 @@ formatter makes text of it: JSON is the built-in standard, and apps inject their
 The work is split into a track of fixes from the December 2026 review (closed), one track per segment
 (**cqrs**, **params**, split into startup arguments and command parameters, **app**), a **hosts** track
 that puts the session inside any app, an **attach** track that drives a running app from another window
-and covers ASP.NET, a cross-cutting track, and a sample track with three sample apps (the booking
+and covers ASP.NET, a cross-cutting track, and a packages track that ships the framework as layered NuGet packages, and a sample track with three sample apps (the booking
 console, a weather WinForms app with a chart, and a weather ASP.NET app), which show the framework in use
 but are not part of it. Tracks say *what* a slice belongs to; the milestones in section 4
 say *when*, each ending in something a user can do that they could not do before.
@@ -102,7 +102,7 @@ are planned as two groups: what the app reads when it starts, and what each comm
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
-| P1 Own project | Move parser, registry, binder and `ConsoleCommands` into `QuickConsole.Params`, depending only on Abstractions. `Help`/`Exit` stay in app. Shared by both groups below. | S | – | params has no reference to Cqrs or `QuickConsole`; all tests green. |
+| P1 Own project | Replaced by N2: the binder and startup arguments go into the App package; command lines, the registry and `ConsoleCommands` stay in Console (design 2.2). | – | – | – |
 
 #### 3.2.1 Startup arguments: parsing and validation
 
@@ -111,7 +111,7 @@ startup argument stops the app with every problem and the usage line, before any
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
-| P2 Startup-argument records | `app.Arguments<T>()` binds `--name value` to a record with the same binder; usage line built from the record. Missing, unknown and badly typed arguments fail before startup. The booking app uses `BookingArgs`. | M | P1 | tests: missing, invalid, optional, case-insensitive; booking app starts as before. |
+| P2 Startup-argument records | `app.Arguments<T>()` binds `--name value` to a record with the same binder; usage line built from the record. Missing, unknown and badly typed arguments fail before startup. The booking app uses `BookingArgs`. | M | N2 | tests: missing, invalid, optional, case-insensitive; booking app starts as before. |
 | P8 Configuration in DI (was F2) | Command-line arguments become part of `app.Configuration`, which is registered as `IConfiguration`; `AddOptions()`, and `app.Options<T>(section)` binds a section. `--Section:Key value` overrides a file setting: settings files are added with `app.AddSettingsFile(path, optional)`, which keeps them before the command line, so overrides apply to values read at any time (decided 2026-12-13). The booking app drops its manual `IConfigurationRoot` registration. | S | – | tests: a handler gets `IOptions<T>`; a command-line value wins over a file. |
 | P9 Startup-argument validation | Rules beyond types: an `AbstractValidator<T>` for the startup-argument record, or for an options class bound with `app.Options<T>`, runs before startup (in app, where params and cqrs meet). Every failure is reported with the usage line, and the app does not start. | S | P2, P8, C4 | tests: invalid arguments and options stop startup with all messages; valid ones start; no validator means no check. |
 
@@ -122,11 +122,11 @@ validation errors (F6, done), and rules on the values are FluentValidation valid
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
-| P3 Quoted values | `"Doe, John"` stays one argument; `\"` inside quotes. | S | P1 | parser tests, including the existing cases. |
+| P3 Quoted values | `"Doe, John"` stays one argument; `\"` inside quotes. | S | N2 | parser tests, including the existing cases. |
 | P4 Named arguments | `key=value`, mixed after positional ones; unknown or duplicate names fail. An optional middle parameter can be skipped by naming the later ones. | M | P3 | table-driven tests. |
 | P5 Rest parameters | a last `T[]` parameter takes the remaining values. | S | P3 | tests. |
-| P6 Converters | `ICommandArgumentConverter<T>` for types that are not `IParsable<T>`, registered in the app. | S | P1 | tests; registry accepts such parameters. |
-| P7 Descriptions | `[Description]` on records and parameters, or XML doc comments (`<summary>`, `<param>`) when the documentation file is generated; `CommandInfo` lists parameters with type, default, allowed enum values and description. | S | P1 | tests for both sources. |
+| P6 Converters | `ICommandArgumentConverter<T>` for types that are not `IParsable<T>`, registered in the app. | S | N2 | tests; registry accepts such parameters. |
+| P7 Descriptions | `[Description]` on records and parameters, or XML doc comments (`<summary>`, `<param>`) when the documentation file is generated; `CommandInfo` lists parameters with type, default, allowed enum values and description. | S | N2 | tests for both sources. |
 
 ### 3.3 app track
 
@@ -174,7 +174,7 @@ QuickConsole next to their own pipeline without starting a second web server. Se
 | R2 `-r` client | `app -r "line"` (repeatable), `app -r --script <file> [--continue]`: the arguments are checked before anything is built (`QuickConsoleApp.CreateBuilder`, or `QuickAttach.TryRunClientAsync(args)` in other apps), so the client connects, prints the JSON reply and exits with A3's codes without starting a second copy of the app. Finds the instance by app name, or `--pid` when several run; a clear error when none listens. | M | R1, A3 | tests: the client never builds the app; `--pid` needed with two instances; no instance gives a clear error and exit code 70. |
 | R3 Interactive attach | `app -r` without a line opens a prompt in this window that drives the running app; Help lists the commands reachable over the pipe. | S | R2 | tests with fake input over a pipe; manual: the booking console in one window driven from another (S6), and the weather desktop app driven from a terminal (D4). |
 | R0 ASP.NET spike | Answers the open points in [quickconsole-aspnet.md](quickconsole-aspnet.md) section 4 (argument parsing, IIS identity, containers, App Service, shutdown, startup order) with small tests or manual runs, and records them there. | S | R1 | each open point has an answer in the doc; R4 and R5 adjusted to them. |
-| R4 Generic host package | `QuickConsole.Hosting` (adds only `Microsoft.Extensions.Hosting`): `services.AddQuickConsole(assemblies).AddAttach()` in a host app, scanning only the named assemblies with QuickConsole's own dispatcher; the pipe server as a hosted service that listens after `ApplicationStarted` and stops with the host; `QuickAttach.WithoutOwnArguments(args)`; `app.RunOrProcessAsync(args)`: `-p` runs with the app's DI and configuration without starting the host (no Kestrel, no hosted services), otherwise `app.RunAsync()`. | M | R0, R2 | tests on a generic host: `-p` runs a query and no hosted service starts; exit codes; the app's own arguments still bind; `-r` reaches the hosted pipe. |
+| R4 Generic host package | Built in the Asp package (N4; adds only `Microsoft.Extensions.Hosting`): `services.AddQuickConsole(assemblies).AddAttach()` in a host app, scanning only the named assemblies with QuickConsole's own dispatcher; the pipe server as a hosted service that listens after `ApplicationStarted` and stops with the host; `QuickAttach.WithoutOwnArguments(args)`; `app.RunOrProcessAsync(args)`: `-p` runs with the app's DI and configuration without starting the host (no Kestrel, no hosted services), otherwise `app.RunAsync()`. | M | R0, R2 | tests on a generic host: `-p` runs a query and no hosted service starts; exit codes; the app's own arguments still bind; `-r` reaches the hosted pipe. |
 | R5 ASP.NET sample | Moved to the sample track as the weather web app, W1–W3 (3.5.3): QuickConsole added to an existing DI stack, `-r` and `-p` tested, and a chart page. | – | – | – |
 | R6 Connect tool (optional) | `dotnet quickconsole connect <app> "line"` (the X6 dotnet tool) does what `-r` does without the app's binaries. | S | R2, X6 | tests against a test pipe server. |
 
@@ -185,10 +185,43 @@ QuickConsole next to their own pipeline without starting a second web server. Se
 | X1 Testing package | `QuickConsole.Testing`: run lines through the real session with test services and a recording sink; returns the outcomes and the text transcript, which can be compared with a stored snapshot file. Port the booking shell tests. | M | H2 | a command test is 5 lines or fewer. |
 | X2 Sample | `samples/HelloQuickConsole`: one query, one command, one test, about 30 lines. | S | X1 | runs in CI. |
 | X3 Template | `dotnet new quickconsole` from the sample. | S | X2 | creates a building, passing solution. |
-| X4 Packaging | NuGet metadata for Abstractions, Cqrs, Params, QuickConsole, Testing, Hosting; CI packs; versioning rule. | S | P1, R4 | packages install into a fresh project. |
-| X5 Analyzers, generator (optional) | Build-time checks; generated registry and invokers. | L | X4 | metadata equality tests against the reflection version. |
+| X4 Packaging | Replaced by N5 and N6 in the packages track (3.6). | – | – | – |
+| X5 Analyzers, generator (optional) | Build-time checks; generated registry and invokers. | L | N5 | metadata equality tests against the reflection version. |
 | X6 Scaffolding | `dotnet quickconsole add query ListOrders` (a dotnet tool) writes the request, handler and test files in the project's style. | M | X3 | creates files that build and pass. |
-| X7 Spectre add-on (optional) | Outside the core: `QuickConsole.Spectre`, a console sink and formatter on Spectre.Console (tables, colours). Apps take it only if they want it. The terminal window host is H5; saving stays the app's business (D11, sample S3). | M | X4, A7 | each has its own sample and tests. |
+| X7 Spectre add-on (optional) | Outside the core: `QuickConsole.Spectre`, a console sink and formatter on Spectre.Console (tables, colours). Apps take it only if they want it. The terminal window host is H5; saving stays the app's business (D11, sample S3). | M | N5, A7 | each has its own sample and tests. |
+
+### 3.6 Packages track
+
+**Goal:** the framework installs from NuGet as packages layered the way a user adopts it (design 2.2,
+D19). Each package adds one capability and depends only on those below it:
+
+```
+ Quick.Asp            ASP.NET and generic-host apps: -p without the host, attach as a hosted service
+    │
+ Quick.Cmd            -p runs and scripts, the attach pipe, the -r client
+    │
+ Quick.Console        text commands into handlers: registry, session, sinks, console host, embedding
+    │        │
+    │     Quick.Cqrs  dispatcher, behaviours, events
+    │        │
+ Quick.App   │        startup arguments and the shared binder (text → typed value)
+    │        │
+ Quick.Cqrs.Abstractions   contracts, Result, Error (domain projects need only this)
+
+ Quick.Testing → Quick.Console          add-ons (.Terminal, .Spectre) → Quick.Console
+```
+
+App and Cqrs never reference each other; Console is where they meet. IDs are as proposed by the owner;
+N1 settles the prefix (design open question 10).
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| N1 Names and the dependency rule | Decide the prefix (question 10). Rename projects, assemblies and root namespaces to the package IDs: today's `QuickConsole.Abstractions` becomes Cqrs.Abstractions, `QuickConsole.Cqrs` becomes Cqrs and `QuickConsole` becomes Console. Add an architecture test that every framework assembly references only the assemblies below it in design 2.2. Docs, samples and the user guide follow the new names. Best done early, while renaming is cheap. | S | – | the rename builds and tests green; the dependency test fails when a forbidden reference is added. |
+| N2 App package | New App project (replaces P1). The binder becomes a small public API (`text → typed value`, also used by P6 converters), next to `RequiredArgument` and a base builder (`Services`, `Configuration`, `OnStart`) that Console's app builder extends. App references Cqrs.Abstractions and the configuration packages, not Cqrs. P2, P8 and P9 are then built here. | M | N1 | Console binds command arguments through App's binder; App has no reference to Cqrs; a console tool can read typed startup arguments with App alone. |
+| N3 Cmd package | New Cmd project on Console. A3, A9 and R1–R3 are built here, not in Console. The `-r` client path checks arguments and connects without building the app (R2). | S | N1 | Console has no pipe or runner code; the dependency test covers Cmd. |
+| N4 Asp package | New Asp project on Cmd and `Microsoft.Extensions.Hosting` only, with no ASP.NET Core framework reference, so workers can use it too. R4 is built here. | S | N1, N3 | the dependency test covers Asp; the weather web sample (W1) references only Asp. |
+| N5 Package build (replaces X4) | NuGet metadata for every package (ID, description, README from the user guide, licence, icon, repository), XML docs, SourceLink and symbols. One version for all packages, set in one place. CI packs to a local feed, and a test installs each package into a fresh project from that feed and builds the matching user-guide example. | S | N2, N3, N4 | the four user stories build from the local feed: App alone for startup arguments; Console for text commands; Cmd for `-p` and `-r`; Asp in a minimal API. |
+| N6 Publish | Publishing to nuget.org from a tagged release, with the API key as a CI secret. Request a prefix reservation if the prefix is distinctive. Semantic versioning from the first release (section 5). | S | N5 | a prerelease is on nuget.org and installs into a fresh project. |
 
 ### 3.5 Sample track
 
@@ -254,14 +287,14 @@ are collected in M11 and can be picked up at any time once their dependencies ar
 | # | Milestone | Direction: at the end you can… | Slices, in order | Check |
 |---|---|---|---|---|
 | M0 | Review fixes (done) | rely on what exists: handler check, case-insensitive names, structs, "did you mean" | F1, F3–F7 | closed 2026-12-13 |
-| M1 | Output as data | get every result as the handler's C# object in any number of outputs, as the JSON standard by default or through the app's own formatter; errors with per-field details | H1 (done), C1, H2, S4 | the booking sample prints its own polished text through its formatter; an app with no output attached prints JSON |
+| M1 | Output as data | get every result as the handler's C# object in any number of outputs, as the JSON standard by default or through the app's own formatter; errors with per-field details | H1 (done), C0 (done), N1, C1, H2, S4 | the booking sample prints its own polished text through its formatter; an app with no output attached prints JSON |
 | M2 | Inside other apps | host the session inside a desktop app and show a typed result as a chart, with one DI setup for every host | H3, D1, D2, D3 | in the weather desktop app, `Forecast(Oslo, 3)` typed in the text box draws temperature, rain and cloud cover |
-| M3 | From another window | run lines and scripts with `-p` and exit codes, and drive any running app (a console app with its prompt open, the weather desktop app) from a second terminal with `-r` | A3, A9, R1, R2, R3, S6, D4 | the booking smoke script runs as a `-p` script in CI; the desktop chart redraws for a line typed in another window |
-| M4 | ASP.NET | add QuickConsole to an existing ASP.NET app's DI stack and question it with `-r` and `-p` without starting a second web server | R0, R4, W1, W2, W3 | the spike's answers are in the ASP.NET doc; in the weather web app, a reading added with `-r` shows on the chart page, and `-p` works with the app down |
+| M3 | From another window | run lines and scripts with `-p` and exit codes, and drive any running app (a console app with its prompt open, the weather desktop app) from a second terminal with `-r` | N3, A3, A9, R1, R2, R3, S6, D4 | the booking smoke script runs as a `-p` script in CI; the desktop chart redraws for a line typed in another window |
+| M4 | ASP.NET | add QuickConsole to an existing ASP.NET app's DI stack and question it with `-r` and `-p` without starting a second web server | R0, N4, R4, W1, W2, W3 | the spike's answers are in the ASP.NET doc; in the weather web app, a reading added with `-r` shows on the chart page, and `-p` works with the app down |
 | M5 | A dependable pipeline | trust every request to be validated, logged, cancellable and safe from exceptions, written once | C2, C3, C4, C5, A2, A5 | the booking sample's validators on FluentValidation; Ctrl+C cancels a long command; a log line per request |
-| M6 | Startup configuration | declare startup arguments and options as records, validated before the app starts | P1, P2, P8, P9 | the booking sample starts from `BookingArgs`; bad arguments list every problem with the usage |
+| M6 | Startup configuration | declare startup arguments and options as records, validated before the app starts | N2, P2, P8, P9 | the booking sample starts from `BookingArgs`; bad arguments list every problem with the usage |
 | M7 | Comfortable commands | type quoted, named and rest arguments, read per-command help, be asked for what is missing | P3, P4, P7, A1, A10, P5, P6 | `Help(Name)` shows described parameters; a command with missing arguments prompts for them |
-| M8 | A new app in minutes | start from `dotnet new`, test a command in five lines, read results as plain text without a formatter, install from NuGet | X1, A7, X2, X3, X4, A8, X6, R6 | a fresh template app with one query and one test builds and passes in CI |
+| M8 | A new app in minutes | start from `dotnet new`, test a command in five lines, read results as plain text without a formatter, install from NuGet | X1, A7, X2, X3, N5, N6, A8, X6, R6 | a fresh template app with one query and one test builds and passes in CI; each of the four packages installs from nuget.org into a fresh project |
 | M9 | Full CQRS sample | see, in the booking sample, a write side with events and a read model kept current by them | C6, S1, S2, S3 | book a room, then `Availability` shows one less, from the read model |
 | M10 | Polished booking console | use the booking console as a showcase: Ctrl+C, colours, history and completion, and a walkthrough | A4, A6, S5, S7 | the walkthrough's steps run as written |
 | M11 | Optional polish | – | C7, X5, X7, H5 | per slice |
@@ -278,10 +311,11 @@ independent and can run in parallel with M3 to M5; M8 needs a stable surface to 
 ## 5. Cross-cutting rules
 
 * **Branching:** one branch per group of slices, one commit per slice, merged to `master` when green.
-* **Boundaries:** params and cqrs never reference each other; app is the only place they meet. New
-  areas start as namespaces and become packages only when needed alone.
+* **Boundaries:** packages follow design 2.2: App and Cqrs never reference each other, Console is where
+  they meet, and each package references only those below it (checked by N1's test). New areas start as
+  namespaces inside an existing package.
 * **Naming:** `QuickConsole` is the framework name; packages are `QuickConsole.*`.
-* **Breaking changes:** signatures may change freely until X4. After that, semantic versioning.
+* **Breaking changes:** signatures may change freely until the first published release (N6). After that, semantic versioning.
 
 ## 6. Risks
 
@@ -289,7 +323,7 @@ independent and can run in parallel with M3 to M5; M8 needs a stable surface to 
 |---|---|---|
 | Reflection invoker bugs | handlers not found or called wrongly | thorough dispatcher tests; the generator (X5) reuses them |
 | FluentValidation changes its API or licence | validators need edits | validators are plain app classes behind one behaviour (C4); only the behaviour talks to the library |
-| Replacing `IConsoleShell` with sinks and formatters (H2) breaks apps | every app's shell needs moving | done before X4 (no compatibility promise yet); the booking app is the check; its shell becomes a text formatter one for one |
+| Replacing `IConsoleShell` with sinks and formatters (H2) breaks apps | every app's shell needs moving | done before the first release, N6 (no compatibility promise yet); the booking app is the check; its shell becomes a text formatter one for one |
 | JSON by default is not friendly at an interactive prompt | new apps look raw until they add a formatter | the opt-in plain-text formatter with `IValueFormatter<T>` per type (A7); the booking app shows a full custom formatter |
 | Desktop hosts call into the session from the UI thread | frozen UI or cross-thread exceptions | sinks run on the caller's context and one command runs at a time (H3 tests); long work stays async |
 | Terminal UI library changes or is dropped | the terminal window host breaks | kept in an optional add-on (H5); the core has no third-party UI dependency |
@@ -319,6 +353,7 @@ M1 Output as data
 
 - [x] H1 Session API
 - [x] C0 Command and query dispatch (taken early, outside the milestone order)
+- [ ] N1 Names and the dependency rule
 - [ ] C1 Error codes and details
 - [ ] H2 Output sinks and formatters
 - [ ] S4 Polished console output
@@ -332,6 +367,7 @@ M2 Inside other apps
 
 M3 From another window
 
+- [ ] N3 Cmd package
 - [ ] A3 `-p` runs and scripts
 - [ ] A9 `--output json`
 - [ ] R1 Attach pipe in any host
@@ -343,6 +379,7 @@ M3 From another window
 M4 ASP.NET
 
 - [ ] R0 ASP.NET spike
+- [ ] N4 Asp package
 - [ ] R4 Generic host package
 - [ ] W1 Existing DI stack first
 - [ ] W2 Chart page
@@ -359,7 +396,7 @@ M5 A dependable pipeline
 
 M6 Startup configuration
 
-- [ ] P1 Own project
+- [ ] N2 App package (replaces P1)
 - [ ] P2 Startup-argument records
 - [ ] P8 Configuration in DI (was F2)
 - [ ] P9 Startup-argument validation
@@ -380,7 +417,8 @@ M8 A new app in minutes
 - [ ] A7 Plain-text formatter (opt-in)
 - [ ] X2 Sample
 - [ ] X3 Template
-- [ ] X4 Packaging
+- [ ] N5 Package build (replaces X4)
+- [ ] N6 Publish
 - [ ] A8 Inline handlers
 - [ ] X6 Scaffolding
 - [ ] R6 Connect tool (optional)

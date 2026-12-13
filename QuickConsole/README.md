@@ -38,7 +38,7 @@ segment is in [quickconsole-cqrs.md](../docs/quickconsole-cqrs.md).
 |---|---|---|
 | `QuickConsole.Abstractions` | shared | request and handler contracts, `IValidator<T>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
 | `QuickConsole.Cqrs` | cqrs | the dispatcher behind `ICommandDispatcher`, `IQueryDispatcher` and `IDispatcher`, and handler registration; nothing about consoles, usable on its own |
-| `QuickConsole` | app, params | `QuickConsoleApp`, `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IConsoleShell`; parser and argument binder (to move into `QuickConsole.Params`); never writes to the console |
+| `QuickConsole` | app, params | `QuickConsoleApp`, `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IConsoleShell`; parser and argument binder (the binder moves into the App package, plan N2); never writes to the console |
 
 Key design ideas:
 

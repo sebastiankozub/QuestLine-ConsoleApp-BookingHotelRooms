@@ -104,23 +104,47 @@ choice, and it may attach several.
 * **params → app:** command names, usage and parameter descriptions feed `Help` and `Help(Name)`.
 * **cqrs and params share one error model:** both return `Result` with an `Error(Code, Message)`, so sinks and
   formatters show parse errors and handler errors the same way, and `-p`/`-r` runs map codes to exit codes.
-* **params and cqrs never reference each other.** Both depend only on `QuickConsole.Abstractions`.
+* **params and cqrs never reference each other.** Both depend only on the contracts; as packages, App
+  (binder, startup arguments) and Cqrs meet only in Console (2.2).
 
-### 2.2 Projects
+### 2.2 Packages
 
-| Project | Segment | Depends on |
-|---|---|---|
-| `QuickConsole.Abstractions` | shared: request and handler contracts, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` | nothing |
-| `QuickConsole.Cqrs` | cqrs | Abstractions, FluentValidation |
-| `QuickConsole.Params` | params | Abstractions |
-| `QuickConsole` | app | Cqrs, Params |
-| `QuickConsole.Testing` | test helpers | QuickConsole |
-| `QuickConsole.Hosting` | QuickConsole inside a generic-host app (ASP.NET, workers): `-p` without starting the host, the attach pipe as a hosted service, 6.11 | QuickConsole, Microsoft.Extensions.Hosting |
+The framework ships as packages layered in the order a user adopts them: read startup arguments, add text
+commands, reach the app from a terminal, then reach an ASP.NET app. Each package depends only on packages
+below it. The IDs are the owner's proposal; the prefix is open (question 10).
 
-Domain and service projects reference only `QuickConsole.Abstractions`. The app references `QuickConsole`.
-Today params lives inside the `QuickConsole` project as a namespace; it becomes its own project once its
-boundary is clean (plan slice P1). New areas start as namespaces and become packages only when someone
-needs them on their own.
+| # | Package (proposed ID) | Role | Contains | Depends on |
+|---|---|---|---|---|
+| 0 | `Quick.Cqrs.Abstractions` | contracts | requests, handler contracts, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` | nothing |
+| 0 | `Quick.Cqrs` | cqrs core | dispatcher, handler scanning, behaviours, events | Cqrs.Abstractions, DI abstractions, FluentValidation |
+| 1 | `Quick.App` | startup | the shared binder (text → typed value, D10), startup-argument records, configuration and options, startup validation, a base builder (`Services`, `Configuration`, `OnStart`) | Cqrs.Abstractions, Configuration packages, FluentValidation |
+| 2 | `Quick.Console` | text commands | command lines, registry, session, `Help`/`Exit`, sinks and formatters (JSON default), the console host, the console app builder, embedding (`AddQuickConsole`) | App, Cqrs |
+| 3 | `Quick.Cmd` | from another window | the `-p` runner and scripts with exit codes, the attach pipe server, the `-r` client | Console |
+| 4 | `Quick.Asp` | generic-host apps | `-p` without starting the host, the attach pipe as a hosted service (6.11); any generic-host app, ASP.NET and workers alike | Cmd, Microsoft.Extensions.Hosting |
+| – | `Quick.Testing` | test helpers | the session with a recording sink, snapshot transcripts | Console |
+| – | add-ons (`.Terminal`, `.Spectre`) | optional | terminal window host, Spectre output | Console |
+
+```mermaid
+graph BT
+  CA[Cqrs.Abstractions]
+  CQ[Cqrs] --> CA
+  APP[App] --> CA
+  CON[Console] --> APP
+  CON --> CQ
+  CMD[Cmd] --> CON
+  ASP[Asp] --> CMD
+  TST[Testing] --> CON
+```
+
+Rules:
+
+* **App and Cqrs never reference each other.** Reading startup arguments needs no handlers, and handlers
+  need no text. Console is the only place they meet. The params segment is split between packages: the
+  binder and startup arguments go into App, command lines into Console.
+* **Domain and service projects reference only Cqrs.Abstractions.** A non-text app (an API, a worker) adds
+  Cqrs; a console app adds Console; an app reachable from a terminal adds Cmd; a generic-host app adds Asp.
+* **One version for all packages**, released together, so the dependency graph never mixes versions.
+* A test checks the graph: each assembly references only the assemblies below it (plan N1).
 
 ---
 
@@ -374,7 +398,7 @@ A **host** owns input and decides where output goes:
 | console | `TextReader` prompt loop; `-p` one-line runs and scripts; Ctrl+C | the sinks the app attached; JSON to the console when none | built in: `app.RunAsync()` |
 | embedded | the app calls `ExecuteAsync`, for example on a text box's Enter key | sinks the app attaches, for example `app.AddEventOutput()` raising `Written` for another form to subscribe to | built in: `app.BuildSessionAsync()`, no UI code |
 | terminal window | input line with history in a full-screen terminal UI | output pane | add-on package (6.9) |
-| attach pipe | lines from an `-r` client in another window, into any of the hosts above | JSON back over the pipe | built in (6.10); as a hosted service in `QuickConsole.Hosting` (6.11) |
+| attach pipe | lines from an `-r` client in another window, into any of the hosts above | JSON back over the pipe | built in (6.10); as a hosted service in the Asp package (6.11, 2.2) |
 
 **Output** (plan slice H2) keeps the result a C# object to the end:
 
@@ -540,7 +564,7 @@ var app = builder.Build();
 await app.RunOrProcessAsync(args);                                  // -p: run here, then exit; else RunAsync
 ```
 
-The pieces live in `QuickConsole.Hosting`, which adds only `Microsoft.Extensions.Hosting`, so the same
+The pieces live in the Asp package (2.2), which adds only `Microsoft.Extensions.Hosting`, so the same
 works for worker services and any generic-host app. The options considered, the open points to check
 (argument parsing, IIS and containers, hosted services under `-p`) and the recommendation are in
 [quickconsole-aspnet.md](quickconsole-aspnet.md).
@@ -588,7 +612,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D6 | Where `Result` lives | **`QuickConsole.Abstractions`** | Services use it without referencing the console. |
 | D7 | Target frameworks | **net8.0 now; net10.0 when the repo moves** | Keeps CI green; nothing newer is needed. |
 | D8 | Who writes output | **Sinks the app attaches, given the typed outcome**; text is made by a formatter: **JSON by default**, or one the app injects | Apps differ in what they show and where: the same commands must work in a console, a script reading JSON and a desktop form, and the handler's C# object should reach each without a text step in between. |
-| D9 | Segment boundaries | **Namespaces first, packages when needed alone** | Avoids splitting before the boundaries settle. |
+| D9 | Segment boundaries | **Namespaces first, packages when needed alone** (superseded by D19 for the package list) | Avoids splitting before the boundaries settle. |
 | D10 | Startup arguments and command arguments | **One binder for both** | Same conversion rules and error messages everywhere. |
 | D11 | Persistence and saving | **Left to the app** | Stores differ too much; an app-level behaviour covers saving after commands. |
 | D12 | Handler failures | **`Result` for expected, exceptions for faults** | One catch in the pipeline; handlers stay free of `try/catch`, and signatures say how they fail. |
@@ -597,6 +621,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D15 | Driving an app from another window | **Any host can expose its session on a local pipe (`-r`); `-p` runs the line in a new process** | Starting a second instance (a whole ASP.NET app) to run one line is slow and cannot see live memory; a local pipe limited to the app's own account needs no network exposure, and `-p` still works when the app is down. |
 | D16 | Command-line vocabulary | **One for every app: `-p` and `-r`, each with a line, `--script` or nothing (prompt)** | Console apps and host apps are used the same way from a terminal; one runner serves both. |
 | D18 | Positioning and the size of the CQRS core | **Text and attach access to CQRS handlers is the product; the own CQRS core is the default, small and standard**: separate `ICommandDispatcher` and `IQueryDispatcher`, behaviours (C2–C5), in-process events (C6), and no more | Competing as one more mediator adds little; reaching handlers as text, from scripts and from another window, is what no mediator offers. A small standard core is quick, fits the text layer and stays easy to replace or adapt later. |
+| D19 | Packages | **Cqrs.Abstractions and Cqrs at the base, then App → Console → Cmd → Asp, one version for all** (2.2); prefix open (question 10) | Follows the order a user adopts the framework in: each package adds one capability and pulls in only what is below it, so an app that only needs startup arguments, or only the CQRS core, takes no console, pipe or hosting code. |
 | D17 | Samples | **The booking app is a sample only**; framework docs use a neutral example | Keeps the framework free of one business, and shows that an app's text is its own formatter. |
 
 ### Open questions for the owner
@@ -617,3 +642,12 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
    lines in the app.)
 9. ~~One-line runs: one vocabulary for console apps and other apps?~~ Decided 2026-12-13: yes, `-p` and
    `-r` (D16).
+10. Package prefix (2.2, D19): `Quick.*` as proposed, or a distinctive one? On 2026-12-13 every proposed
+    ID was free on nuget.org, but at least 38 packages from other publishers already start with `Quick.`
+    (among them `Quick.AspNetCore`, `Quick.Shell`, `Quick.Common`). The prefix therefore cannot be
+    reserved, and our packages would look like part of other families. A namespace `Quick.Console` also
+    hides `System.Console` inside our own `Quick.*` code. `QuickConsole.*` was free apart from one
+    unrelated Unity package, and can be reserved. (Recommendation: `QuickConsole.App`, `QuickConsole` for
+    the text-command package, `QuickConsole.Cmd`, `QuickConsole.Hosting`, with `QuickConsole.Cqrs` and
+    `.Cqrs.Abstractions` at the base. This keeps the four roles and their order, and today's names change
+    the least.)
