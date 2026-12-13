@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using QuickConsole.Core;
 using QuickConsole.Commands;
 using QuickConsole.Cqrs;
+using QuickConsole;
 using QuickConsole.Abstractions;
 using QuickConsole.Options;
 
@@ -127,6 +128,23 @@ public class CommandLineProcessorTests
         var result = await _processor.ProcessCommandAsync("Done()");
 
         Assert.That(result.Result, Is.EqualTo("OK"));
+    }
+
+    [Test]
+    public async Task RegisteredSuccessMessage_IsPrintedInsteadOfOk()
+    {
+        using var services = new ServiceCollection()
+            .AddSingleton<IDispatcher, Dispatcher>()
+            .AddTransient<IRequestHandler<DoneCommand, Unit>, DoneCommandHandler>()
+            .AddSuccessMessage<DoneCommand>("All done")
+            .BuildServiceProvider();
+
+        var processor = new CommandLineProcessor(new LineCommandParser(), new CommandRegistry([typeof(DoneCommand)]),
+            Options.Create(new UserInterfaceCommandsOptions { Help = "Help", Exit = "Exit" }), null, services);
+
+        var result = await processor.ProcessCommandAsync("Done()");
+
+        Assert.That(result.Result, Is.EqualTo("All done"));
     }
 
     [Test]

@@ -94,7 +94,7 @@ public class BookingHandlersTests
     // ---- Save ------------------------------------------------------------------
 
     [Test]
-    public async Task Save_SavesDataContext_AndReportsSaved()
+    public async Task Save_SavesDataContext_AndSucceeds()
     {
         var dataContext = new FakeDataContext();
 
@@ -102,7 +102,7 @@ public class BookingHandlersTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(result.Value, Is.EqualTo("Saved"));
+            Assert.That(result.IsSuccess, Is.True);
             Assert.That(dataContext.SaveCalls, Is.EqualTo(1));
         });
     }

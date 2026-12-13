@@ -4,13 +4,13 @@ using QuickConsole.Abstractions;
 namespace ConsoleBookingApp.Handlers;
 
 /// <summary>Save(): writes the bookings back to their file.</summary>
-public record SaveCommand : ICommand<string>;
+public record SaveCommand : ICommand;
 
-public class SaveCommandHandler(IDataContext dataContext) : ICommandHandler<SaveCommand, string>
+public class SaveCommandHandler(IDataContext dataContext) : ICommandHandler<SaveCommand>
 {
-    public async Task<Result<string>> HandleAsync(SaveCommand command, CancellationToken cancellationToken = default)
+    public async Task<Result<Unit>> HandleAsync(SaveCommand command, CancellationToken cancellationToken = default)
     {
         await dataContext.SaveAsync();
-        return "Saved";
+        return Unit.Value;
     }
 }

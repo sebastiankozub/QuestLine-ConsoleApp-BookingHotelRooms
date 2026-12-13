@@ -146,6 +146,16 @@ public class CancelOrderCommandHandler(IOrderService orders) : ICommandHandler<C
 
 No registration is needed: the classes are picked up on the next start.
 
+To print your own text instead of `OK` when a command succeeds, register it where the app is set up:
+
+```csharp
+services.AddQuickHandlers(typeof(Program).Assembly)
+        .AddSuccessMessage<CancelOrderCommand>("Cancelled");
+```
+
+A failed command never shows the message. When the text depends on the input, write an
+`IResultFormatter<CancelOrderCommand, Unit>` instead.
+
 Command parameters can be `string`, enums, any `IParsable<T>` type (`int`, `decimal`, `DateOnly`,
 `Guid`, `DateRange`, your own), their nullable forms, and may have default values.
 `[ConsoleCommand]` can set the name, aliases and usage text.

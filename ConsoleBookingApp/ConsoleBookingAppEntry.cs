@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using ConsoleBookingApp.Configuration;
+using ConsoleBookingApp.Handlers;
 using BookingData;
 using BookingApp.Service;
 using QuickConsole;
@@ -75,6 +76,7 @@ internal class ConsoleBookingAppEntry
                 .AddQuickConsole(ExitApplication, args, new ConsoleConfiguration { UseRunCommandArgsManager = true })
                 .AddQuickOptions(configuration)
                 .AddQuickHandlers(typeof(ConsoleBookingAppEntry).Assembly)
+                .AddSuccessMessage<SaveCommand>("Saved")
                 .AddQuickRunCommandArgs(args);
 
             // BUILD & RUN
