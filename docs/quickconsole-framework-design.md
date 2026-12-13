@@ -4,8 +4,8 @@ QuickConsole is a framework for building console apps quickly on CQRS. It is mad
 that work together: **cqrs**, **params** and **app**.
 
 The plan to get there is in [quickconsole-implementation-plan.md](quickconsole-implementation-plan.md).
-The current state and usage are in [../QuickConsole/README.md](../QuickConsole/README.md). The first,
-shorter sketch is [quickconsole-cqrs.md](quickconsole-cqrs.md).
+The current state and usage are in [../QuickConsole/README.md](../QuickConsole/README.md). The cqrs
+segment, what it has and what it still needs, is covered in [quickconsole-cqrs.md](quickconsole-cqrs.md).
 
 ## 1. Goal
 
@@ -149,6 +149,8 @@ Assert.That(run.Results.Single().IsSuccess);
 ---
 
 ## 4. Segment: cqrs
+
+Gap analysis and the booking sample's path to full CQRS: [quickconsole-cqrs.md](quickconsole-cqrs.md).
 
 ### 4.1 Contracts (`QuickConsole.Abstractions`)
 

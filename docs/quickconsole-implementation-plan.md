@@ -51,8 +51,8 @@ The work is split into one track per segment (**cqrs**, **params**, **app**) plu
 | C5 Logging behaviour | `ILogger` scope with request name, outcome code and duration. | S | C2 | tests with a fake logger. |
 | C6 Unit of work | `IUnitOfWork`, `UnitOfWorkBehavior` for commands only. Sample: `DataContext` implements it; `Save()` is removed. | S | C2 | commits only on success, never for queries; absent registration is fine. |
 | C7 Events | `IEvent`, `IEventHandler<T>`, `IEventCollector`, publish after commit; a failing event handler does not undo the command. | M | C6 | tests for order, failure isolation, events dropped on a failed command. |
-| C8 `BookRoom` (sample) | Availability check, `Error.Conflict` when full, raises `RoomBooked`. | M | C7 | book a room, then `Availability` shows one less. |
-| C9 Read model (sample) | `IAvailabilityReader` built at startup and updated by `RoomBooked`; `Search` and `Availability` read from it. | M | C8 | same results as the calculation for the sample data; replaying an event changes nothing. |
+| C8 `BookRoom` (sample) | Write port `IBookingStore`; availability check, `Error.Conflict` when full, raises `RoomBooked`. Remove the placeholder `TestCommand` and `QueryAutoAdded`. | M | C7 | book a room, then `Availability` shows one less. |
+| C9 Read model (sample) | `IAvailabilityReader` built at startup and updated by `RoomBooked`; `Search` and `Availability` read from it, and query handlers no longer take `IDataContext`. | M | C8 | same results as the calculation for the sample data; replaying an event changes nothing. |
 | C10 Timing (optional) | Slow-request warning threshold from configuration. | S | C5 | – |
 
 ### 3.2 params track

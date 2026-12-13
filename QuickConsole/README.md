@@ -23,7 +23,8 @@ displays the outcome, in one class called the shell.
 
 QuickConsole has three segments that work together: **cqrs** (requests, handlers, dispatcher),
 **params** (text into typed values) and **app** (builder, prompt loop, shell contract). See
-[the design](../docs/quickconsole-framework-design.md#2-the-three-segments).
+[the design](../docs/quickconsole-framework-design.md#2-the-three-segments); the state of the cqrs
+segment is in [quickconsole-cqrs.md](../docs/quickconsole-cqrs.md).
 
 | Project | Segment | Contains |
 |---|---|---|

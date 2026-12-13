@@ -1,179 +1,159 @@
 # Making QuickConsole fully CQRS
 
-At the moment QuickConsole is CQRS mostly in name:
+This document covers the **cqrs** segment of QuickConsole: what is in place, what is still missing to
+call it full CQRS, and how the booking sample gets there. The whole framework is described in
+[quickconsole-framework-design.md](quickconsole-framework-design.md); the slices named here (C1–C9) are
+in [quickconsole-implementation-plan.md](quickconsole-implementation-plan.md).
 
-- `CommandHandler<T>` and `QueryHandler<T>` differ only in whether the output is one string or
-  several lines.
-- Both take raw `string[]` arguments and format their own output.
-- Commands return data (`TestCommand` returns `bool`).
-- Reads and writes go through the same `DataContext`.
-
-To make it fully CQRS, the framework needs to separate three things: the **messages**, the **two
-sides** (writes and reads), and the **console**.
-
-See also [QuickConsole/README.md](../QuickConsole/README.md) for the current design, its status and how
-to use it.
+State as of December 2026.
 
 ---
 
-## 1. Make requests typed messages, not strings
+## 1. Where it stands
 
-Commands change state and return nothing, or at most a new id. Queries return data and change
-nothing. Put these contracts in a core project that has no console dependency:
+| CQRS property | State | Where |
+|---|---|---|
+| Requests are typed messages, not strings | ✅ | `ICommand`, `ICommand<T>`, `IQuery<T>` in `QuickConsole.Abstractions/Messaging.cs` |
+| Commands and queries have separate handler contracts | ✅ | `ICommandHandler<,>`, `IQueryHandler<,>` |
+| One dispatcher, a DI scope per request | ✅ | `QuickConsole.Cqrs/Dispatcher.cs` |
+| Outcomes are values, not exceptions | ✅ | `Result`, `Result<T>`, `Error` |
+| Rules run before the handler | ✅ | `IValidator<T>`, run by the dispatcher |
+| Handlers know nothing about the console | ✅ | the app's shell sends and displays |
+| Cross-cutting behaviour written once | ❌ | validation and exception handling are hard-wired in the dispatcher |
+| Saving is a consequence of a command | ❌ | the user types `Save()` |
+| Commands announce what happened | ❌ | no events |
+| A separate read side | ❌ | queries recalculate availability from the bookings list on every call |
+| Queries cannot write | ❌ | query handlers can take `IDataContext` and change it |
+
+**In short:** the message side is done, and commands and queries are separate in the types. What is
+missing is the part that makes the separation pay off: a pipeline, writes that commit and raise events,
+and a read side kept up to date by those events.
+
+---
+
+## 2. What is in place
+
+### 2.1 Messages and handlers
 
 ```csharp
-public interface ICommand;
-public interface ICommand<TResponse> : ICommand;      // e.g. returns the new id
-public interface IQuery<TResult>;
+public record SearchQuery(string HotelId, int DaysAhead, string RoomType) : IQuery<SearchResponse>;
+public record SaveCommand : ICommand;                       // success or failure, no value
 
-public interface ICommandHandler<in TCommand> where TCommand : ICommand
+public class SearchQueryHandler(IRoomAvailabilityService rooms)
+    : IQueryHandler<SearchQuery, SearchResponse>
 {
-    Task<Result> HandleAsync(TCommand command, CancellationToken ct);
-}
-
-public interface ICommandHandler<in TCommand, TResponse> where TCommand : ICommand<TResponse>
-{
-    Task<Result<TResponse>> HandleAsync(TCommand command, CancellationToken ct);
-}
-
-public interface IQueryHandler<in TQuery, TResult> where TQuery : IQuery<TResult>
-{
-    Task<Result<TResult>> HandleAsync(TQuery query, CancellationToken ct);
-}
-
-public interface IDispatcher
-{
-    Task<Result> SendAsync(ICommand command, CancellationToken ct = default);
-    Task<Result<TResponse>> SendAsync<TResponse>(ICommand<TResponse> command, CancellationToken ct = default);
-    Task<Result<TResult>> QueryAsync<TResult>(IQuery<TResult> query, CancellationToken ct = default);
+    public async Task<Result<SearchResponse>> HandleAsync(SearchQuery query, CancellationToken ct = default) { ... }
 }
 ```
 
-The dispatcher finds the handler through DI using `IQueryHandler<,>` filled in with the request's
-type, and caches that lookup per type. That's about 50 lines. MediatR moved to a commercial licence in
-2025, so a small dispatcher of your own (or a source-generated mediator) is a reasonable choice here.
+A command may return a value (`ICommand<T>`), for example the id of what it created. Without that, the
+caller would need a follow-up query just to learn the id.
+
+### 2.2 Dispatcher
+
+* `SendAsync<TResponse>(IRequest<TResponse>)` for typed callers, and `SendAsync(object)` for the console,
+  which learns the request type only at run time.
+* The handler is resolved from a new DI scope per request, so scoped services behave as in a web request.
+* Handlers are registered by scanning the assemblies the app passes in. Two handlers for one request
+  fail at startup.
+* Registered `IValidator<TRequest>` instances run first; the first failure is returned.
+* An unexpected exception becomes `Error.Unexpected`; cancellation is passed through.
+
+### 2.3 Outcomes as values
+
+Expected outcomes ("hotel not found", a rule violation) are a failed `Result` with an
+`Error(Code, Message)`. Exceptions are only for faults. The shell shows parse errors and handler errors
+the same way, and run modes will map error codes to exit codes.
 
 ---
 
-## 2. Report outcomes as values, not exceptions
+## 3. What is missing
 
-> **Status:** implemented in `QuickConsole.Abstractions` (`Error`, `Result`, `Result<T>`, `Unit`) and used by
-> the handler base classes, the booking validators and `RoomAvailabilityService`. The typed `ICommand`/
-> `IQuery` contracts and dispatcher from section 1 are not built yet.
+### 3.1 Pipeline (C1–C5)
 
-Exceptions are for unexpected faults (bugs, I/O failures). Expected outcomes such as a validation
-failure, "hotel not found" or "no rooms free" are returned as a `Result`:
+Behaviours wrap every request, outermost first:
+
+```
+request → Exception → Logging → Validation → [commands] UnitOfWork → [commands] Events → handler
+```
+
+* `IPipelineBehavior<TRequest, TResponse>` with an order, composed by the dispatcher (C2).
+* The dispatcher's `try/catch` becomes `ExceptionBehavior`; cancellation becomes `Error.Cancelled` (C1, C3).
+* The validator loop becomes `ValidationBehavior`, adds DataAnnotations on the record and returns every
+  violation at once (C4).
+* `LoggingBehavior` records request name, outcome and duration (C5).
+
+Behaviours see whether a request is a command or a query, which is how the next two steps apply to
+commands only.
+
+### 3.2 Saving as a consequence of a command (C6)
+
+* The framework knows one optional port: `IUnitOfWork { Task CommitAsync(CancellationToken ct); }`.
+* `UnitOfWorkBehavior` commits after every successful command and never after a query or a failure.
+* An app whose store has no commit step (an external API, for example) does not register it.
+* In the sample, `DataContext` implements it and the `Save()` command is removed.
+
+### 3.3 Events (C7)
+
+* Handlers raise events through `IEventCollector`: `events.Raise(new RoomBooked(...))`.
+* After the commit, `EventBehavior` publishes them in process, in order, to every `IEventHandler<T>`.
+* Events from a failed command are dropped. A failing event handler is reported but does not undo the
+  command.
+
+### 3.4 Write side (C8)
+
+Command handlers depend on write ports the app defines, never on the store directly:
 
 ```csharp
-public readonly record struct Error(string Code, string Message);
-
-public class Result
+public interface IBookingStore
 {
-    public bool IsSuccess { get; }
-    public Error? Error { get; }
-    public static Result Success() => ...;
-    public static Result Failure(Error error) => ...;
+    Task AddAsync(Booking booking, CancellationToken ct);
 }
-
-public class Result<T> : Result { public T Value { get; } ... }
 ```
 
-- Commands return `Result`, or `Result<TId>` when they create something.
-- The validation step returns `Result.Failure` with the rule violations instead of throwing.
-- The outermost pipeline step catches unexpected exceptions and converts them to
-  `Result.Failure(Error.Unexpected)`, so the prompt loop never crashes. The current base classes do
-  this with `ExceptionHandlerResult`.
-- The console adapter prints success, or `code: message` on failure. A non-interactive mode can map
-  that to an exit code.
+The sample gains a real command, `BookRoom(HotelId, Stay, RoomType)`. It checks that a room is free for
+the whole stay, returns `Error.Conflict` if not, adds the booking and raises `RoomBooked`. The
+placeholder `TestCommand` and `QueryAutoAdded` go at the same time.
 
----
+### 3.5 Read side (C9)
 
-## 3. Add a pipeline around every request
-
-Shared behaviour moves out of individual handlers into wrappers that run around every request:
-
-```
-request → Logging → Validation → [commands only] UnitOfWork → handler → [commands] publish events
-```
-
-- **Validation:** DataAnnotations or FluentValidation rules on the request record, returning a failed
-  `Result`. This replaces the static `*Validator` classes and the `try/catch` in each handler.
-- **Unit of work (optional):** if the app registers an `IUnitOfWork`, it commits after each successful
-  command. The `Save()` command then disappears,
-  because persistence becomes a side effect of every command rather than something the user has to
-  type.
-- **Queries get a read-only context**, so a query can't accidentally write.
-
----
-
-## 4. Separate the write side and the read side
-
-- **Persistence is an application concern.** The framework never references `DataContext`. The store
-  can be a database or ORM, a folder of files or an external system. The write side is whatever
-  port the app defines (for example `IBookingRepository`), and the framework knows only the optional
-  `IUnitOfWork { Task CommitAsync(CancellationToken ct); }`. Apps whose store has no commit step
-  simply do not register it.
-- **Write side:** the repository with the bookings list. Only command handlers touch it, and it is backed by the existing `DataContext` in this app. A `BookRoom`
-  command checks the rules, adds the booking and raises a `RoomBooked` event.
-- **Read side:** queries depend on a read port such as `IAvailabilityReader`. Here it is an in-memory
-  availability table (hotel → room type → day → free count), built from the bookings at startup and
-  updated by a `RoomBooked` event handler, but a SQL view, a cache or an external call would fit the
-  same port. `Search` and
-  `Availability` read only from it, so they become simple lookups instead of recalculating
-  availability on every call.
-
-In a single-process console app the event can update the read model immediately, so readers never
-see stale data, and you still get the separation. A separate read database or event sourcing would add
-complexity this app doesn't need yet. With files or an external system there is no atomic commit
-across the write and the read-model update, so keeping them consistent would need idempotent handlers
-or an outbox.
-
----
-
-## 5. Make the console a thin layer on top
-
-QuickConsole becomes an adapter: it turns a typed line into a request record, sends it, and formats
-the result.
+Query handlers depend only on read ports:
 
 ```csharp
-[ConsoleCommand("Availability", Aliases = ["Availa"], Description = "Free rooms per day")]
-public record AvailabilityQuery(string HotelId, DateRange Period, string RoomType)
-    : IQuery<IReadOnlyList<DayAvailability>>;
-
-[ConsoleCommand("Book")]
-public record BookRoom(string HotelId, DateRange Stay, string RoomType) : ICommand;
-
-// "20270101" or "20270101-20270105": the Availability date parsing moves into this type
-public readonly record struct DateRange(DateOnly From, DateOnly To) : IParsable<DateRange> { ... }
-
-public class DayAvailabilityFormatter : IResultFormatter<IReadOnlyList<DayAvailability>> { ... }
+public interface IAvailabilityReader
+{
+    IReadOnlyList<DayAvailability> Get(string hotelId, DateRange period, string roomType);
+}
 ```
 
-- **Binding:** a generic binder matches the typed arguments, in order, to the record's constructor
-  parameters, using `IParsable<T>` or a `TypeConverter` to convert each one.
-- **Registry:** the attribute supplies the command name, aliases and help text, so one registry built
-  at startup replaces the string dictionaries and the hard-coded `IsAlias`.
-- **Output:** commands print "OK" or a validation error, and queries are printed by a formatter.
-  Handlers no longer produce text, so you can reuse them unchanged behind an API or in tests.
+* In the sample it is an in-memory table (hotel → room type → day → free rooms), built from the bookings
+  at startup and updated by an `IEventHandler<RoomBooked>` (a projection).
+* `Search` and `Availability` become lookups instead of recalculating on every call.
+* A SQL view, a cache or an external service would fit the same port.
+
+**Queries cannot write** follows from this: read ports expose no write methods, and query handlers stop
+taking `IDataContext`. An analyzer could enforce it later (X5).
+
+### 3.6 Consistency
+
+In one process the projection runs right after the commit, so readers see their own writes. With files
+or an external system there is no atomic commit across the write and the projection, so:
+
+* projections must be idempotent (replaying `RoomBooked` changes nothing);
+* the read model can be rebuilt from the write side at startup.
 
 ---
 
-## Migration path
+## 4. What "fully CQRS" does not mean here
 
-Each step ships on its own, and the app keeps working throughout.
+* **No separate read database.** One process and one store are enough for a console app; the read model
+  lives in memory or behind a port.
+* **No event sourcing.** Events announce changes; the bookings remain the source of truth.
+* **No message broker or outbox** unless an app adds one behind its own ports.
 
-1. **Core contracts and dispatcher.** Add the core project with the contracts, the dispatcher and
-   handler registration by assembly scan. The current dispatch path stays in place.
-2. **Console adapter.** Add `[ConsoleCommand]`, the argument binder, `IResultFormatter<T>` and the
-   registry, and send new-style requests through the dispatcher.
-3. **Booking commands.** Rewrite `Search` and `Availability` as queries using `DateRange`. Move saving
-   into the unit-of-work step and add a real `BookRoom` command.
-4. **Pipeline and cleanup.** Add the validation and logging steps, then delete `OldCommandHandler`,
-   `CommandHandler<T>` and `QueryHandler<T>`.
-5. **Read side.** Add the availability read model and `RoomBooked` events.
-6. **Split the assemblies** into `QuickConsole.Cqrs` (the core) and `QuickConsole` (the console
-   adapter).
+---
 
-Steps 1–3 are where most of the value is. After them, handlers are plain classes that take typed input
-and contain only logic. Steps 5–6 are what turn it from command/query handlers into CQRS with separate
-read and write sides.
+## 5. Order
+
+The pipeline comes first because every later step is a behaviour: C1–C5, then C6 (unit of work), C7
+(events), C8 (write side and `BookRoom`) and C9 (read side). After C9 every row in section 1 is ✅.
