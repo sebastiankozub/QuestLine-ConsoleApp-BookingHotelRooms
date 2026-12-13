@@ -197,7 +197,6 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 * The app now has one presentation class (`IConsoleShell`) that displays the outcome (it called `Send` itself
   until the session took that over, see below).
   QuickConsole keeps the startup arguments, the prompt loop, `Help` and `Exit`, and writes nothing.
-* `QueryHandler<T>` / `CommandHandler<T>` with `string[]` parameters were replaced by typed requests.
 * No booking code is left in the library.
 * `RunAsync` throws `InvalidOperationException` before startup work runs when a command has no handler,
   naming each command and the handler contract to implement. Handlers the app registers itself count.
