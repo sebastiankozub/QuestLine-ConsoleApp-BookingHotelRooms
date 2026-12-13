@@ -6,8 +6,8 @@ using QuickConsole.Abstractions;
 
 namespace ConsoleBookingApp;
 
-/// <summary>The booking app's side of the console: it sends the requests and shows everything the user sees.</summary>
-internal sealed class BookingShell(IDispatcher dispatcher, TextWriter output, UserInterfaceOptions userInterface) : IConsoleShell
+/// <summary>The booking app's side of the console: it shows everything the user sees.</summary>
+internal sealed class BookingShell(TextWriter output, UserInterfaceOptions userInterface) : IConsoleShell
 {
     public void ShowPrompt()
     {
@@ -18,10 +18,8 @@ internal sealed class BookingShell(IDispatcher dispatcher, TextWriter output, Us
         output.Write(userInterface.CommandPrompt);
     }
 
-    public async Task ExecuteAsync(string line, object request)
+    public void ShowResult(string line, object request, Result<object> result)
     {
-        var result = await dispatcher.SendAsync(request);
-
         if (result.IsFailure)
             ShowError(line, result.Error);
         else

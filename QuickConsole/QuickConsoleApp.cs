@@ -73,11 +73,12 @@ public sealed class QuickConsoleApp
         foreach (var action in _startup)
             await action(provider);
 
-        var loop = new ConsoleLoop(Input, commands, provider.GetRequiredService<TShell>());
-        await loop.RunAsync();
+        var session = new CommandSession(commands, provider.GetRequiredService<IDispatcher>());
+        var host = new ConsoleHost(Input, session, provider.GetRequiredService<TShell>());
+        await host.RunAsync();
     }
 
-    // Scanned handlers and the ones the app registered itself both count. Help and Exit are answered by the loop.
+    // Scanned handlers and the ones the app registered itself both count. Help and Exit are answered by the session.
     private void EnsureEveryCommandHasAHandler(ConsoleCommands commands)
     {
         var missing = commands.Descriptors

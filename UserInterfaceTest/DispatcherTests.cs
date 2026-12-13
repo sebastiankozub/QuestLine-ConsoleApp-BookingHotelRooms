@@ -95,6 +95,28 @@ public class DispatcherTests
             () => dispatcher.SendAsync(new Ping(1), new CancellationToken(canceled: true)));
     }
 
+    private sealed record TimeoutQuery : IQuery<int>;
+
+    private sealed class TimeoutHandler : IQueryHandler<TimeoutQuery, int>
+    {
+        public Task<Result<int>> HandleAsync(TimeoutQuery query, CancellationToken cancellationToken = default) =>
+            throw new TaskCanceledException("The request timed out.");
+    }
+
+    [Test]
+    public async Task CancellationNobodyAskedFor_IsUnexpected()
+    {
+        // a handler's own timeout throws TaskCanceledException while the caller's token is untouched
+        using var services = new ServiceCollection()
+            .AddSingleton<IDispatcher, Dispatcher>()
+            .AddTransient<IRequestHandler<TimeoutQuery, int>, TimeoutHandler>()
+            .BuildServiceProvider();
+
+        var result = await services.GetRequiredService<IDispatcher>().SendAsync(new TimeoutQuery());
+
+        Assert.That(result.Error, Is.EqualTo(Error.Unexpected("The request timed out.")));
+    }
+
     // ---- request type known only at run time ------------------------------------
 
     [Test]

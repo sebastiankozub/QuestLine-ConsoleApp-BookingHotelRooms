@@ -20,7 +20,7 @@ State as of December 2026.
 | One dispatcher, a DI scope per request | ✅ | `QuickConsole.Cqrs/Dispatcher.cs` |
 | Outcomes are values, not exceptions | ✅ | `Result`, `Result<T>`, `Error` |
 | Rules run before the handler | ✅ | `IValidator<T>`, run by the dispatcher |
-| Handlers know nothing about the console | ✅ | the app's shell sends and displays |
+| Handlers know nothing about the console | ✅ | the session sends; the app's shell only displays |
 | Handlers depend on ports the app defines | ✅ | any service registered in DI |
 | Cross-cutting behaviour written once | ❌ | validation and exception handling are hard-wired in the dispatcher (C1–C5) |
 | Commands can announce what happened | ❌ | no events (C6) |
@@ -43,13 +43,12 @@ The framework does not decide how an app stores data, when it saves, or how it b
 ### 2.1 Messages and handlers
 
 ```csharp
-public record SearchQuery(string HotelId, int DaysAhead, string RoomType) : IQuery<SearchResponse>;
-public record SaveCommand : ICommand;                       // success or failure, no value
+public record ListOrdersQuery(string CustomerId) : IQuery<OrderList>;
+public record CancelOrderCommand(int OrderId) : ICommand;   // success or failure, no value
 
-public class SearchQueryHandler(IRoomAvailabilityService rooms)
-    : IQueryHandler<SearchQuery, SearchResponse>
+public class ListOrdersQueryHandler(IOrderStore orders) : IQueryHandler<ListOrdersQuery, OrderList>
 {
-    public async Task<Result<SearchResponse>> HandleAsync(SearchQuery query, CancellationToken ct = default) { ... }
+    public async Task<Result<OrderList>> HandleAsync(ListOrdersQuery query, CancellationToken ct = default) { ... }
 }
 ```
 
@@ -64,7 +63,9 @@ caller would need a follow-up query just to learn the id.
 * Handlers are registered by scanning the assemblies the app passes in. Two handlers for one request
   fail at startup.
 * Registered `IValidator<TRequest>` instances run first; the first failure is returned.
-* An unexpected exception becomes `Error.Unexpected`; cancellation is passed through.
+* An unexpected exception becomes `Error.Unexpected` with the exception's message; the caller's own
+  cancellation is passed through. A handler's own timeout (an `OperationCanceledException` while the
+  caller's token is not cancelled) is a fault like any other.
 
 ### 2.3 Outcomes as values
 
@@ -76,16 +77,16 @@ A failure takes one of two channels, depending on its kind:
 | **Fault**, a bug or a broken environment | null reference, file locked, disk full | lets the exception **propagate** | `Error.Unexpected` |
 
 * **One catch for everyone.** The dispatcher (later `ExceptionBehavior`, C3) catches every exception
-  except cancellation and turns it into `Error.Unexpected`. `SendAsync` therefore always returns a
+  except the caller's own cancellation and turns it into `Error.Unexpected`. `SendAsync` therefore always returns a
   `Result`: the app needs no `try/catch` around it, and handlers need none inside.
 * **Catch in a handler only to translate a specific exception** into a meaningful error, for example
-  `IOException` on save into `Error.Conflict("bookings file is locked")`. Never a catch-all.
+  `IOException` on save into `Error.Conflict("orders file is locked")`. Never a catch-all.
 * **Do not throw for expected cases.** If the user can cause it, return it. The signature then says how
   a handler can fail, and no stack trace is built for an ordinary outcome.
-* **Cancellation passes through** today; C3 turns it into `Error.Cancelled`.
+* **The caller's cancellation passes through** today; C3 turns it into `Error.Cancelled`.
 
-The shell shows parse errors and handler errors the same way, and run modes will map error codes to
-exit codes.
+Outputs show parse errors and handler errors the same way (the JSON standard carries the code, message
+and details), and `-p`/`-r` runs map error codes to exit codes.
 
 ---
 
@@ -121,10 +122,10 @@ only. Saving after each successful command is one example; it belongs to the app
 
 ---
 
-## 4. The booking sample on top
+## 4. The booking sample on top (a sample only)
 
-The sample shows how an app uses the framework for real write and read sides. None of this is in the
-framework.
+The booking app is only a sample. It shows how an app uses the framework for real write and read sides;
+none of this is in the framework, and another app makes its own choices.
 
 ### 4.1 Write side (S1)
 
@@ -178,5 +179,6 @@ The sample keeps `Save()` by default. As an example of an app-level behaviour, i
 
 ## 6. Order
 
-C1–C5 (pipeline), then C6 (events). After C6 every row in section 1.1 is ✅. The sample slices S1–S3
-follow and show the framework in use.
+C1 (error details) comes first, with the output work in plan milestone M1; C2–C5 (pipeline) are
+milestone M5; C6 (events) and the sample slices S1–S3 are milestone M9. After C6 every row in section 1.1
+is ✅.
