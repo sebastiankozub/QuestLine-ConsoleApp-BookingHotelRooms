@@ -38,7 +38,7 @@ say *when*, each ending in something a user can do that they could not do before
    behaviour where that makes sense.
 2. `dotnet build` has 0 warnings in the touched projects. `dotnet test` is green.
 3. The sample app smoke script (section 8) gives the expected output.
-4. `QuickConsole/README.md`, the design doc and the user guide (`docs/user-guide`) are updated if
+4. `Quick.Console/README.md`, the design doc and the user guide (`docs/user-guide`) are updated if
    behaviour or public API changed; new public members have XML docs.
 5. One commit (or a small series) with a message that says what and why.
 
@@ -48,8 +48,8 @@ say *when*, each ending in something a user can do that they could not do before
 
 | Area | What |
 |---|---|
-| shared | `QuickConsole.Abstractions`: `Result`, `Result<T>`, `Error`, `Unit`, request and handler contracts, `IValidator<T>` (to be replaced by FluentValidation in C4), `IDispatcher`, `DateRange` |
-| cqrs | `QuickConsole.Cqrs`: `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher`, one instance (C0); dispatcher with a DI scope per request, cached invokers, validators, `SendAsync(object)`, handler scanning |
+| shared | `Quick.Cqrs.Abstractions`: `Result`, `Result<T>`, `Error`, `Unit`, request and handler contracts, `IValidator<T>` (to be replaced by FluentValidation in C4), `IDispatcher`, `DateRange` |
+| cqrs | `Quick.Cqrs`: `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher`, one instance (C0); dispatcher with a DI scope per request, cached invokers, validators, `SendAsync(object)`, handler scanning |
 | params | line parser, command registry with names and aliases, positional binder with `IParsable<T>`, enums, nullable and optional parameters, `RequiredArgument` |
 | app | `QuickConsoleApp`, `IConsoleShell`, `Help`, `Exit`, `OnStart`; the booking sample's `BookingShell` writes all output |
 | app (H1) | host-neutral `ICommandSession`: `ExecuteAsync(line, ct)` returns a `SessionOutcome` (line, kind, request, `Result`); `Commands` (read-only, built-ins last); `IsClosed` after `Exit()`. The prompt loop is the console host on top of it; the session sends the requests and the shell's `ShowResult` only shows them. Only the caller's own cancellation passes through the session and the dispatcher; a handler's own timeout is `Unexpected` |
@@ -93,7 +93,7 @@ app's business: no unit of work or repositories in the framework.
 | C1 Error codes and details | `Error.Conflict`, `Forbidden`, `Cancelled`; optional `Details` on `Error`, a list of `ErrorDetail(Field, Message)`; equality stays by value, details included; `ToString` lists them. `Result` and `Result<T>` compare by value too, so `SessionOutcome` records do (today `Result` compares by reference: found in H1). | S | – | tests for the factories, details and equality. |
 | C2 Behaviour infrastructure | `IPipelineBehavior<TRequest, TResponse>`, ordering, composition in the dispatcher. Behaviours are the way to wrap dispatch: since H1 the shell no longer sends, and `AddQuickCqrs` replaces an `IDispatcher` the app registered (`AddSingleton`, not `TryAdd`); the README says so. | S | – | tests: order, short-circuit, behaviour sees request and result. |
 | C3 Exception behaviour | Move the dispatcher's `try/catch` into a behaviour; `OperationCanceledException` becomes `Error.Cancelled` when the caller's token was cancelled; a handler's own timeout stays `Unexpected` (H1). The full exception is logged (C5); the user sees a generic message with a short id that matches the log entry, not `ex.Message`. | S | C1, C2 | tests, including cancellation; dispatcher has no `try/catch`. |
-| C4 Validation behaviour (FluentValidation) | `QuickConsole.Cqrs` takes FluentValidation. `ValidationBehavior` runs every validator for the request found by scanning (usually `AbstractValidator<T>`, may take DI services, sync or async rules) and returns all failures in one `Error.Validation` with a detail per failure. QuickConsole's own `IValidator<T>` and the dispatcher's validator loop are deleted. The booking validators and `BookingRules` become `AbstractValidator<T>` classes; F6's constructor failures get the parameter as detail field. | M | C1, C2 | tests: all failures at once with field names, async rule, validator using a DI service, no validator; booking rules ported with their tests. |
+| C4 Validation behaviour (FluentValidation) | `Quick.Cqrs` takes FluentValidation. `ValidationBehavior` runs every validator for the request found by scanning (usually `AbstractValidator<T>`, may take DI services, sync or async rules) and returns all failures in one `Error.Validation` with a detail per failure. QuickConsole's own `IValidator<T>` and the dispatcher's validator loop are deleted. The booking validators and `BookingRules` become `AbstractValidator<T>` classes; F6's constructor failures get the parameter as detail field. | M | C1, C2 | tests: all failures at once with field names, async rule, validator using a DI service, no validator; booking rules ported with their tests. |
 | C5 Logging behaviour | `ILogger` scope with request name, outcome code and duration. | S | C2 | tests with a fake logger. |
 | C6 Events | `IEvent`, `IEventHandler<T>`, `IEventCollector`, published after the command succeeds; a failing event handler does not undo the command. Events of a nested command (C8) wait for the outermost command. | M | C2 | tests for order, failure isolation, events dropped on a failed command. |
 | C7 Timing (optional) | Slow-request warning threshold from configuration. | S | C5 | – |
@@ -333,7 +333,8 @@ independent and can run in parallel with M3 to M5; M8 needs a stable surface to 
 * **Boundaries:** packages follow design 2.2: App and Cqrs never reference each other, Console is where
   they meet, and each package references only those below it (checked by N1's test). New areas start as
   namespaces inside an existing package.
-* **Naming:** `QuickConsole` is the framework name; packages are `QuickConsole.*`.
+* **Naming:** QuickConsole is the product name; projects, assemblies, root namespaces and packages are
+  `Quick.*` (N1).
 * **Breaking changes:** signatures may change freely until the first published release (N6). After that, semantic versioning.
 
 ## 6. Risks

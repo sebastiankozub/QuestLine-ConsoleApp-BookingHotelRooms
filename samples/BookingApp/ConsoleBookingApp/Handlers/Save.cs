@@ -1,5 +1,5 @@
 using BookingData;
-using QuickConsole.Abstractions;
+using Quick.Cqrs.Abstractions;
 
 namespace ConsoleBookingApp.Handlers;
 

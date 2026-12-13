@@ -1,7 +1,7 @@
 using BookingApp.Service;
 using BookingData;
 using BookingData.Model;
-using QuickConsole.Abstractions;
+using Quick.Cqrs.Abstractions;
 
 namespace ConsoleBookingAppTest;
 

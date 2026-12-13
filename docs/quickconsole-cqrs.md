@@ -19,10 +19,10 @@ State as of December 2026.
 
 | CQRS property | State | Where |
 |---|---|---|
-| Requests are typed messages, not strings | ✅ | `ICommand`, `ICommand<T>`, `IQuery<T>` in `QuickConsole.Abstractions/Messaging.cs` |
+| Requests are typed messages, not strings | ✅ | `ICommand`, `ICommand<T>`, `IQuery<T>` in `Quick.Cqrs.Abstractions/Messaging.cs` |
 | Commands and queries have separate handler contracts | ✅ | `ICommandHandler<,>`, `IQueryHandler<,>` |
 | Commands and queries have separate dispatch | ✅ | `ICommandDispatcher`, `IQueryDispatcher`; `IDispatcher` for generic callers; one instance (C0) |
-| One dispatcher, a DI scope per request | ✅ | `QuickConsole.Cqrs/Dispatcher.cs` |
+| One dispatcher, a DI scope per request | ✅ | `Quick.Cqrs/Dispatcher.cs` |
 | Outcomes are values, not exceptions | ✅ | `Result`, `Result<T>`, `Error` |
 | Rules run before the handler | ✅ | `IValidator<T>`, run by the dispatcher |
 | Handlers know nothing about the console | ✅ | the session sends; the app's shell only displays |

@@ -18,8 +18,8 @@ layers above it**, and each can be used on its own:
 The layers don't each reinvent things. They reuse the same components: **text into handlers** (one
 parser, one binder, one session, so a line behaves the same at a prompt, in a text box, in a script and
 over `-r`) and **outputs** (every result as a typed object to every attached sink: JSON, your own
-formatter, a chart, a log, a watching terminal). The package names are planned; today the code is in
-the three `QuickConsole*` projects below. More in the
+formatter, a chart, a log, a watching terminal). The code is in the three `Quick.*` projects below, named
+after their planned packages (`Quick.App`, `Quick.Cmd` and `Quick.Asp` come later). More in the
 [design](docs/quickconsole-framework-design.md#positioning-where-the-value-is).
 
 Where it is going (see the [design](docs/quickconsole-framework-design.md#direction)):
@@ -35,10 +35,10 @@ Where it is going (see the [design](docs/quickconsole-framework-design.md#direct
 
 | Folder | What |
 |---|---|
-| [QuickConsole.Abstractions](QuickConsole.Abstractions) | contracts shared by everything: requests, handlers, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Error` |
-| [QuickConsole.Cqrs](QuickConsole.Cqrs) | the cqrs segment: dispatcher and handler registration |
-| [QuickConsole](QuickConsole) | the app and params segments: app builder, session, console host, parser, binder |
-| `*Test` | the framework's tests |
+| [Quick.Cqrs.Abstractions](Quick.Cqrs.Abstractions) | contracts shared by everything: requests, handlers, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Error` |
+| [Quick.Cqrs](Quick.Cqrs) | the cqrs segment: dispatcher and handler registration |
+| [Quick.Console](Quick.Console) | the app and params segments: app builder, session, console host, parser, binder |
+| `*Tests` | the framework's tests; `Quick.Architecture.Tests` checks the package graph |
 | [samples/BookingApp](samples/BookingApp) | a sample only: a hotel-booking console app built on QuickConsole, with its own tests |
 | [docs/user-guide](docs/user-guide) | **the user guide**: how to build an app on QuickConsole today |
 | [docs](docs) | design, implementation plan, the cqrs status and the ASP.NET investigation |
@@ -50,7 +50,7 @@ Where it is going (see the [design](docs/quickconsole-framework-design.md#direct
   the shell, the dispatcher on its own, and testing.
 * **API reference.** Every public member of the framework has XML doc comments, so IntelliSense shows
   them, and the build writes them to an XML file next to each assembly.
-* **Working on the framework itself?** [QuickConsole/README.md](QuickConsole/README.md) gives the
+* **Working on the framework itself?** [Quick.Console/README.md](Quick.Console/README.md) gives the
   overview and current status, the [design](docs/quickconsole-framework-design.md) explains the why,
   and the [implementation plan](docs/quickconsole-implementation-plan.md) lists the milestones.
 

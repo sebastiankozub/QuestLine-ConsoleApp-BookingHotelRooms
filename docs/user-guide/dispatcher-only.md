@@ -1,13 +1,13 @@
 # Using the CQRS core without a console
 
-The CQRS core (`QuickConsole.Abstractions` and `QuickConsole.Cqrs`) has no dependency on consoles or text.
+The CQRS core (`Quick.Cqrs.Abstractions` and `Quick.Cqrs`) has no dependency on consoles or text.
 A worker service, a web endpoint or a test can register the handlers and send commands and queries
 directly. The text layer is an optional front end on top of the same handlers.
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
-using QuickConsole.Abstractions;
-using QuickConsole.Cqrs;
+using Quick.Cqrs.Abstractions;
+using Quick.Cqrs;
 
 var services = new ServiceCollection()
     .AddSingleton<IOrderStore, InMemoryOrderStore>()

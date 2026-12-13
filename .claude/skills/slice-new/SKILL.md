@@ -36,7 +36,7 @@ and whose dependencies are ticked.
    - **Examples**: concrete given / when / then rows, smallest first, including failure and edge cases.
      Name the test class and test for each row. Mark rows that can only be checked by hand.
    - **Approach**: files to touch, in order. Verify they exist. Name what the slice deletes.
-   - **Docs**: which of `QuickConsole/README.md`, the design doc, the CQRS doc change.
+   - **Docs**: which of `Quick.Console/README.md`, the design doc, the CQRS doc change.
    - **Manual check**: smoke script lines (plan section 8) and anything else to type and see.
 3. Ask only about decisions that change the examples (for example the design doc's open questions), then
    show the example list and wait for approval.

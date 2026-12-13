@@ -3,8 +3,8 @@ using BookingData;
 using ConsoleBookingApp;
 using ConsoleBookingApp.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using QuickConsole;
-using QuickConsole.Abstractions;
+using Quick.Console;
+using Quick.Cqrs.Abstractions;
 
 namespace ConsoleBookingAppTest;
 

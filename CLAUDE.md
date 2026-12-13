@@ -1,7 +1,7 @@
 # QuickConsole
 
-A .NET 8 framework giving text and attach access to CQRS handlers. The framework is `QuickConsole.Abstractions`,
-`QuickConsole.Cqrs` and `QuickConsole`. `samples/BookingApp` is a sample only.
+A .NET 8 framework giving text and attach access to CQRS handlers. The framework is `Quick.Cqrs.Abstractions`,
+`Quick.Cqrs` and `Quick.Console`; the product name stays QuickConsole. `samples/BookingApp` is a sample only.
 
 ```powershell
 dotnet build
@@ -18,7 +18,9 @@ dotnet test
 * **The CQRS core only makes things easier.** It is not another mediator, stays small and standard
   (separate command and query dispatch, behaviours, events, nothing more) and has no licence risk. Don't
   grow it; put new value in a layer above (design "Positioning", D1, D18).
-* Package names (`Quick.*`) are planned (plan N1); today's projects are `QuickConsole.*`.
+* Projects, assemblies and root namespaces carry the package names (`Quick.*`, plan N1). Inside
+  `Quick.Console.*` write `System.Console`: the namespace hides the class. `Quick.Architecture.Tests` checks
+  that each assembly references only those below it (design 2.2); a new package adds its row there.
 
 ## Documentation: read on demand
 
@@ -27,7 +29,7 @@ These files are not loaded automatically. Open only the page the task needs.
 | When the task is about | Read |
 |---|---|
 | how an app uses the framework (requests, handlers, shell, errors, testing) | `docs/user-guide/README.md`, then the one page it points to |
-| the framework's overview and current status | `QuickConsole/README.md` |
+| the framework's overview and current status | `Quick.Console/README.md` |
 | why the framework is built this way, or where it is going | `docs/quickconsole-framework-design.md` |
 | positioning and where new features belong | `docs/quickconsole-framework-design.md`, section "Positioning" |
 | the MVP target code of the three demo apps (booking console, weather desktop, weather web) | `docs/quickconsole-mvp-samples.md` |

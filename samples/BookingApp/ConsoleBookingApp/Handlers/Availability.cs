@@ -1,6 +1,6 @@
 using BookingApp.Service;
-using QuickConsole.Abstractions;
-using QuickConsole.Commands;
+using Quick.Cqrs.Abstractions;
+using Quick.Console.Commands;
 
 namespace ConsoleBookingApp.Handlers;
 

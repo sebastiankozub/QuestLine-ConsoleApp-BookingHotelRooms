@@ -56,7 +56,7 @@ The three demo apps show one layer each, as they will look when the MVP is done:
    several outputs can run at once (6.1).
 
 The plan to get there is in [quickconsole-implementation-plan.md](quickconsole-implementation-plan.md).
-The current state and usage are in [../QuickConsole/README.md](../QuickConsole/README.md). The cqrs
+The current state and usage are in [../Quick.Console/README.md](../Quick.Console/README.md). The cqrs
 segment, what it has and what it still needs, is covered in [quickconsole-cqrs.md](quickconsole-cqrs.md).
 
 ## 1. Goal
@@ -175,7 +175,8 @@ Rules:
 * **Domain and service projects reference only Cqrs.Abstractions.** A non-text app (an API, a worker) adds
   Cqrs; a console app adds Console; an app reachable from a terminal adds Cmd; a generic-host app adds Asp.
 * **One version for all packages**, released together, so the dependency graph never mixes versions.
-* A test checks the graph: each assembly references only the assemblies below it (plan N1).
+* A test checks the graph: each assembly references only the assemblies below it
+  (`Quick.Architecture.Tests`, plan N1). A new package adds its row to that test's table.
 
 ---
 
@@ -281,7 +282,7 @@ Assert.That(run.Outcomes.Single().Result.IsSuccess);     // run.Transcript holds
 
 Gap analysis, and the booking sample's path to full CQRS as an example: [quickconsole-cqrs.md](quickconsole-cqrs.md).
 
-### 4.1 Contracts (`QuickConsole.Abstractions`)
+### 4.1 Contracts (`Quick.Cqrs.Abstractions`)
 
 ```csharp
 public interface IRequest<TResponse>;
@@ -327,7 +328,7 @@ throw. `ExceptionBehavior` is the single place that turns an exception into `Err
 handlers have no `try/catch` unless they translate one specific exception into a meaningful error. See
 [quickconsole-cqrs.md § 2.3](quickconsole-cqrs.md#23-outcomes-as-values).
 
-### 4.2 Dispatcher and pipeline (`QuickConsole.Cqrs`)
+### 4.2 Dispatcher and pipeline (`Quick.Cqrs`)
 
 * **Resolution:** a cached invoker per request type; the handler comes from a **new DI scope per
   request**.
@@ -677,7 +678,7 @@ Plot($_.Hours)                                # $_ is the previous line's value;
 | cqrs | contracts, `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher` (one instance), dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result`, only the caller's cancellation passes through |
 | params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, "did you mean", constructor rejections as validation, `DateRange`, `RequiredArgument` |
 | app | `QuickConsoleApp`, `IConsoleShell`, session API with the console host on top, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session |
-| cross-cutting | tests for each segment |
+| cross-cutting | tests for each segment; projects named after their packages (`Quick.Cqrs.Abstractions`, `Quick.Cqrs`, `Quick.Console`) and a test for the package graph |
 
 What is open, and in which order, is in the plan's milestones (plan section 4).
 
@@ -692,7 +693,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D3 | Positional or named arguments | **Both** | Positional is fastest to type; named makes long commands readable. |
 | D4 | Commands return a value | **Allowed** (`ICommand<TResponse>`) | Strict void commands force a follow-up query to learn an id. |
 | D5 | Events | **In process, after the command succeeds** | Lets apps build projections and notifications; kept small. |
-| D6 | Where `Result` lives | **`QuickConsole.Abstractions`** | Services use it without referencing the console. |
+| D6 | Where `Result` lives | **`Quick.Cqrs.Abstractions`** | Services use it without referencing the console. |
 | D7 | Target frameworks | **net8.0 now; net10.0 when the repo moves** | Keeps CI green; nothing newer is needed. |
 | D8 | Who writes output | **Sinks the app attaches, given the typed outcome**; text is made by a formatter: **JSON by default**, or one the app injects | Apps differ in what they show and where: the same commands must work in a console, a script reading JSON and a desktop form, and the handler's C# object should reach each without a text step in between. |
 | D9 | Segment boundaries | **Namespaces first, packages when needed alone** (superseded by D19 for the package list) | Avoids splitting before the boundaries settle. |

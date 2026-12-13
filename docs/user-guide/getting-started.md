@@ -8,15 +8,15 @@ results.
 ```powershell
 dotnet new console -n OrdersConsole
 cd OrdersConsole
-dotnet add reference ..\QuickConsole\QuickConsole.csproj
+dotnet add reference ..\Quick.Console\Quick.Console.csproj
 ```
 
-`QuickConsole` brings `QuickConsole.Abstractions` and `QuickConsole.Cqrs` with it.
+`Quick.Console` brings `Quick.Cqrs.Abstractions` and `Quick.Cqrs` with it.
 
 ## 2. Declare a query and its handler
 
 ```csharp
-using QuickConsole.Abstractions;
+using Quick.Cqrs.Abstractions;
 
 // typed as: ListOrders(C42)
 public record ListOrdersQuery(string CustomerId) : IQuery<IReadOnlyList<string>>;
@@ -54,8 +54,8 @@ The shell is the only place that writes output. See [The shell and the prompt](s
 details.
 
 ```csharp
-using QuickConsole;
-using QuickConsole.Abstractions;
+using Quick.Console;
+using Quick.Cqrs.Abstractions;
 
 class OrdersShell : IConsoleShell
 {
@@ -88,7 +88,7 @@ class OrdersShell : IConsoleShell
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
-using QuickConsole;
+using Quick.Console;
 
 var app = QuickConsoleApp.CreateBuilder(args);
 
