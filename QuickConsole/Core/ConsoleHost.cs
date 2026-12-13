@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using QuickConsole.Abstractions;
 
 namespace QuickConsole.Core;
@@ -28,9 +29,9 @@ internal sealed class ConsoleHost(TextReader input, ICommandSession session, ICo
             }
             catch (Exception ex)
             {
-                // nothing one line does may end the session: not the session, not the shell showing it
-                // (a cancelled command lands here too until Ctrl+C gets its own handling in A2)
-                shell.ShowError(line, Error.Unexpected(ex.GetBaseException().Message));
+                // A failure in the session or in the shell's ShowResult, ShowHelp or ShowExit is reported
+                // through ShowError and the next line is read. A ShowError that throws itself still ends the app.
+                shell.ShowError(line, Error.Unexpected(ex.Message));
             }
         }
     }
@@ -53,6 +54,9 @@ internal sealed class ConsoleHost(TextReader input, ICommandSession session, ICo
             case OutcomeKind.Result:
                 shell.ShowResult(outcome.Line, outcome.Request!, outcome.Result);
                 break;
+            default:
+                // a kind added to OutcomeKind without a case here: say so instead of showing nothing
+                throw new UnreachableException($"The console host cannot show an outcome of kind '{outcome.Kind}'.");
         }
     }
 }

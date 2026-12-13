@@ -1,6 +1,6 @@
 # H1 Session API
 
-Status: in progress (examples approved 2026-12-13; branch session-and-output)
+Status: done (2026-12-13; branch session-and-output)
 Plan row: | H1 Session API | Extract `ICommandSession` from `ConsoleLoop`: `ExecuteAsync(line, ct)` returns a `SessionOutcome` (line, request, `Result`, kind: result, help, exit, blank, parse error); `Commands`; `IsClosed`. The loop becomes the console host on top of it; `IConsoleShell` still works through it. | M | – | tests drive the session without any console; the loop tests pass through the console host; smoke script unchanged. |
 
 ## Goal
@@ -19,8 +19,8 @@ host on top of that session.
   `UserInterfaceTest`).
 - Ctrl+C and cancelling a running command: **A2**. H1 only passes the token on to the dispatcher.
 - Run modes and exit codes taken from outcomes: **A3**.
-- Catching handler exceptions in the pipeline: **C3**. Until then the session turns an exception into
-  `Error.Unexpected`, as the loop does today.
+- Catching handler exceptions in the pipeline: **C3**. Today the dispatcher already turns a handler's
+  exception into `Error.Unexpected`; the session guards the rest of the way with the same rules.
 
 ## Segment and rules
 
@@ -39,7 +39,7 @@ the only place they meet.
 
 ## Examples
 
-Session examples use a real dispatcher (`AddQuickCqrs` on the test assembly) and `ConsoleCommands` built
+Session examples use a real dispatcher (`Dispatcher` with each handler registered by hand) and `ConsoleCommands` built
 from private test requests: `Note(text)` succeeds, `Fail()` returns `Error.NotFound`, `Boom()` throws,
 `Wait()` records the token it received.
 
@@ -63,15 +63,21 @@ from private test requests: `Note(text)` succeeds, `Fail()` returns `Error.NotFo
 | 16 | the console host, a shell whose `ShowResult` throws | `Note(x)`, `Exit()` | the shell shows `Unexpected`, then exit | `QuickConsoleAppTests.ShellThatThrows_DoesNotEndTheSession` (adapted) | [x] |
 | 17 | the other loop tests (help, aliases, structs, case, unknown command, startup work, F1 checks) | as today | pass unchanged through the console host | `QuickConsoleAppTests.*` | [x] |
 | 18 | the booking app | its shell tests | pass unchanged: the booking shell shows results it is given instead of dispatching | `BookingShellTests.*` | [x] |
-| 20 | review fix: a handler throws `OperationCanceledException` | that line | the session lets it through, as the dispatcher does; not `Unexpected` | `CommandSessionTests.CancelledCommand_IsNotReportedAsUnexpected` | [x] |
-| 21 | review fix: the console host, a cancelled command | `Cancelled()`, `Exit()` | the host shows an error and the session goes on (anything thrown by the session is caught, as the old loop did) | `QuickConsoleAppTests.CancelledCommand_DoesNotEndTheSession` | [x] |
-| 22 | review fix: a shell throws a wrapped exception | `Note(x)` | the error shows the cause's message, like the session's | `QuickConsoleAppTests.ShellThatThrows_DoesNotEndTheSession` (extended) | [x] |
+| 20 | review fix: the caller cancels the token | `Slow()` with a cancelled token | the cancellation passes through; no outcome | `CommandSessionTests.CallerCancellation_PassesThrough` | [x] |
+| 21 | review fix: a handler's own timeout (`TaskCanceledException`, token not cancelled) | `Slow()` | kind `Result`, `Unexpected` with the timeout message: a fault, not a cancellation (same in the dispatcher) | `CommandSessionTests.HandlerTimeout_IsUnexpected_NotACancellation`, `DispatcherTests.CancellationNobodyAskedFor_IsUnexpected` | [x] |
+| 22 | review fix: the dispatcher itself throws a wrapped exception | `Note(x)` | `Unexpected` with the outer message, the dispatcher's rule | `CommandSessionTests.DispatcherThatThrows_IsUnexpected_WithTheOuterMessage` | [x] |
+| 23 | review fix: a shell's `ShowResult` throws a wrapped exception | `Note(x)`, `Exit()` | the error shows the outer message, as everywhere else; the session goes on | `QuickConsoleAppTests.ShellThatThrows_DoesNotEndTheSession` | [x] |
+| 24 | review fix: the session throws | a line, `Exit()` | the host shows `Unexpected` and reads the next line | `QuickConsoleAppTests.SessionThatThrows_DoesNotEndTheHost` | [x] |
+| 25 | review fix: an outcome kind the host does not know | a line, `Exit()` | the host shows `Unexpected` instead of nothing | `QuickConsoleAppTests.UnknownOutcomeKind_IsShownAsError` | [x] |
+| 26 | review fix: the shell's `ShowExit` throws | `Exit()`, `Note(x)` | the error is shown and the app leaves (`Exit()` succeeded); the next line is not read. Passed at once: it pins down the chosen behaviour | `QuickConsoleAppTests.ShowExitThatThrows_ReportsTheError_AndStillLeaves` | [x] |
+| 27 | review fix: a null line | `ExecuteAsync(null)` | `ArgumentNullException`; end of input is the host's business | `CommandSessionTests.NullLine_IsRejected` | [x] |
+| 28 | review fix: a caller casts `Commands` to a collection | `Clear()` | `NotSupportedException`; the list is read-only | `CommandSessionTests.Commands_CannotBeChangedByCallers` | [x] |
 | 19 | the booking app | smoke script (section 8) | output unchanged | **by hand** | [x] |
 
 ## Approach
 
 1. `QuickConsole/ICommandSession.cs` (new, public): `ICommandSession` (`Commands`, `IsClosed`,
-   `ExecuteAsync(line, ct)`), `SessionOutcome(Line, Request, Result<object> Result, OutcomeKind Kind)`,
+   `ExecuteAsync(line, ct)`), `SessionOutcome(Line, OutcomeKind Kind, Request, Result<object> Result)`,
    `OutcomeKind { Result, Help, Exit, Blank, ParseError }`.
 2. `QuickConsole/Core/CommandSession.cs` (new, internal): parse, answer `Help`/`Exit`, send the rest
    through `IDispatcher.SendAsync(object, ct)`, catch to `Error.Unexpected`. Takes over
@@ -123,5 +129,14 @@ Also: an empty line shows the prompt again; Ctrl+Z / end of input closes as befo
   provider.
 - A constructor rejection (F6) has code `Validation` but kind `ParseError`: the kind says where it
   failed (before dispatch), the code says why.
-- Review (medium) found three nits, all fixed (examples 20–22). The console host still shows a cancelled
-  command as `Unexpected`; showing it as cancelled is added to A2.
+- Review (medium) found three nits; the max review then showed that two of those fixes were wrong: letting
+  every `OperationCanceledException` through turned a handler's own timeout into a cancellation, and showing
+  the innermost exception's message lost informative outer ones (the dispatcher uses the outer). Examples
+  20–28 replace them: only the caller's cancellation passes (session and dispatcher), one message rule
+  (`ex.Message`) everywhere. The console host still shows a caller's cancellation as `Unexpected`; showing it
+  as cancelled is in A2.
+- Left for later slices, from the max review: an app's own `IDispatcher` is replaced by `AddQuickCqrs`
+  (`AddSingleton`, not `TryAdd`) — pipeline behaviours (C2) are the extension point; a `ShowError` that
+  throws still ends the app (as before H1); the design doc's embedding example needs an `IsClosed` check and
+  a field-held session (H3); `SessionOutcome` equality compares `Result` by reference (no value equality on
+  `Result`).

@@ -8,12 +8,14 @@ internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispa
     private static readonly Result<object> Done = Result.Success<object>(Unit.Value);
 
     public IReadOnlyList<CommandInfo> Commands { get; } =
-        commands.All.OrderBy(c => c.Name is "Help" ? 1 : c.Name is "Exit" ? 2 : 0).ToList();
+        commands.All.OrderBy(c => c.Name is "Help" ? 1 : c.Name is "Exit" ? 2 : 0).ToList().AsReadOnly();
 
     public bool IsClosed { get; private set; }
 
     public async Task<SessionOutcome> ExecuteAsync(string line, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(line);
+
         if (IsClosed)
             throw new InvalidOperationException("The session is closed: Exit() was executed.");
 
@@ -42,11 +44,11 @@ internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispa
         {
             result = await dispatcher.SendAsync(request, cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
-            // one failing command must not end the session (the pipeline takes this over in C3);
-            // cancellation is not a failure and passes through, as it does in the dispatcher
-            result = Result.Failure<object>(Error.Unexpected(ex.GetBaseException().Message));
+            // The dispatcher already turns handler faults into failures; this guards the rest of the way, with
+            // the same rules: the outer message, and only the caller's own cancellation passes through.
+            result = Result.Failure<object>(Error.Unexpected(ex.Message));
         }
 
         return new SessionOutcome(line, OutcomeKind.Result, request, result);

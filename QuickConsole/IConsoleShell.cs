@@ -14,7 +14,11 @@ public interface IConsoleShell
     /// <summary>A line became a request and was sent: show its result, a success or a failure.</summary>
     void ShowResult(string line, object request, Result<object> result);
 
-    /// <summary>A line could not be turned into a request, or <see cref="ShowResult"/> threw.</summary>
+    /// <summary>
+    /// A line failed before it reached a handler (it could not be parsed, or its arguments were rejected), or
+    /// something failed on the way to showing it: the session threw, or <see cref="ShowResult"/>,
+    /// <see cref="ShowHelp"/> or <see cref="ShowExit"/> threw. A handler's own failure goes to <see cref="ShowResult"/>.
+    /// </summary>
     void ShowError(string line, Error error);
 
     /// <param name="line">The line that asked for help.</param>

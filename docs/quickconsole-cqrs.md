@@ -20,7 +20,7 @@ State as of December 2026.
 | One dispatcher, a DI scope per request | ✅ | `QuickConsole.Cqrs/Dispatcher.cs` |
 | Outcomes are values, not exceptions | ✅ | `Result`, `Result<T>`, `Error` |
 | Rules run before the handler | ✅ | `IValidator<T>`, run by the dispatcher |
-| Handlers know nothing about the console | ✅ | the app's shell sends and displays |
+| Handlers know nothing about the console | ✅ | the session sends; the app's shell only displays |
 | Handlers depend on ports the app defines | ✅ | any service registered in DI |
 | Cross-cutting behaviour written once | ❌ | validation and exception handling are hard-wired in the dispatcher (C1–C5) |
 | Commands can announce what happened | ❌ | no events (C6) |
@@ -64,7 +64,9 @@ caller would need a follow-up query just to learn the id.
 * Handlers are registered by scanning the assemblies the app passes in. Two handlers for one request
   fail at startup.
 * Registered `IValidator<TRequest>` instances run first; the first failure is returned.
-* An unexpected exception becomes `Error.Unexpected`; cancellation is passed through.
+* An unexpected exception becomes `Error.Unexpected` with the exception's message; the caller's own
+  cancellation is passed through. A handler's own timeout (an `OperationCanceledException` while the
+  caller's token is not cancelled) is a fault like any other.
 
 ### 2.3 Outcomes as values
 
@@ -76,13 +78,13 @@ A failure takes one of two channels, depending on its kind:
 | **Fault**, a bug or a broken environment | null reference, file locked, disk full | lets the exception **propagate** | `Error.Unexpected` |
 
 * **One catch for everyone.** The dispatcher (later `ExceptionBehavior`, C3) catches every exception
-  except cancellation and turns it into `Error.Unexpected`. `SendAsync` therefore always returns a
+  except the caller's own cancellation and turns it into `Error.Unexpected`. `SendAsync` therefore always returns a
   `Result`: the app needs no `try/catch` around it, and handlers need none inside.
 * **Catch in a handler only to translate a specific exception** into a meaningful error, for example
   `IOException` on save into `Error.Conflict("bookings file is locked")`. Never a catch-all.
 * **Do not throw for expected cases.** If the user can cause it, return it. The signature then says how
   a handler can fail, and no stack trace is built for an ordinary outcome.
-* **Cancellation passes through** today; C3 turns it into `Error.Cancelled`.
+* **The caller's cancellation passes through** today; C3 turns it into `Error.Cancelled`.
 
 The shell shows parse errors and handler errors the same way, and run modes will map error codes to
 exit codes.

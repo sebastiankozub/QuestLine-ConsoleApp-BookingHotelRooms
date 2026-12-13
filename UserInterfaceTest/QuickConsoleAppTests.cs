@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using QuickConsole;
 using QuickConsole.Abstractions;
+using QuickConsole.Core;
 
 namespace UserInterfaceTest;
 
@@ -20,14 +21,6 @@ public class QuickConsoleAppTests
     {
         public Task<Result<Unit>> HandleAsync(StampCommand request, CancellationToken cancellationToken) =>
             Task.FromResult(Result.Success(Unit.Value));
-    }
-
-    public record CancelledCommand : ICommand;
-
-    private sealed class CancelledCommandHandler : ICommandHandler<CancelledCommand>
-    {
-        public Task<Result<Unit>> HandleAsync(CancelledCommand request, CancellationToken cancellationToken) =>
-            throw new OperationCanceledException();
     }
 
     // Commands with no handler class. Run registers a handler for each unless a test leaves it out.
@@ -51,6 +44,7 @@ public class QuickConsoleAppTests
         public List<Result<object>> Results { get; } = [];
         public List<string> ErrorMessages { get; } = [];
         public bool ThrowOnShowResult { get; set; }
+        public bool ThrowOnShowExit { get; set; }
         public int Prompts { get; private set; }
 
         public void ShowPrompt() => Prompts++;
@@ -73,8 +67,34 @@ public class QuickConsoleAppTests
         public void ShowHelp(string line, IReadOnlyList<CommandInfo> commands) =>
             Calls.Add("help " + string.Join(",", commands.Select(c => c.Name)));
 
-        public void ShowExit(string line) => Calls.Add($"exit [{line}]");
+        public void ShowExit(string line)
+        {
+            if (ThrowOnShowExit)
+                throw new IOException("output closed");
+
+            Calls.Add($"exit [{line}]");
+        }
     }
+
+    // a session that answers each line from a script, for host behaviour the real session never shows
+    private sealed class ScriptedSession(Func<string, SessionOutcome> answer) : ICommandSession
+    {
+        public IReadOnlyList<CommandInfo> Commands { get; } = [];
+        public bool IsClosed { get; private set; }
+
+        public Task<SessionOutcome> ExecuteAsync(string line, CancellationToken cancellationToken = default)
+        {
+            var outcome = answer(line);
+            IsClosed = outcome.Kind == OutcomeKind.Exit;
+            return Task.FromResult(outcome);
+        }
+    }
+
+    private static SessionOutcome Exited(string line) =>
+        new(line, OutcomeKind.Exit, null, Result.Success<object>(Unit.Value));
+
+    private Task Host(ScriptedSession session, params string[] lines) =>
+        new ConsoleHost(new StringReader(string.Join(Environment.NewLine, lines)), session, _shell).RunAsync();
 
     private RecordingShell _shell = null!;
 
@@ -224,16 +244,48 @@ public class QuickConsoleAppTests
         Assert.Multiple(() =>
         {
             Assert.That(shell.Calls, Is.EqualTo(new[] { $"error {Error.UnexpectedCode}", "exit [Exit()]" }));
-            Assert.That(shell.ErrorMessages, Is.EqualTo(new[] { "broken shell" }));    // the cause, not the wrapper
+            Assert.That(shell.ErrorMessages, Is.EqualTo(new[] { "wrapper" }));    // the outer message, as the dispatcher reports
         });
     }
 
     [Test]
-    public async Task CancelledCommand_DoesNotEndTheSession()
+    public async Task SessionThatThrows_DoesNotEndTheHost()
     {
-        var shell = await Run(["Cancelled()", "Exit()"]);
+        await Host(new ScriptedSession(line => line == "Exit()"
+            ? Exited(line)
+            : throw new OperationCanceledException("Stopped by the user.", new TimeoutException("inner"))), "Slow()", "Exit()");
 
-        Assert.That(shell.Calls, Is.EqualTo(new[] { $"error {Error.UnexpectedCode}", "exit [Exit()]" }));
+        Assert.Multiple(() =>
+        {
+            Assert.That(_shell.Calls, Is.EqualTo(new[] { $"error {Error.UnexpectedCode}", "exit [Exit()]" }));
+            Assert.That(_shell.ErrorMessages, Is.EqualTo(new[] { "Stopped by the user." }));
+        });
+    }
+
+    [Test]
+    public async Task UnknownOutcomeKind_IsShownAsError()
+    {
+        await Host(new ScriptedSession(line => line == "Exit()"
+            ? Exited(line)
+            : new SessionOutcome(line, (OutcomeKind)99, null, Result.Success<object>(Unit.Value))), "Odd()", "Exit()");
+
+        Assert.That(_shell.Calls, Is.EqualTo(new[] { $"error {Error.UnexpectedCode}", "exit [Exit()]" }));
+    }
+
+    [Test]
+    public async Task ShowExitThatThrows_ReportsTheError_AndStillLeaves()
+    {
+        // Exit() succeeded and closed the session; the shell's failure to say so is reported, nothing more is read
+        _shell.ThrowOnShowExit = true;
+
+        var shell = await Run(["Exit()", "Note(x)"]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(shell.Calls, Is.EqualTo(new[] { $"error {Error.UnexpectedCode}" }));
+            Assert.That(shell.ErrorMessages, Is.EqualTo(new[] { "output closed" }));
+            Assert.That(shell.Requests, Is.Empty);
+        });
     }
 
     [Test]

@@ -18,7 +18,7 @@ public sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatcher
 
         var invoker = (Invoker<TResponse>)GetInvoker(request.GetType(), typeof(TResponse));
 
-        return InScopeAsync(services => invoker.InvokeAsync(request, services, cancellationToken));
+        return InScopeAsync(services => invoker.InvokeAsync(request, services, cancellationToken), cancellationToken);
     }
 
     public Task<Result<object>> SendAsync(object request, CancellationToken cancellationToken = default)
@@ -33,21 +33,22 @@ public sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatcher
 
         var invoker = GetInvoker(request.GetType(), contract.GetGenericArguments()[0]);
 
-        return InScopeAsync(services => invoker.InvokeUntypedAsync(request, services, cancellationToken));
+        return InScopeAsync(services => invoker.InvokeUntypedAsync(request, services, cancellationToken), cancellationToken);
     }
 
     private static Invoker GetInvoker(Type requestType, Type responseType) => Invokers.GetOrAdd(
         (requestType, responseType),
         key => (Invoker)Activator.CreateInstance(typeof(Invoker<,>).MakeGenericType(key.Request, key.Response))!);
 
-    private async Task<Result<T>> InScopeAsync<T>(Func<IServiceProvider, Task<Result<T>>> send)
+    private async Task<Result<T>> InScopeAsync<T>(Func<IServiceProvider, Task<Result<T>>> send, CancellationToken cancellationToken)
     {
         try
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             return await send(scope.ServiceProvider);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        // only the caller's own cancellation passes through; a handler's timeout is a fault like any other
+        catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
             return Result.Failure<T>(Error.Unexpected(ex.Message));
         }

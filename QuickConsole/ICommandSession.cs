@@ -16,17 +16,23 @@ public interface ICommandSession
 
     /// <summary>
     /// Parses <paramref name="line"/>, answers <c>Help</c> and <c>Exit</c>, sends anything else through the
-    /// dispatcher. A handler that throws gives a failed outcome; the session stays open.
+    /// dispatcher. A handler that throws, including one whose own timeout throws
+    /// <see cref="OperationCanceledException"/>, gives a failed outcome; the session stays open.
     /// </summary>
+    /// <param name="line">The line as typed; never null. End of input is the host's business.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="line"/> is null.</exception>
     /// <exception cref="InvalidOperationException">The session is closed.</exception>
-    /// <exception cref="OperationCanceledException">The command was cancelled.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
     Task<SessionOutcome> ExecuteAsync(string line, CancellationToken cancellationToken = default);
 }
 
 /// <summary>What a line led to.</summary>
 public enum OutcomeKind
 {
-    /// <summary>The request was sent; <see cref="SessionOutcome.Result"/> is the handler's result.</summary>
+    /// <summary>
+    /// The request was sent; <see cref="SessionOutcome.Result"/> is what the dispatcher returned: the handler's
+    /// result, a validator's failure, or an unexpected error.
+    /// </summary>
     Result,
 
     /// <summary><c>Help()</c>: show <see cref="ICommandSession.Commands"/>.</summary>

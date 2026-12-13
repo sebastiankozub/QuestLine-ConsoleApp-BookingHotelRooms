@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using System.Collections.ObjectModel;
 using QuickConsole;
 using QuickConsole.Abstractions;
 using QuickConsole.Core;
@@ -18,7 +19,7 @@ public class CommandSessionTests
 
     private sealed record WaitQuery : IQuery<Unit>;
 
-    private sealed record CancelledQuery : IQuery<Unit>;
+    private sealed record SlowQuery : IQuery<Unit>;
 
     private sealed record PositiveQuery : IQuery<int>
     {
@@ -67,10 +68,23 @@ public class CommandSessionTests
         }
     }
 
-    private sealed class CancelledHandler : IQueryHandler<CancelledQuery, Unit>
+    // stops when the caller cancels; otherwise times out on its own, as an HttpClient call can
+    private sealed class SlowHandler : IQueryHandler<SlowQuery, Unit>
     {
-        public Task<Result<Unit>> HandleAsync(CancelledQuery request, CancellationToken cancellationToken) =>
-            throw new OperationCanceledException();
+        public Task<Result<Unit>> HandleAsync(SlowQuery request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new TaskCanceledException("The request timed out.");
+        }
+    }
+
+    private sealed class ThrowingDispatcher(Exception exception) : IDispatcher
+    {
+        public Task<Result<TResponse>> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default) =>
+            throw exception;
+
+        public Task<Result<object>> SendAsync(object request, CancellationToken cancellationToken = default) =>
+            throw exception;
     }
 
     private sealed class PositiveHandler(Recorder recorder) : IQueryHandler<PositiveQuery, int>
@@ -98,16 +112,16 @@ public class CommandSessionTests
             .AddTransient<IRequestHandler<BoomCommand, Unit>, BoomHandler>()
             .AddTransient<IRequestHandler<WaitQuery, Unit>, WaitHandler>()
             .AddTransient<IRequestHandler<PositiveQuery, int>, PositiveHandler>()
-            .AddTransient<IRequestHandler<CancelledQuery, Unit>, CancelledHandler>()
+            .AddTransient<IRequestHandler<SlowQuery, Unit>, SlowHandler>()
             .BuildServiceProvider();
 
-        var commands = new ConsoleCommands(
-            [typeof(NoteCommand), typeof(FailQuery), typeof(BoomCommand), typeof(WaitQuery), typeof(PositiveQuery), typeof(CancelledQuery),
-             typeof(HelpCommand), typeof(ExitCommand)],
-            new Dictionary<string, string> { ["Help"] = "h" });
-
-        _session = new CommandSession(commands, _services.GetRequiredService<IDispatcher>());
+        _session = new CommandSession(Commands(), _services.GetRequiredService<IDispatcher>());
     }
+
+    private static ConsoleCommands Commands() => new(
+        [typeof(NoteCommand), typeof(FailQuery), typeof(BoomCommand), typeof(WaitQuery), typeof(PositiveQuery), typeof(SlowQuery),
+         typeof(HelpCommand), typeof(ExitCommand)],
+        new Dictionary<string, string> { ["Help"] = "h" });
 
     [TearDown]
     public void TearDown() => _services.Dispose();
@@ -227,7 +241,7 @@ public class CommandSessionTests
     public void Commands_ListAppCommandsThenBuiltIns()
     {
         Assert.That(_session.Commands.Select(c => c.Name),
-            Is.EqualTo(new[] { "Boom", "Cancelled", "Fail", "Note", "Positive", "Wait", "Help", "Exit" }));
+            Is.EqualTo(new[] { "Boom", "Fail", "Note", "Positive", "Slow", "Wait", "Help", "Exit" }));
     }
 
     [Test]
@@ -263,10 +277,55 @@ public class CommandSessionTests
     }
 
     [Test]
-    public void CancelledCommand_IsNotReportedAsUnexpected()
+    public void CallerCancellation_PassesThrough()
     {
-        // the dispatcher lets cancellation through; the session must not turn it into an error
-        Assert.ThrowsAsync<OperationCanceledException>(() => _session.ExecuteAsync("Cancelled()"));
+        // the caller asked to stop: not a failure of the command, so no outcome
+        Assert.ThrowsAsync<OperationCanceledException>(
+            () => _session.ExecuteAsync("Slow()", new CancellationToken(canceled: true)));
         Assert.That(_session.IsClosed, Is.False);
+    }
+
+    [Test]
+    public async Task HandlerTimeout_IsUnexpected_NotACancellation()
+    {
+        // nobody cancelled: a TaskCanceledException from the handler's own timeout is a fault like any other
+        var outcome = await _session.ExecuteAsync("Slow()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome.Kind, Is.EqualTo(OutcomeKind.Result));
+            Assert.That(outcome.Result.Error.Code, Is.EqualTo(Error.UnexpectedCode));
+            Assert.That(outcome.Result.Error.Message, Is.EqualTo("The request timed out."));
+        });
+    }
+
+    [Test]
+    public async Task DispatcherThatThrows_IsUnexpected_WithTheOuterMessage()
+    {
+        // the session's own guard, behind the dispatcher's: same message rule (the outer exception's)
+        var session = new CommandSession(Commands(),
+            new ThrowingDispatcher(new InvalidOperationException("wrapper", new FormatException("cause"))));
+
+        var outcome = await session.ExecuteAsync("Note(x)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome.Kind, Is.EqualTo(OutcomeKind.Result));
+            Assert.That(outcome.Result.Error.Code, Is.EqualTo(Error.UnexpectedCode));
+            Assert.That(outcome.Result.Error.Message, Is.EqualTo("wrapper"));
+        });
+    }
+
+    [Test]
+    public void NullLine_IsRejected()
+    {
+        // end of input is the host's business: it must not pass null on as a blank line
+        Assert.ThrowsAsync<ArgumentNullException>(() => _session.ExecuteAsync(null!));
+    }
+
+    [Test]
+    public void Commands_CannotBeChangedByCallers()
+    {
+        Assert.Throws<NotSupportedException>(() => ((ICollection<CommandInfo>)_session.Commands).Clear());
     }
 }
