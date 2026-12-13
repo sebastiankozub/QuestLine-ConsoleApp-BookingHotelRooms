@@ -1,6 +1,6 @@
 ---
 name: slice-close
-description: Finish the open QuickConsole slice - verify, tick it in the implementation plan, update design and README, record lessons, archive the folder. Use for "close the slice", "slice done".
+description: Finish the open Commandeer slice - verify, tick it in the implementation plan, update design and README, record lessons, archive the folder. Use for "close the slice", "slice done".
 ---
 
 # Close a slice
@@ -20,15 +20,15 @@ stayed open under **Notes**.
 ## Close
 
 1. `slice.md`: status `done`.
-2. `docs/quickconsole-implementation-plan.md`:
+2. `docs/commandeer-implementation-plan.md`:
    - tick the slice in the checklist (section 7),
    - add what was delivered to "Done so far" (section 2),
    - if the slice changed what later slices need, update their rows, dependencies or the suggested order.
-3. `docs/quickconsole-framework-design.md`: update "Current state" (section 8); move anything that is now
+3. `docs/commandeer-framework-design.md`: update "Current state" (section 8); move anything that is now
    real from "To come" or "Planned" wording to present tense; add a decision row in section 9 if the slice
    settled an open question.
-4. cqrs slices: update the tables in `docs/quickconsole-cqrs.md`.
-5. `Quick.Console/README.md`: usage, "Current status" and "Changed" sections for new or changed public API.
+4. cqrs slices: update the tables in `docs/commandeer-cqrs.md`.
+5. `Commandeer.Console/README.md`: usage, "Current status" and "Changed" sections for new or changed public API.
 6. Follow-ups left out of scope and still wanted: add them to the plan as new slices or to an existing
    row. Defects found on the way: add them to the fixes track.
 7. `docs/lessons.md`: add an entry only for something that cost real time and can happen again. Create

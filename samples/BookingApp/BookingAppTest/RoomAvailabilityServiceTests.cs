@@ -162,7 +162,7 @@ public class RoomAvailabilityServiceTests
         Assert.Multiple(() =>
         {
             Assert.That(result.IsFailure, Is.True);
-            Assert.That(result.Error.Code, Is.EqualTo(Quick.Cqrs.Abstractions.Error.NotFoundCode));
+            Assert.That(result.Error.Code, Is.EqualTo(Commandeer.Cqrs.Abstractions.Error.NotFoundCode));
             Assert.That(result.Error.Message, Does.Contain("nope"));
         });
     }
@@ -183,7 +183,7 @@ public class RoomAvailabilityServiceTests
         Assert.Multiple(() =>
         {
             Assert.That(result.IsFailure, Is.True);
-            Assert.That(result.Error.Code, Is.EqualTo(Quick.Cqrs.Abstractions.Error.NotFoundCode));
+            Assert.That(result.Error.Code, Is.EqualTo(Commandeer.Cqrs.Abstractions.Error.NotFoundCode));
             Assert.That(result.Error.Message, Does.Contain("Deluxe"));
         });
     }

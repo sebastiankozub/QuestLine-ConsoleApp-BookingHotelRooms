@@ -1,5 +1,5 @@
 using ConsoleBookingApp.Handlers;
-using Quick.Cqrs.Abstractions;
+using Commandeer.Cqrs.Abstractions;
 
 namespace ConsoleBookingAppTest;
 

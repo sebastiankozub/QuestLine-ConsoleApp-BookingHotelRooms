@@ -8,15 +8,15 @@ results.
 ```powershell
 dotnet new console -n OrdersConsole
 cd OrdersConsole
-dotnet add reference ..\Quick.Console\Quick.Console.csproj
+dotnet add reference ..\Commandeer.Console\Commandeer.Console.csproj
 ```
 
-`Quick.Console` brings `Quick.Cqrs.Abstractions` and `Quick.Cqrs` with it.
+`Commandeer.Console` brings `Commandeer.Cqrs.Abstractions` and `Commandeer.Cqrs` with it.
 
 ## 2. Declare a query and its handler
 
 ```csharp
-using Quick.Cqrs.Abstractions;
+using Commandeer.Cqrs.Abstractions;
 
 // typed as: ListOrders(C42)
 public record ListOrdersQuery(string CustomerId) : IQuery<IReadOnlyList<string>>;
@@ -54,8 +54,8 @@ The shell is the only place that writes output. See [The shell and the prompt](s
 details.
 
 ```csharp
-using Quick.Console;
-using Quick.Cqrs.Abstractions;
+using Commandeer.Console;
+using Commandeer.Cqrs.Abstractions;
 
 class OrdersShell : IConsoleShell
 {
@@ -88,9 +88,9 @@ class OrdersShell : IConsoleShell
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
-using Quick.Console;
+using Commandeer.Console;
 
-var app = QuickConsoleApp.CreateBuilder(args);
+var app = CommandeerApp.CreateBuilder(args);
 
 app.Services.AddSingleton<IOrderStore, InMemoryOrderStore>();
 app.Aliases["ListOrders"] = "lo";                              // optional: lo(C42) works too
@@ -126,7 +126,7 @@ Bye
 var file = app.RequiredArgument("orders");        // from: OrdersConsole --orders orders.json; throws when missing
 
 app.Configuration.AddJsonFile("config.json");     // the app's own settings (package Microsoft.Extensions.Configuration.Json);
-                                                   // QuickConsole reads nothing from them
+                                                   // Commandeer reads nothing from them
 
 app.OnStart(async services =>                      // runs before the first prompt, in the order added
     await services.GetRequiredService<IOrderStore>().LoadAsync(file));

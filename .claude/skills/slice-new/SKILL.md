@@ -1,21 +1,21 @@
 ---
 name: slice-new
-description: Start the next QuickConsole slice from the implementation plan - create docs/slices/<id>/slice.md and shape it with the user before any code. Use for "new slice", "start slice F1", "what's next on the plan, let's start".
+description: Start the next Commandeer slice from the implementation plan - create docs/slices/<id>/slice.md and shape it with the user before any code. Use for "new slice", "start slice F1", "what's next on the plan, let's start".
 argument-hint: "[slice-id, e.g. F1]"
 ---
 
 # Start a slice
 
 Slice id from the arguments: `$ARGUMENTS`. If empty, take the first slice in the suggested order
-(section 4 of `docs/quickconsole-implementation-plan.md`) that is not ticked in the checklist (section 7)
+(section 4 of `docs/commandeer-implementation-plan.md`) that is not ticked in the checklist (section 7)
 and whose dependencies are ticked.
 
 ## Read first
 
 - the slice's row in the plan (its track table in section 3): content, size, dependencies, "done when",
 - `docs/lessons.md` if it exists,
-- the matching part of `docs/quickconsole-framework-design.md`: search by keyword, don't read it whole,
-- for cqrs slices, `docs/quickconsole-cqrs.md`,
+- the matching part of `docs/commandeer-framework-design.md`: search by keyword, don't read it whole,
+- for cqrs slices, `docs/commandeer-cqrs.md`,
 - the code and tests the slice touches.
 
 ## Checks
@@ -36,7 +36,7 @@ and whose dependencies are ticked.
    - **Examples**: concrete given / when / then rows, smallest first, including failure and edge cases.
      Name the test class and test for each row. Mark rows that can only be checked by hand.
    - **Approach**: files to touch, in order. Verify they exist. Name what the slice deletes.
-   - **Docs**: which of `Quick.Console/README.md`, the design doc, the CQRS doc change.
+   - **Docs**: which of `Commandeer.Console/README.md`, the design doc, the CQRS doc change.
    - **Manual check**: smoke script lines (plan section 8) and anything else to type and see.
 3. Ask only about decisions that change the examples (for example the design doc's open questions), then
    show the example list and wait for approval.

@@ -1,6 +1,6 @@
-# QuickConsole
+# Commandeer
 
-**Text and attach access to your CQRS handlers.** Write a request record and a handler, and QuickConsole
+**Text and attach access to your CQRS handlers.** Write a request record and a handler, and Commandeer
 turns lines like `ListOrders(C42, 30)` into typed requests and hands back typed results.
 
 ## Where the value is
@@ -11,48 +11,48 @@ layers above it**, and each can be used on its own:
 
 | Layer | Packages | Use it to |
 |---|---|---|
-| Structured console tools | `Quick.App`, `Quick.Console` | build a console app or internal tool with typed arguments and commands, validation, help and tests, as quickly as a script |
-| Automation and CI | `Quick.Cmd` | run the app's own handlers from scripts and CI with `-p`, exit codes and JSON |
-| Inspecting live apps | `Quick.Cmd`, `Quick.Asp` | run a line inside a running console, desktop or ASP.NET app with `-r`, and watch its events |
+| Structured console tools | `Commandeer.App`, `Commandeer.Console` | build a console app or internal tool with typed arguments and commands, validation, help and tests, as quickly as a script |
+| Automation and CI | `Commandeer.Cmd` | run the app's own handlers from scripts and CI with `-p`, exit codes and JSON |
+| Inspecting live apps | `Commandeer.Cmd`, `Commandeer.Asp` | run a line inside a running console, desktop or ASP.NET app with `-r`, and watch its events |
 
 The layers don't each reinvent things. They reuse the same components: **text into handlers** (one
 parser, one binder, one session, so a line behaves the same at a prompt, in a text box, in a script and
 over `-r`) and **outputs** (every result as a typed object to every attached sink: JSON, your own
-formatter, a chart, a log, a watching terminal). The code is in the three `Quick.*` projects below, named
-after their planned packages (`Quick.App`, `Quick.Cmd` and `Quick.Asp` come later). More in the
-[design](docs/quickconsole-framework-design.md#positioning-where-the-value-is).
+formatter, a chart, a log, a watching terminal). The code is in the three `Commandeer.*` projects below, named
+after their planned packages (`Commandeer.App`, `Commandeer.Cmd` and `Commandeer.Asp` come later). More in the
+[design](docs/commandeer-framework-design.md#positioning-where-the-value-is).
 
-Where it is going (see the [design](docs/quickconsole-framework-design.md#direction)):
+Where it is going (see the [design](docs/commandeer-framework-design.md#direction)):
 
 * **A framework, not an app.** The hotel-booking app in `samples/BookingApp` is only a sample.
 * **Text commands wherever the app runs.** A console app of its own, or inside any other app (a desktop
   app, a service, a web app), driven from a terminal in another window with `-r` (the running instance)
   or `-p` (a new process).
 * **ASP.NET as a host.** An ASP.NET app adds a few commands next to its own pipeline and is questioned
-  from a shell ([investigation](docs/quickconsole-aspnet.md)).
+  from a shell ([investigation](docs/commandeer-aspnet.md)).
 * **Output in standard formats or your own.** Results stay C# objects until a formatter makes text of
   them: JSON is built in and the default; apps inject their own formatters.
 
 | Folder | What |
 |---|---|
-| [Quick.Cqrs.Abstractions](Quick.Cqrs.Abstractions) | contracts shared by everything: requests, handlers, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Error` |
-| [Quick.Cqrs](Quick.Cqrs) | the cqrs segment: dispatcher and handler registration |
-| [Quick.Console](Quick.Console) | the app and params segments: app builder, session, console host, parser, binder |
-| `*Tests` | the framework's tests; `Quick.Architecture.Tests` checks the package graph |
-| [samples/BookingApp](samples/BookingApp) | a sample only: a hotel-booking console app built on QuickConsole, with its own tests |
-| [docs/user-guide](docs/user-guide) | **the user guide**: how to build an app on QuickConsole today |
+| [Commandeer.Cqrs.Abstractions](Commandeer.Cqrs.Abstractions) | contracts shared by everything: requests, handlers, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Error` |
+| [Commandeer.Cqrs](Commandeer.Cqrs) | the cqrs segment: dispatcher and handler registration |
+| [Commandeer.Console](Commandeer.Console) | the app and params segments: app builder, session, console host, parser, binder |
+| `*Tests` | the framework's tests; `Commandeer.Architecture.Tests` checks the package graph |
+| [samples/BookingApp](samples/BookingApp) | a sample only: a hotel-booking console app built on Commandeer, with its own tests |
+| [docs/user-guide](docs/user-guide) | **the user guide**: how to build an app on Commandeer today |
 | [docs](docs) | design, implementation plan, the cqrs status and the ASP.NET investigation |
 
 ## Documentation
 
-* **Building an app on QuickConsole?** Start with the [user guide](docs/user-guide/README.md):
+* **Building an app on Commandeer?** Start with the [user guide](docs/user-guide/README.md):
   [getting started](docs/user-guide/getting-started.md), then requests and handlers, results and errors,
   the shell, the dispatcher on its own, and testing.
 * **API reference.** Every public member of the framework has XML doc comments, so IntelliSense shows
   them, and the build writes them to an XML file next to each assembly.
-* **Working on the framework itself?** [Quick.Console/README.md](Quick.Console/README.md) gives the
-  overview and current status, the [design](docs/quickconsole-framework-design.md) explains the why,
-  and the [implementation plan](docs/quickconsole-implementation-plan.md) lists the milestones.
+* **Working on the framework itself?** [Commandeer.Console/README.md](Commandeer.Console/README.md) gives the
+  overview and current status, the [design](docs/commandeer-framework-design.md) explains the why,
+  and the [implementation plan](docs/commandeer-implementation-plan.md) lists the milestones.
 
 ```powershell
 dotnet build

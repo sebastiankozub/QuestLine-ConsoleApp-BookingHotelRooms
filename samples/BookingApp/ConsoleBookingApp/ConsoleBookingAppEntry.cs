@@ -3,7 +3,7 @@ using Microsoft.Extensions.Configuration;
 using ConsoleBookingApp.Configuration;
 using BookingData;
 using BookingApp.Service;
-using Quick.Console;
+using Commandeer.Console;
 
 namespace ConsoleBookingApp;
 
@@ -25,7 +25,7 @@ internal class ConsoleBookingAppEntry
 
     private static async Task RunAsync(string[] args)
     {
-        var app = QuickConsoleApp.CreateBuilder(args);
+        var app = CommandeerApp.CreateBuilder(args);
 
         // STARTUP ARGUMENTS
         var hotelsFilename = app.RequiredArgument("hotels");

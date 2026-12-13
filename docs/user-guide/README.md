@@ -1,12 +1,12 @@
-# QuickConsole user guide
+# Commandeer user guide
 
-This folder is for **people and agents building an app on QuickConsole**. It covers how to use the
+This folder is for **people and agents building an app on Commandeer**. It covers how to use the
 framework as it is today. Design notes, the plan and slice records live one level up in [docs](..);
 you don't need them to write an app.
 
-QuickConsole gives **text access to your CQRS handlers**. It turns text commands such as
+Commandeer gives **text access to your CQRS handlers**. It turns text commands such as
 `ListOrders(C42, 30)` into typed CQRS requests, runs them through their handlers and gives the results back
-to your app. You write a request record, a handler and, optionally, a validator. QuickConsole does the
+to your app. You write a request record, a handler and, optionally, a validator. Commandeer does the
 parsing, argument binding, dispatching and the prompt loop.
 
 The CQRS core underneath is small and standard, and also works on its own with no text at all. The value
@@ -30,17 +30,17 @@ There are no NuGet packages yet: reference the projects.
 
 | Project | Namespace(s) | What you use from it |
 |---|---|---|
-| `Quick.Cqrs.Abstractions` | `Quick.Cqrs.Abstractions` | `IQuery<T>`, `ICommand`, `ICommand<T>`, handler interfaces, `IValidator<T>`, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Result<T>`, `Error`, `Unit`, `DateRange` |
-| `Quick.Cqrs` | `Quick.Cqrs` | `services.AddQuickCqrs(assemblies)`: registers the dispatchers, handlers and validators |
-| `Quick.Console` | `Quick.Console`, `Quick.Console.Commands` | `QuickConsoleApp`, `IConsoleShell`, `CommandInfo`, `ConsoleCommands`, `ICommandSession`, `[ConsoleCommand]` |
+| `Commandeer.Cqrs.Abstractions` | `Commandeer.Cqrs.Abstractions` | `IQuery<T>`, `ICommand`, `ICommand<T>`, handler interfaces, `IValidator<T>`, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Result<T>`, `Error`, `Unit`, `DateRange` |
+| `Commandeer.Cqrs` | `Commandeer.Cqrs` | `services.AddCommandeerCqrs(assemblies)`: registers the dispatchers, handlers and validators |
+| `Commandeer.Console` | `Commandeer.Console`, `Commandeer.Console.Commands` | `CommandeerApp`, `IConsoleShell`, `CommandInfo`, `ConsoleCommands`, `ICommandSession`, `[ConsoleCommand]` |
 
-A library that only declares requests and handlers needs `Quick.Cqrs.Abstractions` alone.
+A library that only declares requests and handlers needs `Commandeer.Cqrs.Abstractions` alone.
 
 ## How a line flows
 
 ```
  "Search(H1, 30, SGL)"
-        │  QuickConsoleApp's prompt loop reads the line
+        │  CommandeerApp's prompt loop reads the line
         ▼
  ConsoleCommands        name lookup (ignoring case, aliases too) → arguments bound to the constructor
         │               → new SearchQuery("H1", 30, "SGL")
@@ -51,18 +51,18 @@ A library that only declares requests and handlers needs `Quick.Cqrs.Abstraction
  your IConsoleShell     ShowResult / ShowError / ShowHelp / ShowExit
 ```
 
-QuickConsole never writes to the console itself. Everything the user sees comes from your shell.
+Commandeer never writes to the console itself. Everything the user sees comes from your shell.
 
 ## Version
 
 This guide covers the framework as of December 2026 (.NET 8). Planned changes are described in the
-[implementation plan](../quickconsole-implementation-plan.md), not here:
+[implementation plan](../commandeer-implementation-plan.md), not here:
 - output formatters (JSON by default) replacing `IConsoleShell`
 - driving a running app with `-r` and `-p`
 - ASP.NET hosting
 
 When those land, this guide changes with them. To see where it is going, the
-[MVP samples](../quickconsole-mvp-samples.md) show the three demo apps in their target code.
+[MVP samples](../commandeer-mvp-samples.md) show the three demo apps in their target code.
 
 A complete sample app lives in [samples/BookingApp](../../samples/BookingApp). It is a sample, not part
 of the framework.

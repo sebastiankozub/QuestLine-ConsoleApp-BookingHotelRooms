@@ -21,7 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\BookingApp\BookingApp.csproj" />
     <ProjectReference Include="..\BookingData\BookingData.csproj" />
-    <ProjectReference Include="..\..\..\Quick.Cqrs.Abstractions\Quick.Cqrs.Abstractions.csproj" />
+    <ProjectReference Include="..\..\..\Commandeer.Cqrs.Abstractions\Commandeer.Cqrs.Abstractions.csproj" />
   </ItemGroup>
 
   <ItemGroup>

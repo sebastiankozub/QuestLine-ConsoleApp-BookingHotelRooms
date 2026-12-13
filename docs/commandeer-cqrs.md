@@ -1,0 +1,193 @@
+# Making Commandeer fully CQRS
+
+This document covers the **cqrs** segment of Commandeer: what the framework has, what it still needs,
+and what is left to the application. The whole framework is described in
+[commandeer-framework-design.md](commandeer-framework-design.md); the slices named here are in
+[commandeer-implementation-plan.md](commandeer-implementation-plan.md).
+
+The core is not where Commandeer competes: it gives every operation one shape, and the value is in the
+layers above it (design, "Positioning"). It stays small and standard: separate command and query
+dispatch, behaviours and events, nothing more (D18).
+
+State as of December 2026.
+
+---
+
+## 1. Where it stands
+
+### 1.1 Framework
+
+| CQRS property | State | Where |
+|---|---|---|
+| Requests are typed messages, not strings | ✅ | `ICommand`, `ICommand<T>`, `IQuery<T>` in `Commandeer.Cqrs.Abstractions/Messaging.cs` |
+| Commands and queries have separate handler contracts | ✅ | `ICommandHandler<,>`, `IQueryHandler<,>` |
+| Commands and queries have separate dispatch | ✅ | `ICommandDispatcher`, `IQueryDispatcher`; `IDispatcher` for generic callers; one instance (C0) |
+| One dispatcher, a DI scope per request | ✅ | `Commandeer.Cqrs/Dispatcher.cs` |
+| Outcomes are values, not exceptions | ✅ | `Result`, `Result<T>`, `Error` |
+| Rules run before the handler | ✅ | `IValidator<T>`, run by the dispatcher |
+| Handlers know nothing about the console | ✅ | the session sends; the app's shell only displays |
+| Handlers depend on ports the app defines | ✅ | any service registered in DI |
+| Cross-cutting behaviour written once | ❌ | validation and exception handling are hard-wired in the dispatcher (C1–C5) |
+| Commands can announce what happened | ❌ | no events (C6) |
+
+### 1.2 Left to the application
+
+The framework does not decide how an app stores data, when it saves, or how it builds its read side.
+**Persistence is the app's business.** These are choices each app makes with the tools above:
+
+| Choice | Booking sample today | Possible later (sample slices) |
+|---|---|---|
+| When data is saved | the user types `Save()` | the sample may add its own behaviour that saves after each successful command (S3) |
+| Separate write and read sides | queries recalculate availability from the bookings list | a read model kept current by events (S2) |
+| Queries cannot write | query handlers could take `IDataContext` | query handlers depend only on read ports without write methods (S2) |
+
+---
+
+## 2. What is in place
+
+### 2.1 Messages and handlers
+
+```csharp
+public record ListOrdersQuery(string CustomerId) : IQuery<OrderList>;
+public record CancelOrderCommand(int OrderId) : ICommand;   // success or failure, no value
+
+public class ListOrdersQueryHandler(IOrderStore orders) : IQueryHandler<ListOrdersQuery, OrderList>
+{
+    public async Task<Result<OrderList>> HandleAsync(ListOrdersQuery query, CancellationToken ct = default) { ... }
+}
+```
+
+A command may return a value (`ICommand<T>`), for example the id of what it created. Without that, the
+caller would need a follow-up query just to learn the id.
+
+### 2.2 Dispatcher
+
+* `ICommandDispatcher.SendAsync` and `IQueryDispatcher.QueryAsync` for application code, so the
+  command/query split shows in its dependencies (C0).
+* `IDispatcher.SendAsync<TResponse>(IRequest<TResponse>)` for generic typed callers, and
+  `SendAsync(object)` for the session, which learns the request type only at run time. All three
+  contracts are one instance.
+* The handler is resolved from a new DI scope per request, so scoped services behave as in a web request.
+* Handlers are registered by scanning the assemblies the app passes in. Two handlers for one request
+  fail at startup.
+* Registered `IValidator<TRequest>` instances run first; the first failure is returned.
+* An unexpected exception becomes `Error.Unexpected` with the exception's message; the caller's own
+  cancellation is passed through. A handler's own timeout (an `OperationCanceledException` while the
+  caller's token is not cancelled) is a fault like any other.
+
+### 2.3 Outcomes as values
+
+A failure takes one of two channels, depending on its kind:
+
+| Kind | Example | Handler | Reaches the app as |
+|---|---|---|---|
+| **Expected**, part of the business | hotel not found, room full, date in the past | **returns** a failed `Result`: `return Error.NotFound(...)` | that `Error` |
+| **Fault**, a bug or a broken environment | null reference, file locked, disk full | lets the exception **propagate** | `Error.Unexpected` |
+
+* **One catch for everyone.** The dispatcher (later `ExceptionBehavior`, C3) catches every exception
+  except the caller's own cancellation and turns it into `Error.Unexpected`. `SendAsync` therefore always returns a
+  `Result`: the app needs no `try/catch` around it, and handlers need none inside.
+* **Catch in a handler only to translate a specific exception** into a meaningful error, for example
+  `IOException` on save into `Error.Conflict("orders file is locked")`. Never a catch-all.
+* **Do not throw for expected cases.** If the user can cause it, return it. The signature then says how
+  a handler can fail, and no stack trace is built for an ordinary outcome.
+* **The caller's cancellation passes through** today; C3 turns it into `Error.Cancelled`.
+
+Outputs show parse errors and handler errors the same way (the JSON standard carries the code, message
+and details), and `-p`/`-r` runs map error codes to exit codes.
+
+---
+
+## 3. What the framework still needs
+
+### 3.1 Pipeline (C1–C5)
+
+Behaviours wrap every request, outermost first:
+
+```
+request → Exception → Logging → Validation → [app's own behaviours] → handler
+```
+
+* `IPipelineBehavior<TRequest, TResponse>` with an order, composed by the dispatcher (C2).
+* The dispatcher's `try/catch` becomes `ExceptionBehavior`; cancellation becomes `Error.Cancelled` (C1, C3).
+* The validator loop becomes `ValidationBehavior` on FluentValidation: every `AbstractValidator<TRequest>`
+  found by scanning runs, and all failures come back in one `Error.Validation` whose details name each
+  field (C4). Commandeer's own `IValidator<T>` is removed; the booking validators and `BookingRules`
+  become `AbstractValidator<T>` classes.
+* `LoggingBehavior` records request name, outcome and duration (C5).
+
+Behaviours see whether a request is a command or a query, so an app's own behaviour can act on commands
+only. Saving after each successful command is one example; it belongs to the app, not the framework.
+
+### 3.2 Events (C6)
+
+* Handlers raise events through `IEventCollector`: `events.Raise(new RoomBooked(...))`.
+* After the command succeeds, `EventBehavior` publishes them in process, in order, to every
+  `IEventHandler<T>`.
+* Events from a failed command are dropped. A failing event handler is reported but does not undo the
+  command.
+* What events are for (projections, notifications, audit) is up to the app.
+
+---
+
+## 4. The booking sample on top (a sample only)
+
+The booking app is only a sample. It shows how an app uses the framework for real write and read sides;
+none of this is in the framework, and another app makes its own choices.
+
+### 4.1 Write side (S1)
+
+Command handlers depend on write ports, never on the store directly:
+
+```csharp
+public interface IBookingStore
+{
+    Task AddAsync(Booking booking, CancellationToken ct);
+}
+```
+
+A real command, `BookRoom(HotelId, Stay, RoomType)`, checks that a room is free for the whole stay,
+returns `Error.Conflict` if not, adds the booking and raises `RoomBooked`. The placeholder `TestCommand`
+and `QueryAutoAdded` go at the same time.
+
+### 4.2 Read side (S2)
+
+Query handlers depend only on read ports:
+
+```csharp
+public interface IAvailabilityReader
+{
+    IReadOnlyList<DayAvailability> Get(string hotelId, DateRange period, string roomType);
+}
+```
+
+* An in-memory table (hotel → room type → day → free rooms), built from the bookings at startup and
+  updated by an `IEventHandler<RoomBooked>` (a projection).
+* `Search` and `Availability` become lookups instead of recalculating on every call, and their handlers
+  stop taking `IDataContext`, so queries cannot write.
+* **Consistency:** in one process the projection runs right after the command, so readers see their own
+  writes. With files or an external system, projections must be idempotent, and the read model can be
+  rebuilt from the bookings at startup.
+
+### 4.3 Saving (S3, optional)
+
+The sample keeps `Save()` by default. As an example of an app-level behaviour, it may add a
+`SaveAfterCommandBehavior` that calls `DataContext.SaveAsync()` after each successful command.
+
+---
+
+## 5. What "fully CQRS" does not mean here
+
+* **No persistence in the framework.** No unit of work, no repositories, no storage format.
+* **No separate read database.** The read side is whatever the app puts behind its read ports.
+* **No event sourcing.** Events announce changes; the app's data remains the source of truth.
+* **No message broker or outbox** unless an app adds one behind its own ports.
+
+---
+
+## 6. Order
+
+C0 (command and query dispatch) is done. C1 (error details) comes next, with the output work in plan
+milestone M1; C2–C5 (pipeline) are milestone M5; C6 (events), the sample slices S1–S3 and watching events
+from a terminal (R7) are milestone M9. After C6 every row in section 1.1
+is ✅.

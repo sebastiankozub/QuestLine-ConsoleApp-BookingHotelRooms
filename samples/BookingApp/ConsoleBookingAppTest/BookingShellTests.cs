@@ -3,8 +3,8 @@ using BookingData;
 using ConsoleBookingApp;
 using ConsoleBookingApp.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Quick.Console;
-using Quick.Cqrs.Abstractions;
+using Commandeer.Console;
+using Commandeer.Cqrs.Abstractions;
 
 namespace ConsoleBookingAppTest;
 
@@ -18,7 +18,7 @@ public class BookingShellTests
 
     private async Task<string> Run(string typed, Result<IEnumerable<RoomAvaialabilityServiceResult>>? availability = null)
     {
-        var app = QuickConsoleApp.CreateBuilder([]);
+        var app = CommandeerApp.CreateBuilder([]);
         app.Input = new StringReader(typed);
         app.Aliases["Availability"] = "Availa";
 

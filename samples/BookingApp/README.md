@@ -1,7 +1,7 @@
 ﻿# Booking sample
 
-A hotel-booking console app built on QuickConsole. **It is a sample, not part of the framework:** it
-shows how an app uses QuickConsole, and its smoke script is the framework's end-to-end check (plan section
+A hotel-booking console app built on Commandeer. **It is a sample, not part of the framework:** it
+shows how an app uses Commandeer, and its smoke script is the framework's end-to-end check (plan section
 8). No framework code may depend on its types.
 
 | Project | What |
@@ -31,8 +31,8 @@ Then type, for example, `Help()`, `Search(H1, 30, SGL)`, `Availability(H1, 20240
   completion (S5), the smoke script as a `-p` script and driving the running app from another window
   with `-r` (S6), and a walkthrough (S7).
 * A fuller CQRS write and read side with events (S1–S3).
-* Its target code at the MVP: [MVP samples, section 1](../../docs/quickconsole-mvp-samples.md#1-booking-console).
+* Its target code at the MVP: [MVP samples, section 1](../../docs/commandeer-mvp-samples.md#1-booking-console).
 * The desktop and ASP.NET hosts are shown by the separate weather samples (plan D1–D4 and W1–W3), not
   by this app.
 
-The sample's earlier TODO list is covered by the [implementation plan](../../docs/quickconsole-implementation-plan.md).
+The sample's earlier TODO list is covered by the [implementation plan](../../docs/commandeer-implementation-plan.md).
