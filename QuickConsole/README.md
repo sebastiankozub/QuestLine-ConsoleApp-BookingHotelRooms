@@ -21,11 +21,15 @@ displays the outcome, in one class called the shell.
  QuickConsole.Cqrs   new DI scope → IValidator<T> → your handler → Result
 ```
 
-| Project | Contains |
-|---|---|
-| `QuickConsole.Abstractions` | request and handler contracts, `IValidator<T>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
-| `QuickConsole.Cqrs` | `Dispatcher` and handler registration; nothing about consoles |
-| `QuickConsole` | `QuickConsoleApp`, `IConsoleShell`, prompt loop, parser, argument binder; never writes to the console |
+QuickConsole has three segments that work together: **cqrs** (requests, handlers, dispatcher),
+**params** (text into typed values) and **app** (builder, prompt loop, shell contract). See
+[the design](../docs/quickconsole-framework-design.md#2-the-three-segments).
+
+| Project | Segment | Contains |
+|---|---|---|
+| `QuickConsole.Abstractions` | shared | request and handler contracts, `IValidator<T>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
+| `QuickConsole.Cqrs` | cqrs | `Dispatcher` and handler registration; nothing about consoles |
+| `QuickConsole` | app, params | `QuickConsoleApp`, `IConsoleShell`, prompt loop; parser and argument binder (to move into `QuickConsole.Params`); never writes to the console |
 
 Key design ideas:
 
@@ -167,5 +171,6 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 
 ## 4. What comes next
 
-See [the implementation plan](../docs/quickconsole-implementation-plan.md): named and quoted
-arguments, pipeline behaviours, unit of work and events, and packaging.
+See [the implementation plan](../docs/quickconsole-implementation-plan.md). Next up are the cqrs pipeline
+behaviours, a separate params project with startup arguments bound to a record, then cancellation and
+single-command and script modes.

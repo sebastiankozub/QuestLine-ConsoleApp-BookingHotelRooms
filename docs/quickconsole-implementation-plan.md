@@ -1,194 +1,173 @@
 # QuickConsole: implementation plan
 
-> **Direction (December 2026):** QuickConsole owns the input side of a console app and the app's shell
-> calls `Send` and displays. Slices that put output into the framework (M2.4 formatting, M2.5 help
-> text) are dropped.
-
 Plan for building the framework described in [quickconsole-framework-design.md](quickconsole-framework-design.md).
+The work is split into one track per segment (**cqrs**, **params**, **app**) plus a cross-cutting track.
 
 ## 1. How the work is organised
 
-* **Milestones** (M0–M6) are outcomes that leave the repository in a better, working state.
-* **Slices** are vertical, small pieces inside a milestone. Each slice:
+* **Tracks** follow the segments, so each slice touches one segment where possible.
+* **Slices** are small vertical pieces. Each slice:
   * is deliverable on its own branch or commit,
   * leaves `dotnet build` and `dotnet test` green,
-  * keeps `ConsoleBookingApp` runnable (checked with the smoke script in section 6),
+  * keeps `ConsoleBookingApp` runnable (checked with the smoke script in section 7),
   * names what it deletes, so no old and new approaches live side by side for long.
 * **Sizes** are relative effort for one developer: **S** ≈ half a day, **M** ≈ 1–2 days,
-  **L** ≈ 3–5 days. They are rough and are meant for ordering and spotting oversized slices, not for
-  commitments.
+  **L** ≈ 3–5 days. They are for ordering and spotting oversized slices, not commitments.
 
 ### Definition of done (every slice)
 
 1. Tests for new behaviour, including failure paths, and every new test seen failing against the old
    behaviour where that makes sense.
 2. `dotnet build` has 0 warnings in the touched projects. `dotnet test` is green.
-3. The sample app smoke script (section 6) gives the expected output.
+3. The sample app smoke script (section 7) gives the expected output.
 4. `QuickConsole/README.md` and the design doc are updated if behaviour or public API changed.
 5. One commit (or a small series) with a message that says what and why.
 
-### Overview
+---
 
-| Milestone | Outcome | Size | Depends on |
-|---|---|---|---|
-| **M0** Baseline | `Result` model, dispatcher fixes | done | – |
-| **M1** Typed requests and dispatcher | `ICommand`/`IQuery` records and handlers run through `IDispatcher` | done | M0 |
-| **M2** Text to request | binder, converters, command registry | mostly done | M1 |
-| **M3** Pipeline | validation, logging, exception mapping as behaviours | M | M1 |
-| **M4** App builder and shell | framework owns input; the app sends and displays | done | M2 |
-| **M5** Write/read sides and events | unit of work, events, read-model projection, `BookRoom` | L | M3 |
-| **M6** Packaging | template and NuGet packages | S | M4 |
+## 2. Done so far
+
+| Area | What |
+|---|---|
+| shared | `QuickConsole.Abstractions`: `Result`, `Result<T>`, `Error`, `Unit`, request and handler contracts, `IValidator<T>`, `IDispatcher`, `DateRange` |
+| cqrs | `QuickConsole.Cqrs`: dispatcher with a DI scope per request, cached invokers, validators, `SendAsync(object)`, handler scanning |
+| params | line parser, command registry with names and aliases, positional binder with `IParsable<T>`, enums, nullable and optional parameters, `RequiredArgument` |
+| app | `QuickConsoleApp`, `IConsoleShell`, prompt loop, `Help`, `Exit`, `OnStart`; the booking app's `BookingShell` sends requests and writes all output |
 
 ---
 
-## M0 Baseline (done)
+## 3. Tracks
 
-On `master` and the `result-type` branch:
+### 3.1 cqrs track
 
-* line parser, `CommandLineProcessor` fixes (unknown command, malformed input, exception mapping,
-  `Help()`);
-* `QuickConsole.Abstractions` with `Error`, `Result`, `Result<T>`, `Unit` and tests;
-* handler base classes return `Result`; validators and `RoomAvailabilityService` return `Result`;
-* `Search`, `Availability`, `Save` migrated; legacy `IOldCommandHandler` model removed;
-* 87 tests.
+**Goal:** cross-cutting behaviour written once around every request, then real write and read sides.
 
-**Open item before M1:** merge `result-type` into `master`.
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| C1 Error codes | `Error.Conflict`, `Forbidden`, `Cancelled`. | S | – | tests for the factories. |
+| C2 Behaviour infrastructure | `IPipelineBehavior<TRequest, TResponse>`, ordering, composition in the dispatcher. | S | – | tests: order, short-circuit, behaviour sees request and result. |
+| C3 Exception behaviour | Move the dispatcher's `try/catch` into a behaviour; `OperationCanceledException` becomes `Error.Cancelled`. | S | C1, C2 | tests, including cancellation; dispatcher has no `try/catch`. |
+| C4 Validation behaviour | Move `IValidator<T>` out of the invoker; add DataAnnotations on record parameters; all violations in one `Error.Validation`. | M | C2 | booking rules expressed as attributes or validators; old tests ported. |
+| C5 Logging behaviour | `ILogger` scope with request name, outcome code and duration. | S | C2 | tests with a fake logger. |
+| C6 Unit of work | `IUnitOfWork`, `UnitOfWorkBehavior` for commands only. Sample: `DataContext` implements it; `Save()` is removed. | S | C2 | commits only on success, never for queries; absent registration is fine. |
+| C7 Events | `IEvent`, `IEventHandler<T>`, `IEventCollector`, publish after commit; a failing event handler does not undo the command. | M | C6 | tests for order, failure isolation, events dropped on a failed command. |
+| C8 `BookRoom` (sample) | Availability check, `Error.Conflict` when full, raises `RoomBooked`. | M | C7 | book a room, then `Availability` shows one less. |
+| C9 Read model (sample) | `IAvailabilityReader` built at startup and updated by `RoomBooked`; `Search` and `Availability` read from it. | M | C8 | same results as the calculation for the sample data; replaying an event changes nothing. |
+| C10 Timing (optional) | Slow-request warning threshold from configuration. | S | C5 | – |
 
----
+### 3.2 params track
 
-## M1 Typed requests and dispatcher
+**Goal:** any typed input from text, for command lines and startup arguments alike.
 
-**Goal:** a request record and a handler class run through `IDispatcher`, next to the existing
-handlers. Nothing user-visible changes yet.
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| P1 Own project | Move parser, registry, binder and `ConsoleCommands` into `QuickConsole.Params`, depending only on Abstractions. `Help`/`Exit` stay in app. | S | – | params has no reference to Cqrs or `QuickConsole`; all tests green. |
+| P2 Startup-argument records | `app.Arguments<T>()` binds `--name value` to a record with the same binder; usage line built from the record. The booking app uses `BookingArgs`. | M | P1 | tests: missing, invalid, optional, case-insensitive; booking app starts as before. |
+| P3 Quoted values | `"Doe, John"` stays one argument; `\"` inside quotes. | S | P1 | parser tests, including the existing cases. |
+| P4 Named arguments | `key=value`, mixed after positional ones; unknown or duplicate names fail. | M | P3 | table-driven tests. |
+| P5 Rest parameters | a last `T[]` parameter takes the remaining values. | S | P3 | tests. |
+| P6 Converters | `ICommandArgumentConverter<T>` for types that are not `IParsable<T>`, registered in the app. | S | P1 | tests; registry accepts such parameters. |
+| P7 Descriptions | `[Description]` on records and parameters; `CommandInfo` lists parameters with type, default and description. | S | P1 | tests. |
 
-| Slice | Content | Size | Done when |
-|---|---|---|---|
-| 1.1 Contracts | In `QuickConsole.Abstractions`: `IRequest<T>`, `ICommand`, `ICommand<T>`, `IQuery<T>`, `IRequestHandler`, `ICommandHandler`, `IQueryHandler`, `IDispatcher`. Add `Error.Conflict`, `Forbidden`, `Cancelled`. | S | contracts compile; unit tests for new error codes. |
-| 1.2 Dispatcher | New project `QuickConsole.Cqrs`. `Dispatcher` resolves the handler from a new DI scope, caches the invoker per request type, passes `CancellationToken`. `AddQuickCqrs(params Assembly[])` registers handlers by scanning explicit assemblies. | M | tests: handler found, scope per request, missing handler returns a clear failed `Result`, cancellation. |
-| 1.3 Command registry | In `QuickConsole`: `[ConsoleCommand]`, `CommandDescriptor`, `CommandRegistry` built from request types (name from type, aliases, description). Duplicate names or aliases fail at startup. | M | tests for naming rules and clash detection. |
-| 1.4 Bridge | `CommandLineProcessor` asks the registry first, then the old handlers. New requests take no arguments in this slice (`Save`-style). | S | `TestCommand` rewritten as a record + handler and still works; old handlers unaffected. |
-| 1.5 Alias resolution | Replace `IsAlias` with registry aliases plus a configuration dictionary (`UserInterface:CommandsAliases`). Remove `Search`/`Availability` from `UserInterfaceCommandsOptions`. | S | `Availa(...)` still works; options class has no booking names. |
+### 3.3 app track
 
-**Risks:** reflection on generic interfaces is easy to get subtly wrong. Mitigate with focused
-dispatcher tests for inherited records, handlers with constructor dependencies, and open-generic
-registrations.
+**Goal:** everything around the prompt that every console app needs, without taking output away from
+the app.
 
----
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| A1 `Help(Name)` | Built-in `Help(name)` passes one command to `ShowHelp`. Booking shell prints parameters. | S | P7 | tests; unknown name gives `UnknownCommand`. |
+| A2 Cancellation | `ExecuteAsync` takes a `CancellationToken`; Ctrl+C cancels the running command; a second Ctrl+C at the prompt exits. | S | C3 | test with a cancelled token; manual check. |
+| A3 Run modes | `run "<command>"` and `script <file> [--continue]`; `ExecuteAsync` returns the `Result`; exit codes 0, 1, 2, 70. | M | A2 | tests per mode and exit code; shell examples in the README. |
+| A4 Output helpers | Table writer, coloured lines (off when redirected), progress indicator. The booking shell uses the table writer where it fits. | M | – | snapshot tests for each helper. |
+| A5 Logging setup | `app.Logging` to configure `ILogger` providers; defaults to none. | S | C5 | logging behaviour writes through it in the sample. |
+| A6 Line editing | History with arrow keys, Tab completion of names and aliases, basic editing; only when the console is interactive. | L | – | tests for the editing logic against a fake key source; manual check on Windows Terminal. |
 
-## M2 Text to request
+### 3.4 Cross-cutting track
 
-**Goal:** a command needs only a record and a handler; arguments are bound and converted.
-
-| Slice | Content | Size | Done when |
-|---|---|---|---|
-| 2.1 Argument binder | Positional binding using `IParsable<T>`, enums, nullable and optional parameters. | M | done |
-| 2.2 `DateRange` | `yyyyMMdd` or `yyyyMMdd-yyyyMMdd`, reversed ends swapped. | S | done |
-| 2.3 Parser upgrade | Quoted values with commas; named arguments (`key=value`); rest parameters (`T[]`). | M | parser tests, including the existing cases. |
-| 2.4 Parameter descriptions | `[Description]` exposed through `CommandInfo`, so an app can show `Help(Name)`. | S | tests. |
-
----
-
-## M3 Pipeline
-
-**Goal:** cross-cutting behaviour written once, around every request.
-
-| Slice | Content | Size | Done when |
-|---|---|---|---|
-| 3.1 Behaviour infrastructure | `IPipelineBehavior<TRequest, TResponse>`, ordering, composition in the dispatcher. | S | tests: order, short-circuit, behaviour sees request and result. |
-| 3.2 Exception behaviour | Unexpected exceptions become `Error.Unexpected`; `OperationCanceledException` becomes `Error.Cancelled`. Replaces the `try/catch` in the old pipeline. | S | tests, including cancellation. |
-| 3.3 Logging behaviour | `ILogger` scope with request name, outcome code, duration. | S | tests with a fake logger. |
-| 3.4 Validation behaviour | DataAnnotations on record parameters, and `IValidator<T>` for rules that need services. All violations returned in one `Error.Validation`. | M | the booking rules (id length, past dates, end before start) expressed as attributes or validators; their old tests ported. |
-| 3.5 Timing and diagnostics (optional) | slow-request warning threshold from configuration. | S | – |
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| X1 Testing package | `QuickConsole.Testing`: run lines through the real app with test services; returns shell calls and results. Port the booking shell tests. | M | A3 | a command test is 5 lines or fewer. |
+| X2 Sample | `samples/HelloQuickConsole`: one query, one command, one test, about 30 lines. | S | X1 | runs in CI. |
+| X3 Template | `dotnet new quickconsole` from the sample. | S | X2 | creates a building, passing solution. |
+| X4 Packaging | NuGet metadata for Abstractions, Cqrs, Params, QuickConsole, Testing; CI packs; versioning rule. | S | P1 | packages install into a fresh project. |
+| X5 Analyzers, generator (optional) | Build-time checks; generated registry and invokers. | L | X4 | metadata equality tests against the reflection version. |
 
 ---
 
-## M4 App builder and shell (done)
+## 4. Suggested order
 
-`QuickConsoleApp` reads startup arguments, registers CQRS and runs the prompt loop with `Help` and
-`Exit`. `ConsoleBookingApp` implements `IConsoleShell` in `BookingShell`, which sends the requests and
-writes all output. The framework writes nothing and has no booking names.
+The first group gives the largest gain for every new command; later groups can run in parallel by track.
 
----
+1. **Pipeline:** C1, C2, C3, C4, C5.
+2. **Params boundary:** P1, P2.
+3. **Session control:** A2, A3.
+4. **Richer input and help:** P3, P4, P7, A1, then P5, P6.
+5. **Testing and getting started:** X1, X2, X3, X4.
+6. **Write and read sides:** C6, C7, C8, C9.
+7. **Polish:** A4, A5, A6, C10, X5.
 
-## M5 Write and read sides, events
-
-**Goal:** real CQRS behaviour in the sample app.
-
-| Slice | Content | Size | Done when |
-|---|---|---|---|
-| 5.1 Unit of work | `IUnitOfWork`; `UnitOfWorkBehavior` for commands only. Sample: `DataContext` implements it; the manual `Save()` command is removed. | S | tests: commits only on success, never for queries, absent registration is fine. |
-| 5.2 Events | `IEvent`, `IEventHandler<T>`, `IEventCollector`, publish-after-commit behaviour; a failing event handler is reported and logged without undoing the command. | M | tests for order, failure isolation, events dropped on a failed command. |
-| 5.3 `BookRoom` command | New command with availability check, `Error.Conflict` when full, raises `RoomBooked`. | M | tests; manual: book a room, then `Availability` shows one less. |
-| 5.4 Read model | `IAvailabilityReader` backed by an in-memory table built at startup and updated by `RoomBooked`. `Search` and `Availability` read from it. | M | results identical to the calculation-based version for the sample data; projection is idempotent (tested by replaying an event). |
-| 5.5 Documentation of consistency | Short section on idempotent projections and the file or external-store caveat. | S | – |
-
----
-
-## M6 Packaging
-
-| Slice | Content | Size | Done when |
-|---|---|---|---|
-| 6.1 Template | `dotnet new quickconsole` with a sample shell, query, command and test. | S | creates a building, passing solution. |
-| 6.2 Packaging | NuGet metadata for `Abstractions`, `Cqrs`, `QuickConsole`; CI packs. | S | the packages install into a fresh project. |
-| 6.3 Analyzers, source generator (optional) | build-time checks; generated registry. | L | – |
+```
+cqrs    C1─C2─C3─C4─C5 ··········· C6─C7─C8─C9
+params            P1─P2 ── P3─P4─P7 ─ P5─P6
+app                    A2─A3 ─────── A1 ······ A4 A5 A6
+cross                        X1─X2─X3─X4 ······ X5
+```
 
 ---
 
-## 2. Cross-cutting rules
+## 5. Cross-cutting rules
 
-* **Branching:** one branch per milestone, one commit per slice, merged to `master` locally or by
-  pull request when the milestone is green.
-* **Compatibility inside a milestone:** old and new handler paths may coexist only until the slice that
-  deletes the old one (2.7 is the main one). Each milestone lists what it deletes.
-* **Naming:** keep `QuickConsole` as the framework name. New packages are `QuickConsole.*`.
-* **Breaking changes:** the framework is not released yet, so signatures may change freely until M6.4.
-  After that, follow semantic versioning.
+* **Branching:** one branch per group of slices, one commit per slice, merged to `master` when green.
+* **Boundaries:** params and cqrs never reference each other; app is the only place they meet. New
+  areas start as namespaces and become packages only when needed alone.
+* **Naming:** `QuickConsole` is the framework name; packages are `QuickConsole.*`.
+* **Breaking changes:** signatures may change freely until X4. After that, semantic versioning.
 
-## 3. Risks
+## 6. Risks
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Reflection invoker bugs | handlers not found or called wrongly | small dispatcher with thorough tests first (M1.2); source generator later reuses the same tests |
-| Validation by attributes cannot express a rule | logic leaks into handlers | `IValidator<T>` with DI as the escape hatch (M3.4) |
-| Projection drift on files or external stores | stale reads | idempotent projections, and a rebuild-at-startup option (M5.4–5.5) |
+| Reflection invoker bugs | handlers not found or called wrongly | thorough dispatcher tests; the generator (X5) reuses them |
+| Validation attributes cannot express a rule | logic leaks into handlers | `IValidator<T>` with DI as the escape hatch (C4) |
+| Shell contract changes (A2, A3) break apps | every app's shell needs edits | do both in one release; the booking shell is the check |
+| Line editing differs between terminals | broken input on some consoles | only when interactive; fall back to `ReadLine` (A6) |
+| Projection drift on files or external stores | stale reads | idempotent projections, rebuild at startup (C9) |
 
-## 4. Suggested order of work
+## 7. Tracking checklist
 
-1. M3 pipeline.
-2. M2.3 and 2.4.
-3. M5.
-4. M6.
+- [ ] C1 error codes
+- [ ] C2 behaviour infrastructure
+- [ ] C3 exception behaviour
+- [ ] C4 validation behaviour
+- [ ] C5 logging behaviour
+- [ ] C6 unit of work
+- [ ] C7 events
+- [ ] C8 `BookRoom`
+- [ ] C9 read model
+- [ ] C10 timing (optional)
+- [ ] P1 params project
+- [ ] P2 startup-argument records
+- [ ] P3 quoted values
+- [ ] P4 named arguments
+- [ ] P5 rest parameters
+- [ ] P6 converters
+- [ ] P7 descriptions
+- [ ] A1 `Help(Name)`
+- [ ] A2 cancellation
+- [ ] A3 run modes
+- [ ] A4 output helpers
+- [ ] A5 logging setup
+- [ ] A6 line editing
+- [ ] X1 testing package
+- [ ] X2 sample
+- [ ] X3 template
+- [ ] X4 packaging
+- [ ] X5 analyzers, generator (optional)
 
-## 5. Tracking checklist
+## 8. Smoke script for the sample app
 
-- [x] M0 baseline
-- [ ] M1.1 contracts (done except the extra error codes)
-- [x] M1.2 dispatcher
-- [x] M1.3 command registry
-- [x] M1.5 alias resolution
-- [x] M2.1 argument binder
-- [x] M2.2 `DateRange`
-- [ ] M2.3 parser upgrade
-- [ ] M2.4 parameter descriptions
-- [ ] M3.1 behaviour infrastructure
-- [ ] M3.2 exception behaviour
-- [ ] M3.3 logging behaviour
-- [ ] M3.4 validation behaviour (the dispatcher already runs `IValidator<T>`; DataAnnotations open)
-- [ ] M3.5 timing (optional)
-- [x] M4 app builder and shell
-- [ ] M5.1 unit of work
-- [ ] M5.2 events
-- [ ] M5.3 `BookRoom`
-- [ ] M5.4 read model
-- [ ] M5.5 consistency notes
-- [ ] M6.1 template
-- [ ] M6.2 packaging
-- [ ] M6.3 analyzers, source generator (optional)
-
-## 6. Smoke script for the sample app
-
-Run from `ConsoleBookingApp` after every slice. Expected output is unchanged unless the slice says
-otherwise .
+Run after every slice. Expected output is unchanged unless the slice says otherwise.
 
 ```powershell
 cd E:\repos\Guestline
