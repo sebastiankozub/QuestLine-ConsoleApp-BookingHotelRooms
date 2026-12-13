@@ -1,0 +1,113 @@
+# Requests, handlers and validators
+
+## Pick the request kind
+
+| You want to | Declare | Handle with |
+|---|---|---|
+| read data | `record XQuery(...) : IQuery<TResponse>` | `IQueryHandler<XQuery, TResponse>` |
+| change state, nothing to return | `record XCommand(...) : ICommand` | `ICommandHandler<XCommand>`, returning `Unit.Value` |
+| change state and return something | `record XCommand(...) : ICommand<TResponse>` | `ICommandHandler<XCommand, TResponse>` |
+
+All three are `IRequest<TResponse>`. Implement `IRequestHandler<TRequest, TResponse>` directly only for a
+request that is none of them.
+
+## Requests become commands
+
+Every **public**, concrete request type in the scanned assemblies becomes a console command. To keep a
+request off the prompt, make it `internal`. Handlers and validators may be internal.
+
+- **Name.** The type name without a trailing `Query` or `Command`: `SearchQuery` → `Search`. Names and
+  aliases match ignoring case.
+- **Arguments.** The parameters of the request's **only public constructor**, in order. A
+  `record struct` declared without parentheses is a command without arguments.
+- **Usage.** Generated as `Name(param1, param2)` with camelCase parameter names. It is shown in help and
+  appended to argument errors.
+
+`[ConsoleCommand]` (namespace `QuickConsole.Commands`) overrides any of these:
+
+```csharp
+[ConsoleCommand("Find", Aliases = ["f"], Usage = "Find(hotelId, yyyyMMdd | yyyyMMdd-yyyyMMdd)")]
+public record SearchHotelQuery(string HotelId, DateRange Period) : IQuery<SearchResponse>;
+```
+
+Aliases can also be added at startup from configuration: `app.Aliases["Find"] = "fd";`.
+
+## Parameter types
+
+A parameter can be any of these types. Each argument is trimmed and parsed with the invariant culture.
+
+| Type | Example input |
+|---|---|
+| `string` | `H1` (no quoting; a `,` or `)` can't be part of a value) |
+| an enum | `Single`, `single` (by name, ignoring case; must be a defined value) |
+| `int`, `long`, `decimal`, `bool`, `Guid`, `DateOnly`, ... | `30`, `12.5`, `true` |
+| `DateRange` (QuickConsole.Abstractions) | `20240901` or `20240901-20240905` (ends may be reversed) |
+| your own `IParsable<T>` type | whatever its `TryParse` accepts |
+| `T?` of any of the above | the same |
+
+A parameter with a default value is optional: `record Top(int Count = 10)` accepts `Top()` and `Top(3)`.
+Only trailing arguments can be left out, and an empty argument such as `Top(, 3)` is an error.
+
+If the constructor throws an `ArgumentException`, the user gets a `Validation` error that names the
+parameter. Simple invariants can therefore live in the request:
+
+```csharp
+public record TopQuery(int Count) : IQuery<IReadOnlyList<string>>
+{
+    public int Count { get; } = Count > 0 ? Count : throw new ArgumentOutOfRangeException(nameof(Count), "must be positive");
+}
+// Top(0) → [Validation] 'count': must be positive Usage: Top(count)
+```
+
+## Handlers
+
+```csharp
+public class SearchHandler(IHotelService hotels) : IQueryHandler<SearchQuery, SearchResponse>
+{
+    public async Task<Result<SearchResponse>> HandleAsync(SearchQuery query, CancellationToken ct = default)
+    {
+        var hotel = await hotels.FindAsync(query.HotelId, ct);
+        if (hotel is null)
+            return Error.NotFound($"Hotel {query.HotelId} not found.");   // expected failure: return it
+
+        return new SearchResponse(hotel.FreeRooms(query.Period));         // success: implicit conversion
+    }
+}
+```
+
+- **One handler per request.** A second one fails at startup.
+- **Lifetime.** Handlers are transient and resolved in a new DI scope for each request, so they can take
+  scoped services.
+- **Return expected failures; let faults throw.** The dispatcher turns any exception into an
+  `Unexpected` error with the exception's message, and the app keeps running. Don't wrap handlers in
+  `try/catch`. Catch only a specific exception that you want to turn into a meaningful `Error`.
+- **Honour the `CancellationToken`.** When the caller cancels, the `OperationCanceledException` passes
+  through. A cancellation the handler causes itself, such as an `HttpClient` timeout, is reported as
+  `Unexpected`, like any other fault.
+- **Registered by hand.** You can register a handler yourself in `app.Services` instead of relying on the
+  scan. It counts toward the one-handler rule.
+
+## Validators
+
+Validators keep rules out of handlers. Any number of them can exist for one request type. They run in
+registration order before the handler, and the first failure stops the request.
+
+```csharp
+public class SearchQueryValidator : IValidator<SearchQuery>
+{
+    public Result Validate(SearchQuery query) =>
+        query.HotelId.Length <= 10
+            ? Result.Success()
+            : Error.Validation("hotelId must be at most 10 characters.");
+}
+```
+
+Validators are found by the same assembly scan and are transient.
+
+## Built-in commands
+
+`Help()` and `Exit()` always exist. The session answers them itself and never sends them to the
+dispatcher. They can be aliased like any other command (`app.Aliases["Exit"] = "q"`), and their names
+are reserved.
+
+Next: [Results and errors](results-and-errors.md).

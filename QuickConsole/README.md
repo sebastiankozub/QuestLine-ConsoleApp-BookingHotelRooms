@@ -12,6 +12,9 @@ driven from another window with `-r` and `-p`, ASP.NET as a host, JSON or your o
 
 [samples/BookingApp](../samples/BookingApp) is only a sample that uses the framework.
 
+> **Building an app?** The [user guide](../docs/user-guide/README.md) is the step-by-step version of
+> section 2, with a page for each topic.
+
 ---
 
 ## 1. Approach
