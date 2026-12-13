@@ -74,7 +74,7 @@ internal class ConsoleBookingAppEntry
             services
                 .AddQuickConsole(ExitApplication, args, new ConsoleConfiguration { UseRunCommandArgsManager = true })
                 .AddQuickOptions(configuration)
-                .AddQuickHandlers()
+                .AddQuickHandlers(typeof(ConsoleBookingAppEntry).Assembly)
                 .AddQuickRunCommandArgs(args);
 
             // BUILD & RUN

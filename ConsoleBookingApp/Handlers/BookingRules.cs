@@ -1,11 +1,11 @@
 using QuickConsole.Abstractions;
 
-namespace ConsoleBookingApp.CommandHandler;
+namespace ConsoleBookingApp.Handlers;
 
-/// <summary>Input rules shared by the booking commands.</summary>
-internal static class CommandInputRules
+/// <summary>Input rules shared by the booking queries.</summary>
+internal static class BookingRules
 {
-    public static Result ValidateIdentifiers(string hotelId, string roomType)
+    public static Result Identifiers(string hotelId, string roomType)
     {
         if (hotelId.Length is > 10 or < 2)
             return Error.Validation("hotelId must be between 2 and 10 characters long.");

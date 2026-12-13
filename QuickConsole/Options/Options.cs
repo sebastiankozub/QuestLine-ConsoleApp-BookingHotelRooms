@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Options;
 using System.ComponentModel.DataAnnotations;
 
 namespace QuickConsole.Options;
@@ -26,12 +26,10 @@ public class UserInterfaceCommandsOptions
 
     [MinLength(3)]
     public required string Exit { get; set; }
-
-    [MinLength(3)]
-    public required string Search { get; set; }
-
-    [Required]
-    [MinLength(3)]
-    public required string Availability { get; set; }
 }
 
+/// <summary>Command name to alias, read from the CommandsAliases section.</summary>
+public class CommandAliasOptions
+{
+    public Dictionary<string, string> Aliases { get; } = new();
+}

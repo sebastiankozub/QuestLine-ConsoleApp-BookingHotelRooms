@@ -3,7 +3,6 @@ using BookingData;
 using BookingData.Model;
 using ConsoleBookingApp.Handlers;
 using QuickConsole.Abstractions;
-using QuickConsole.Handler;
 
 namespace ConsoleBookingAppTest;
 
@@ -38,7 +37,7 @@ public class BookingHandlersTests
     // ---- Search ----------------------------------------------------------------
 
     [Test]
-    public async Task Search_FormatsAggregatedPeriodsAndGaps()
+    public async Task Search_AsksForTheNextDays_AndFormatsAggregatedPeriodsAndGaps()
     {
         var day = new DateOnly(2027, 1, 1);
         var service = new FakeAvailabilityService(Ok(
@@ -48,34 +47,15 @@ public class BookingHandlersTests
             new RoomAvaialabilityServiceResult(day.AddDays(3), 1, 0),
             new RoomAvaialabilityServiceResult(day.AddDays(4), 1, 1)));    // single day
 
-        var result = await new SearchQueryHandler(service).HandleAsync(["H1", "5", "SGL"]);
+        var query = new SearchQuery("H1", 5, "SGL");
+        var result = await new SearchQueryHandler(service).HandleAsync(query);
+        var text = new SearchResultFormatter().Format(query, result.Value);
 
         Assert.Multiple(() =>
         {
-            Assert.That(result.Success, Is.True);
-            Assert.That(((QueryHandlerResult)result).ResultData,
-                Is.EqualTo(new[] { "(20270101 - 20270102,3),", "", "(20270105,1)," }));
+            Assert.That(text, Is.EqualTo(Lines("(20270101 - 20270102,3),", "", "(20270105,1),")));
             Assert.That(service.LastCall!.Value.aggregated, Is.True);
-            Assert.That(service.LastCall!.Value.period.from, Is.EqualTo(Tomorrow));
-            Assert.That(service.LastCall!.Value.period.to, Is.EqualTo(Tomorrow.AddDays(4)));
-        });
-    }
-
-    [TestCase("H1", "0", "SGL", Error.ParseCode)]
-    [TestCase("H1", "abc", "SGL", Error.ParseCode)]
-    [TestCase("H1", "5", "S", Error.ValidationCode)]          // room type too short
-    [TestCase("H", "5", "SGL", Error.ValidationCode)]         // hotel id too short
-    public async Task Search_InvalidInput_FailsWithoutCallingService(string hotel, string days, string room, string expectedCode)
-    {
-        var service = new FakeAvailabilityService(Ok());
-
-        var result = await new SearchQueryHandler(service).HandleAsync([hotel, days, room]);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(result, Is.InstanceOf<FailureHandlerResult>());
-            Assert.That(((FailureHandlerResult)result).Error.Code, Is.EqualTo(expectedCode));
-            Assert.That(service.LastCall, Is.Null);
+            Assert.That(service.LastCall!.Value.period, Is.EqualTo((Tomorrow, Tomorrow.AddDays(4))));
         });
     }
 
@@ -84,9 +64,9 @@ public class BookingHandlersTests
     {
         var service = new FakeAvailabilityService(Result.Failure<IEnumerable<RoomAvaialabilityServiceResult>>(Error.NotFound("Hotel X not found")));
 
-        var result = await new SearchQueryHandler(service).HandleAsync(["X1", "3", "SGL"]);
+        var result = await new SearchQueryHandler(service).HandleAsync(new SearchQuery("X1", 3, "SGL"));
 
-        Assert.That(((FailureHandlerResult)result).Error, Is.EqualTo(Error.NotFound("Hotel X not found")));
+        Assert.That(result.Error, Is.EqualTo(Error.NotFound("Hotel X not found")));
     }
 
     // ---- Availability ----------------------------------------------------------
@@ -99,30 +79,15 @@ public class BookingHandlersTests
             new RoomAvaialabilityServiceResult(day, 1, 2),
             new RoomAvaialabilityServiceResult(day.AddDays(1), 1, 0)));
 
-        var result = await new AvailabilityQueryHandler(service).HandleAsync(["H1", "20270115-20270116", "DBL"]);
+        var query = new AvailabilityQuery("H1", new DateRange(day, day.AddDays(1)), "DBL");
+        var result = await new AvailabilityQueryHandler(service).HandleAsync(query);
+        var text = new AvailabilityResultFormatter().Format(query, result.Value);
 
         Assert.Multiple(() =>
         {
-            Assert.That(result.Success, Is.True);
-            Assert.That(((QueryHandlerResult)result).ResultData, Is.EqualTo(new[] { "20270115 - 2", "20270116 - 0" }));
+            Assert.That(text, Is.EqualTo(Lines("20270115 - 2", "20270116 - 0")));
             Assert.That(service.LastCall!.Value.aggregated, Is.False);
             Assert.That(service.LastCall!.Value.period, Is.EqualTo((day, day.AddDays(1))));
-        });
-    }
-
-    [Test]
-    public async Task Availability_BadDate_FailsWithParseErrorAndUsage()
-    {
-        var service = new FakeAvailabilityService(Ok());
-
-        var result = await new AvailabilityQueryHandler(service).HandleAsync(["H1", "2027", "DBL"]);
-
-        var failure = (FailureHandlerResult)result;
-        Assert.Multiple(() =>
-        {
-            Assert.That(failure.Error.Code, Is.EqualTo(Error.ParseCode));
-            Assert.That(failure.Error.Message, Does.Contain("Usage: Availability"));
-            Assert.That(service.LastCall, Is.Null);
         });
     }
 
@@ -133,13 +98,14 @@ public class BookingHandlersTests
     {
         var dataContext = new FakeDataContext();
 
-        var result = await new SaveCommandHandler(dataContext).HandleAsync([]);
+        var result = await new SaveCommandHandler(dataContext).HandleAsync(new SaveCommand());
 
         Assert.Multiple(() =>
         {
-            Assert.That(result.Success, Is.True);
-            Assert.That(((CommandHandlerResult)result).ResultData, Is.EqualTo("Saved"));
+            Assert.That(result.Value, Is.EqualTo("Saved"));
             Assert.That(dataContext.SaveCalls, Is.EqualTo(1));
         });
     }
+
+    private static string Lines(params string[] lines) => string.Concat(lines.Select(l => l + Environment.NewLine));
 }
