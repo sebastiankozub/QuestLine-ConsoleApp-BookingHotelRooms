@@ -42,6 +42,7 @@ var builder = WebApplication.CreateBuilder(QuickAttach.WithoutOwnArguments(args)
 builder.Services.AddQuickConsole(typeof(PendingOrdersQuery).Assembly)   // scans only these assemblies
                 .AddAttach();                                        // pipe server as a hosted service
 var app = builder.Build();
+app.MapAttach<PendingOrdersQuery>().RequireAuthorization("Support");  // mapped like an endpoint (design 6.13)
 app.MapGet("/orders", ...);                                          // the app's own flow, untouched
 await app.RunOrProcessAsync(args);                                   // -p: run here and exit; else app.RunAsync()
 ```
@@ -55,7 +56,7 @@ await app.RunOrProcessAsync(args);                                   // -p: run 
 | DI scopes | each request gets its own scope from the dispatcher, so scoped services such as a `DbContext` behave as in a web request |
 | `HttpContext` | there is none: commands must not depend on `IHttpContextAccessor` |
 | Separate from the app's handlers | only the named assemblies are scanned, with QuickConsole's own dispatcher; the app's MediatR or its own handlers are not touched |
-| What can run | queries only by default; commands when the app allows them (design 6.10) |
+| What can run | only the requests the app maps, each with its own authorization, like endpoints; the caller is identified and every attempt audited (design 6.13) |
 | Output | JSON over the pipe and for `-p` by default; the app's own formatter if it attaches one |
 | Exit codes | 0, 1, 2, 70 from the outcome, the same as for console apps |
 | Audit | every line received is logged through the app's `ILogger`, with the client's OS user where the platform gives it |

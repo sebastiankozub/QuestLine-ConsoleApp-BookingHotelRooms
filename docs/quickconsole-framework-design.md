@@ -101,8 +101,8 @@ choice, and it may attach several.
   the services; the attach pipe (6.10) only carries lines to that process and outcomes back.
 * Not a UI framework: no widgets, layouts or themes. Front ends other than the console are thin adapters
   over the session, shipped as samples or add-on packages.
-* Not a web API framework: an ASP.NET app keeps its own endpoints; QuickConsole adds a text-command side
-  door to it, not HTTP endpoints for its handlers.
+* Not a web API framework: an ASP.NET app keeps its own endpoints; QuickConsole adds a local operations
+  console to it (6.10, 6.13), not HTTP endpoints for its handlers.
 * No hosting framework, plugins or background jobs of its own.
 
 ---
@@ -150,8 +150,8 @@ below it. The `Quick.*` prefix was decided on 2026-12-13 (question 10).
 | 0 | `Quick.Cqrs` | cqrs core | dispatcher, handler scanning, behaviours, events | Cqrs.Abstractions, DI abstractions, FluentValidation |
 | 1 | `Quick.App` | startup | the shared binder (text → typed value, D10), startup-argument records, configuration and options, startup validation, a base builder (`Services`, `Configuration`, `OnStart`) | Cqrs.Abstractions, Configuration packages, FluentValidation |
 | 2 | `Quick.Console` | text commands | command lines, registry, session, `Help`/`Exit`, sinks and formatters (JSON default), the console host, the console app builder, embedding (`AddQuickConsole`) | App, Cqrs |
-| 3 | `Quick.Cmd` | from another window | the `-p` runner and scripts with exit codes, the attach pipe server, the `-r` client | Console |
-| 4 | `Quick.Asp` | generic-host apps | `-p` without starting the host, the attach pipe as a hosted service (6.11); any generic-host app, ASP.NET and workers alike | Cmd, Microsoft.Extensions.Hosting |
+| 3 | `Quick.Cmd` | from another window | the `-p` runner and scripts with exit codes, the attach pipe server with mapping, caller identity and audit (6.13), the `-r` client | Console |
+| 4 | `Quick.Asp` | generic-host apps | `-p` without starting the host, the attach pipe as a hosted service (6.11), ASP.NET authorization policies and tokens for attach (6.13); any generic-host app, ASP.NET and workers alike | Cmd, Microsoft.Extensions.Hosting, Microsoft.AspNetCore.Authorization, Microsoft.IdentityModel |
 | – | `Quick.Testing` | test helpers | the session with a recording sink, snapshot transcripts | Console |
 | – | add-ons (`Quick.Console.Terminal`, `Quick.Console.Spectre`) | optional | terminal window host, Spectre output | Console |
 
@@ -599,18 +599,21 @@ line did. The client finds the instance by app name, or by `--pid` when several 
 arguments before anything is built, so `-r` never starts a second copy of the app. In a container it runs
 through `docker exec`.
 
-**Safety.** Attach is off unless the app turns it on (`app.EnableAttach()` or
-`QuickConsole:Attach:Enabled`). The pipe is created `CurrentUserOnly`, so only the app's own account on
-that machine connects. What is reachable is the app's choice: queries only by default, all commands when
-it says so. Every line received is logged through `ILogger`. There is no network endpoint.
+**Safety.** Attach is off unless the app's code turns it on (`app.EnableAttach()`), and nothing is
+reachable until the app maps it (`app.MapAttach<T>()`, each with its own authorization). The pipe admits
+the app's own account, plus an operators group when the app names one; every caller is identified, and
+every attempt, refused ones included, is audited through `ILogger`. There is no network endpoint.
+`QuickConsole:Attach:Enabled` can switch attach off, never widen what is reachable. The full model is in
+6.13.
 Configuration sections carry the product name (`QuickConsole:...`), not the package prefix: users type
 them in `appsettings.json`, where the product name is what they know (decided 2026-12-13).
 
 **Watching events.** `orders -r --watch [EventType ...]` keeps the pipe open and prints each domain event
 the running app publishes (4.3) as a JSON line while it happens, for example the `OrderPlaced` events of a
 live web app. The core publishes events as usual; watching is one more subscriber, after publication.
-Because events can carry data that the app's queries would not show, watching is a separate opt-in on
-top of attach (`app.EnableAttach(watchEvents: true)`), and every watch is logged. A slow watcher drops
+Because events can carry data that the app's queries would not show, each event type is mapped for
+watching separately (`app.MapWatch<TEvent>()`, with its own authorization, 6.13), and every watch is
+logged. A slow watcher drops
 events with a notice; it never slows the app (plan R7).
 
 ### 6.11 ASP.NET and other generic-host apps
@@ -624,6 +627,7 @@ var builder = WebApplication.CreateBuilder(QuickAttach.WithoutOwnArguments(args)
 builder.Services.AddQuickConsole(typeof(PendingOrdersQuery).Assembly)   // only these assemblies
                 .AddAttach();                                         // the pipe as a hosted service
 var app = builder.Build();
+app.MapAttach<PendingOrdersQuery>().RequireAuthorization("Support");   // 6.13: mapped, like an endpoint
 ...
 await app.RunOrProcessAsync(args);                                  // -p: run here, then exit; else RunAsync
 ```
@@ -654,6 +658,71 @@ Plot($_.Hours)                                # $_ is the previous line's value;
 * There are no pipes, loops or conditions: the shell around `-p` and `-r` already has them. With
   `--output json` a shell can also chain across processes:
   `$id = (app -p "Book(...)" --output json | ConvertFrom-Json).value`.
+
+### 6.13 Who may attach: authentication and authorization
+
+Attach is secured like a REST API in ASP.NET: requests are mapped, each with its own authorization, and
+anything not mapped does not exist. It is a smaller surface than a REST API, because the pipe is local
+only. The story for a security review: **attach is an API like your REST API, secured the same way, but
+reachable only from the same machine or container.**
+
+**Scope.** This is about `-r` and `--watch`, where lines from outside run inside a live app. The prompt,
+an embedded session and `-p` (also in CI) start or are the user's own process and grant nothing a shell
+on that machine does not already have; who may run them is decided by the machine or the pipeline (its
+editors and secrets), not by the framework.
+
+**Mapping, like minimal APIs.**
+
+```csharp
+app.EnableAttach();                                      // the pipe; nothing is reachable yet
+app.MapAttach<OrdersQuery>();                            // reachable by any identified caller
+app.MapAttach<ClearCache>().RequireAuthorization("Ops"); // an ASP.NET authorization policy (Asp)
+app.MapAttach<Reindex>().Require(c => c.IsInRole("ops"));// a plain check, for apps without ASP.NET (Cmd)
+app.MapWatch<OrderPlaced>().RequireAuthorization("Ops"); // watching an event type is mapped the same way
+```
+
+`MapAttachQueries()` and `MapAttachAll()` map every query or every request in one line (with the same
+`Require...` calls), for local tools where that is the point; they are explicit, never the default. In a
+generic-host app `MapAttach` is an extension on `IHost`, so it reads the same on a `WebApplication`.
+
+**Who is calling.** Every caller becomes a `ClaimsPrincipal`; an anonymous caller is refused.
+
+| Mode | How the caller is known | When |
+|---|---|---|
+| Pipe identity (default) | read from the pipe itself, nothing typed: on Windows the caller's `WindowsIdentity` from the named pipe, on Linux the uid and groups of the socket's peer (`SO_PEERCRED`). A pipe ACL or the socket's file group admits an operators group besides the app's own account (this also covers IIS, whose pool identity differs from an administrator's) | a machine or VM where people have their own accounts |
+| Token (opt-in) | `app -r --login` signs in once (device code) and caches the token, or the token comes from `QUICKCONSOLE_TOKEN`; it is sent with the line and checked against the authority and audience the app's own JWT bearer setup uses | containers and cloud, where every caller has the same OS user |
+
+A shared key is for development only: it names nobody. Tokens and passwords are never accepted as
+command-line arguments, which shell history and process lists show.
+
+**What handlers see.** The caller is available through `ICaller` (its `ClaimsPrincipal`), since there is
+no `HttpContext`. Handlers rarely need it: authorization happens before the request is dispatched.
+
+**Guarantees.** Each is a test (plan R8, R9):
+
+| Guarantee | Why reviewers accept it |
+|---|---|
+| Attach is off until the app's code turns it on, and only code maps requests. Configuration can switch attach off, never widen what is reachable | nothing is exposed by accident or by a config change |
+| Nothing is reachable until it is mapped | a reviewer reads exactly what is exposed |
+| Local only, no network listener; a remote HTTP endpoint stays out of the core (ASP.NET doc, option C) | no new port, nothing for a scanner to find |
+| Every caller is identified; anonymous callers are refused | every action has a name |
+| Every attempt is audited, refused ones included: a structured event with caller, line, request type, outcome and duration, through the app's `ILogger` | it reaches the log store and SIEM the company already uses |
+| Only deployed code runs: no code loading or evaluation of any kind | no remote code execution by design |
+| The pipe format is narrow: one line in, one JSON reply out, with a size limit and a read timeout | parsing is small and tested |
+
+**How it is presented.** As an operations console, next to tools security teams already accept: the
+Rails console and Django's `manage.py` (operating an app through its own code), `dotnet-counters` and
+`dotnet-dump` (a local diagnostics pipe into a running .NET process), and `kubectl exec` (access the
+platform already controls). It grants no access: people who can already reach the machine or container
+get a typed, validated and audited way to act instead of raw SQL or edited files. The docs never call it
+a side door or a way to patch production; the user guide has a security page (threat model, trust
+boundary, defaults, a production checklist), and the repository a `SECURITY.md` before the first release.
+
+**Packages.** Mapping, `Require(...)`, the pipe identity, the audit event and the pipe limits are in Cmd,
+so console and desktop apps have them. Asp adds `RequireAuthorization(policy)` through
+`IAuthorizationService` (the `Microsoft.AspNetCore.Authorization` package, with no ASP.NET Core framework
+reference) and the token check (`Microsoft.IdentityModel`), so workers can use both. The CQRS core,
+App and Console do not change.
 
 ---
 
@@ -709,6 +778,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D18 | Positioning and the size of the CQRS core | **The value is in the layers above the core** (structured console tools, automation and CI, inspecting live apps), each usable on its own and sharing the text-into-handlers and output components; **the own CQRS core is the default, small and standard**: separate `ICommandDispatcher` and `IQueryDispatcher`, behaviours (C2–C5), in-process events (C6), and no more | Competing as one more mediator adds little; reaching handlers as text, from scripts and from another window, is what no mediator offers. The core is what makes that possible (one shape for every operation), and a small standard core stays quick, fits the layers and is easy to adapt later. |
 | D19 | Packages | **`Quick.Cqrs.Abstractions` and `Quick.Cqrs` at the base, then `Quick.App` → `Quick.Console` → `Quick.Cmd` → `Quick.Asp`, one version for all** (2.2; prefix decided 2026-12-13, question 10) | Follows the order a user adopts the framework in: each package adds one capability and pulls in only what is below it, so an app that only needs startup arguments, or only the CQRS core, takes no console, pipe or hosting code. |
 | D20 | Chaining requests | **Both ways, small:** in code, composition at the call site (`BindAsync`) and nested dispatch in the caller's scope (4.4); on the command line, session variables (6.12). No pipeline or saga engine, and no pipes or loops in the command language | Scripts and CI need "create, then use its id", and handlers sometimes need another request in the same unit of work. Each need gets the smallest mechanism, and the rest stays with tools that already do it (C#, the shell). |
+| D21 | Securing attach | **Like a REST API in ASP.NET:** requests are mapped (`MapAttach<T>()`), each with its own authorization (`RequireAuthorization(policy)`, or `Require(...)` without ASP.NET); unmapped means unreachable; every caller identified (pipe identity by default, tokens opt-in); every attempt audited; local only; only deployed code runs (6.13). `-p`, the prompt and CI are out of scope | Attach is the one feature a security review could call unsafe. Reusing the model every ASP.NET developer and reviewer already knows makes it one more API surface, and a smaller one, instead of a new kind of access to argue about. |
 | D17 | Samples | **The booking app is a sample only**; framework docs use a neutral example | Keeps the framework free of one business, and shows that an app's text is its own formatter. |
 
 ### Open questions for the owner
@@ -734,3 +804,5 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
     packages, among them `Quick.AspNetCore` and `Quick.Shell`); and inside our own `Quick.*` code the
     namespace `Quick.Console` hides `System.Console`, so framework code writes `System.Console`. Package
     descriptions and the repository link make clear which packages are ours.
+11. Token sign-in for attach (6.13): in the first release, or after it? (Recommendation: the pipe identity
+    and mapping in the first release (R8, R9); tokens (R10) when a container or cloud user needs them.)
