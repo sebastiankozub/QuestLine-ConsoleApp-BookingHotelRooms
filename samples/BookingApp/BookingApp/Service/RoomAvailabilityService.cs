@@ -1,5 +1,5 @@
 using BookingData;
-using Quick.Cqrs.Abstractions;
+using Commandeer.Cqrs.Abstractions;
 using System.Collections.ObjectModel;
 
 namespace BookingApp.Service;

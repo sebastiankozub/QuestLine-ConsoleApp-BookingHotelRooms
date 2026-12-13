@@ -1,17 +1,17 @@
 # Using the CQRS core without a console
 
-The CQRS core (`Quick.Cqrs.Abstractions` and `Quick.Cqrs`) has no dependency on consoles or text.
+The CQRS core (`Commandeer.Cqrs.Abstractions` and `Commandeer.Cqrs`) has no dependency on consoles or text.
 A worker service, a web endpoint or a test can register the handlers and send commands and queries
 directly. The text layer is an optional front end on top of the same handlers.
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
-using Quick.Cqrs.Abstractions;
-using Quick.Cqrs;
+using Commandeer.Cqrs.Abstractions;
+using Commandeer.Cqrs;
 
 var services = new ServiceCollection()
     .AddSingleton<IOrderStore, InMemoryOrderStore>()
-    .AddQuickCqrs(typeof(ListOrdersQuery).Assembly);    // dispatchers + every handler and validator found
+    .AddCommandeerCqrs(typeof(ListOrdersQuery).Assembly);    // dispatchers + every handler and validator found
 
 await using var provider = services.BuildServiceProvider();
 ```
@@ -48,7 +48,7 @@ All three are **the same singleton**, so the pipeline below is identical whichev
 - An exception thrown by a handler comes back as an `Unexpected` failure carrying the exception's message.
   The only exception that passes through is `OperationCanceledException` from **your own** cancelled
   token.
-- A request with no handler gives an `Unexpected` failure. `AddQuickCqrs` throws at registration if a
+- A request with no handler gives an `Unexpected` failure. `AddCommandeerCqrs` throws at registration if a
   request has two handlers.
 
 ## When the type is known only at run time

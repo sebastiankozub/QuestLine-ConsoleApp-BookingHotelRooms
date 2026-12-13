@@ -18,7 +18,7 @@ public async Task Cancelling_an_unknown_order_is_not_found()
 
 ## Through the dispatcher
 
-To check that validators and handlers work together, register them with `AddQuickCqrs` and send the
+To check that validators and handlers work together, register them with `AddCommandeerCqrs` and send the
 request. See [Using the CQRS core without a console](dispatcher-only.md).
 
 ## Parsing and binding
@@ -41,7 +41,7 @@ in its constructor instead of using `Console` directly. The app then runs the re
 
 ```csharp
 var output = new StringWriter();
-var app = QuickConsoleApp.CreateBuilder([]);
+var app = CommandeerApp.CreateBuilder([]);
 app.Input = new StringReader("ListOrders(C42)" + Environment.NewLine + "Exit()");
 app.Services.AddSingleton<TextWriter>(output);
 app.Services.AddSingleton<IOrderStore>(new InMemoryOrderStore());

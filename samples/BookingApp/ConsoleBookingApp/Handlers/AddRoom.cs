@@ -1,6 +1,6 @@
 using BookingData;
 using BookingData.Model;
-using Quick.Cqrs.Abstractions;
+using Commandeer.Cqrs.Abstractions;
 
 namespace ConsoleBookingApp.Handlers;
 

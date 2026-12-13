@@ -1,0 +1,506 @@
+# Commandeer: implementation plan
+
+Plan for building the framework described in [commandeer-framework-design.md](commandeer-framework-design.md).
+
+**Direction** (design, "Positioning" and "Direction"): the CQRS core makes things easier; the value is in
+the layers above it: structured console tools, automation and CI with `-p`, and inspecting live apps
+with `-r` and `--watch`. Each layer is usable on its own, and all share the same text-into-handlers and
+output components. Commandeer does not compete as one more mediator: its own CQRS core is the default,
+usable alone, and stays small and standard (separate command and query dispatch, behaviours and events,
+nothing more; D1, D18). The booking app is only a sample. It runs as a console app of its own or inside any other app, which a terminal in
+another window drives with `-r` (the running instance) or `-p` (a new process). ASP.NET is a first-class
+host ([commandeer-aspnet.md](commandeer-aspnet.md)). Output stays the handler's C# object until a
+formatter makes text of it: JSON is the built-in standard, and apps inject their own.
+
+The work is split into a track of fixes from the December 2026 review (closed), one track per segment
+(**cqrs**, **params**, split into startup arguments and command parameters, **app**), a **hosts** track
+that puts the session inside any app, an **attach** track that drives a running app from another window
+and covers ASP.NET, a cross-cutting track, and a packages track that ships the framework as layered NuGet packages, and a sample track with three sample apps (the booking
+console, a weather WinForms app with a chart, and a weather ASP.NET app), which show the framework in use
+but are not part of it. Tracks say *what* a slice belongs to; the milestones in section 4
+say *when*, each ending in something a user can do that they could not do before.
+
+## 1. How the work is organised
+
+* **Tracks** follow the segments, so each slice touches one segment where possible.
+* **Slices** are small vertical pieces. Each slice:
+  * is deliverable on its own branch or commit,
+  * leaves `dotnet build` and `dotnet test` green,
+  * keeps the booking sample (`samples/BookingApp`) runnable (checked with the smoke script in section 8),
+    and the other samples building,
+  * names what it deletes, so no old and new approaches live side by side for long.
+* **Sizes** are relative effort for one developer: **S** ≈ half a day, **M** ≈ 1–2 days,
+  **L** ≈ 3–5 days. They are for ordering and spotting oversized slices, not commitments.
+
+### Definition of done (every slice)
+
+1. Tests for new behaviour, including failure paths, and every new test seen failing against the old
+   behaviour where that makes sense.
+2. `dotnet build` has 0 warnings in the touched projects. `dotnet test` is green.
+3. The sample app smoke script (section 8) gives the expected output.
+4. `Commandeer.Console/README.md`, the design doc and the user guide (`docs/user-guide`) are updated if
+   behaviour or public API changed; new public members have XML docs.
+5. One commit (or a small series) with a message that says what and why.
+
+---
+
+## 2. Done so far
+
+| Area | What |
+|---|---|
+| shared | `Commandeer.Cqrs.Abstractions`: `Result`, `Result<T>`, `Error`, `Unit`, request and handler contracts, `IValidator<T>` (to be replaced by FluentValidation in C4), `IDispatcher`, `DateRange` |
+| cqrs | `Commandeer.Cqrs`: `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher`, one instance (C0); dispatcher with a DI scope per request, cached invokers, validators, `SendAsync(object)`, handler scanning |
+| params | line parser, command registry with names and aliases, positional binder with `IParsable<T>`, enums, nullable and optional parameters, `RequiredArgument` |
+| app | `CommandeerApp`, `IConsoleShell`, `Help`, `Exit`, `OnStart`; the booking sample's `BookingShell` writes all output |
+| app (H1) | host-neutral `ICommandSession`: `ExecuteAsync(line, ct)` returns a `SessionOutcome` (line, kind, request, `Result`); `Commands` (read-only, built-ins last); `IsClosed` after `Exit()`. The prompt loop is the console host on top of it; the session sends the requests and the shell's `ShowResult` only shows them. Only the caller's own cancellation passes through the session and the dispatcher; a handler's own timeout is `Unexpected` |
+| sample | `Hotels()`, `RoomTypes(hotelId)`, `Bookings(hotelId, roomType?)` and `AddRoom(hotelId, roomId, roomType)`, all record structs, on the in-memory data |
+
+Plus the review fixes F1 and F3–F7 (3.0).
+
+---
+
+## 3. Tracks
+
+### 3.0 Fixes track (review, December 2026): closed
+
+**Goal:** close gaps in what already exists before building on it. Each slice is small and independent.
+
+**Closed on 2026-12-13.** F1 and F3–F7 are done. F2 (configuration in DI) moved to the params track as
+P8, next to the other startup-argument work.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| F1 Handler check at startup | `RunAsync` fails when a command type (other than `Help`/`Exit`) has no handler, like duplicate names do today. | S | – | test: a request without a handler stops `RunAsync` with a clear message. |
+| F3 Case-insensitive names | Command names and aliases match ignoring case; clash checks too. | S | – | tests: `exit()`, `SEARCH(...)`; names differing only by case clash at startup. |
+| F4 Blank line does not exit | A blank or whitespace line shows the prompt again; only `Exit()` and end of input leave. | S | – | loop tests; smoke script unchanged. |
+| F5 Struct requests | A public `record struct` request becomes a command, like a class. | S | – | registry test. |
+| F6 Constructor rejection is validation | An `ArgumentException` thrown by a request's constructor becomes `Error.Validation`; anything else stays `Unexpected`. | S | – | tests for both. |
+| F7 "Did you mean" | Unknown command reports the name, not the whole line, and suggests the closest name or alias by edit distance, with its usage. | S | – | tests: typo, no close match. |
+
+Two review findings are covered by existing slices: lost exception details go into C3 and C5, and
+cancellation is A2. Arguments containing `,` or `)` are P3; skipping an optional middle argument is P4.
+
+### 3.1 cqrs track
+
+**Goal:** a small, standard CQRS core that is the default under the text layer and usable on its own:
+separate command and query dispatch, cross-cutting behaviour written once around every request, and
+events. It stops there: no streaming, no out-of-process messaging (design D18). Persistence stays the
+app's business: no unit of work or repositories in the framework.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| C0 Command and query dispatch (done) | `ICommandDispatcher` (`SendAsync` for `ICommand` and `ICommand<T>`) and `IQueryDispatcher` (`QueryAsync`) in Abstractions, next to `IDispatcher`, which stays for generic callers such as the text layer. `AddCommandeerCqrs` registers one singleton behind all three, so the pipeline is the same. | S | – | tests: one instance behind three contracts; queries, commands with and without a value, validation, faults and cancellation through the new contracts. |
+| C1 Error codes and details | `Error.Conflict`, `Forbidden`, `Cancelled`; optional `Details` on `Error`, a list of `ErrorDetail(Field, Message)`; equality stays by value, details included; `ToString` lists them. `Result` and `Result<T>` compare by value too, so `SessionOutcome` records do (today `Result` compares by reference: found in H1). | S | – | tests for the factories, details and equality. |
+| C2 Behaviour infrastructure | `IPipelineBehavior<TRequest, TResponse>`, ordering, composition in the dispatcher. Behaviours are the way to wrap dispatch: since H1 the shell no longer sends, and `AddCommandeerCqrs` replaces an `IDispatcher` the app registered (`AddSingleton`, not `TryAdd`); the README says so. | S | – | tests: order, short-circuit, behaviour sees request and result. |
+| C3 Exception behaviour | Move the dispatcher's `try/catch` into a behaviour; `OperationCanceledException` becomes `Error.Cancelled` when the caller's token was cancelled; a handler's own timeout stays `Unexpected` (H1). The full exception is logged (C5); the user sees a generic message with a short id that matches the log entry, not `ex.Message`. | S | C1, C2 | tests, including cancellation; dispatcher has no `try/catch`. |
+| C4 Validation behaviour (FluentValidation) | `Commandeer.Cqrs` takes FluentValidation. `ValidationBehavior` runs every validator for the request found by scanning (usually `AbstractValidator<T>`, may take DI services, sync or async rules) and returns all failures in one `Error.Validation` with a detail per failure. Commandeer's own `IValidator<T>` and the dispatcher's validator loop are deleted. The booking validators and `BookingRules` become `AbstractValidator<T>` classes; F6's constructor failures get the parameter as detail field. | M | C1, C2 | tests: all failures at once with field names, async rule, validator using a DI service, no validator; booking rules ported with their tests. |
+| C5 Logging behaviour | `ILogger` scope with request name, outcome code and duration. | S | C2 | tests with a fake logger. |
+| C6 Events | `IEvent`, `IEventHandler<T>`, `IEventCollector`, published after the command succeeds; a failing event handler does not undo the command. Events of a nested command (C8) wait for the outermost command. | M | C2 | tests for order, failure isolation, events dropped on a failed command. |
+| C7 Timing (optional) | Slow-request warning threshold from configuration. | S | C5 | – |
+| C8 Chaining in code | Two ways to chain requests in C# (design 4.4). **Composition at the call site:** `BindAsync`, `MapAsync` and `Ensure` on `Task<Result<T>>` in Cqrs.Abstractions, so `await commands.SendAsync(a).BindAsync(id => queries.QueryAsync(new B(id)))` stops at the first failure. **Nested dispatch:** a request sent from inside a handler runs in the caller's DI scope (tracked with an `AsyncLocal`), so scoped services such as a `DbContext` are shared, and behaviours and validators still run for the nested request. Its events are published with the outer command's, after the outer command succeeds. A nesting depth limit (default 16) turns runaway recursion into an `Unexpected` failure. The user guide gets a "Chaining requests" section: compose at the call site first, shared domain services for shared logic, events for reactions, nested dispatch when a handler really needs another request. | M | C2 | tests: async composition short-circuits on failure; a nested request sees the outer scope's scoped service; a top-level request still gets its own scope; validators and behaviours run for the nested request; the nested command's events wait for the outer success and are dropped on its failure (with C6); the depth limit. |
+
+### 3.2 params track
+
+**Goal:** any typed input from text. Startup arguments and command parameters share one binder (D10) but
+are planned as two groups: what the app reads when it starts, and what each command takes.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| P1 Own project | Replaced by N2: the binder and startup arguments go into the App package; command lines, the registry and `ConsoleCommands` stay in Console (design 2.2). | – | – | – |
+
+#### 3.2.1 Startup arguments: parsing and validation
+
+What the app reads before it starts: `--name value` arguments, settings files and their overrides. A bad
+startup argument stops the app with every problem and the usage line, before any startup work runs.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| P2 Startup-argument records | `app.Arguments<T>()` binds `--name value` to a record with the same binder; usage line built from the record. Missing, unknown and badly typed arguments fail before startup. The booking app uses `BookingArgs`. | M | N2 | tests: missing, invalid, optional, case-insensitive; booking app starts as before. |
+| P8 Configuration in DI (was F2) | Command-line arguments become part of `app.Configuration`, which is registered as `IConfiguration`; `AddOptions()`, and `app.Options<T>(section)` binds a section. `--Section:Key value` overrides a file setting: settings files are added with `app.AddSettingsFile(path, optional)`, which keeps them before the command line, so overrides apply to values read at any time (decided 2026-12-13). The booking app drops its manual `IConfigurationRoot` registration. | S | – | tests: a handler gets `IOptions<T>`; a command-line value wins over a file. |
+| P9 Startup-argument validation | Rules beyond types: an `AbstractValidator<T>` for the startup-argument record, or for an options class bound with `app.Options<T>`, runs before startup (in app, where params and cqrs meet). Every failure is reported with the usage line, and the app does not start. | S | P2, P8, C4 | tests: invalid arguments and options stop startup with all messages; valid ones start; no validator means no check. |
+
+#### 3.2.2 Command parameters
+
+What each command takes at the prompt. Type errors are the binder's (done), constructor rejections are
+validation errors (F6, done), and rules on the values are FluentValidation validators in cqrs (C4).
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| P3 Quoted values | `"Doe, John"` stays one argument; `\"` inside quotes. | S | – | parser tests, including the existing cases. |
+| P4 Named arguments | `key=value`, mixed after positional ones; unknown or duplicate names fail. An optional middle parameter can be skipped by naming the later ones. | M | P3 | table-driven tests. |
+| P5 Rest parameters | a last `T[]` parameter takes the remaining values. | S | P3 | tests. |
+| P6 Converters | `ICommandArgumentConverter<T>` for types that are not `IParsable<T>`, registered in the app. | S | N2 | tests; registry accepts such parameters. |
+| P7 Descriptions | `[Description]` on records and parameters, or XML doc comments (`<summary>`, `<param>`) when the documentation file is generated; `CommandInfo` lists parameters with type, default, allowed enum values and description. | S | – | tests for both sources. |
+
+### 3.3 app track
+
+**Goal:** everything around the prompt that every console app needs, without taking output away from
+the app.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| A1 `Help(Name)` | Built-in `Help(name)`: the outcome's value is the `CommandInfo` of one command with its parameters. JSON shows it as data; the booking sample's formatter prints it. | S | P7, H2 | tests; unknown name gives `UnknownCommand`. |
+| A2 Cancellation | The session's `ExecuteAsync` takes a `CancellationToken`. The console host cancels it on Ctrl+C and returns to the prompt; a second Ctrl+C at the prompt exits. A cancelled command is shown as cancelled, not as `Unexpected` (since H1 the session lets the caller's own cancellation through; the console host shows it as `Unexpected` until then). Other hosts pass their own token. | S | C3, H1 | test with a cancelled token; manual check. |
+| A3 `-p` runs and scripts | `app -p "line"` (repeatable, in order) and `app -p --script <file> [--continue]` run lines in this new process and exit; exit codes 0, 1, 2, 70 from each `SessionOutcome`. One runner (lines in, outcomes to the sinks, exit code out) serves `-p` here and `-r` in R2. The earlier `run`/`script` keywords and the short form `app Search H1 30 SGL` are not used (design D16). Ctrl+C in these runs comes with A2. | M | H2 | tests per form and exit code; shell examples in the README. |
+| A4 Coloured console output | For apps that chose plain text (A7): coloured success and error lines (off when redirected), a progress indicator for long commands. | M | A7 | snapshot tests per outcome kind. |
+| A5 Logging setup | `app.Logging` to configure `ILogger` providers; defaults to none. | S | C5 | logging behaviour writes through it in the sample. |
+| A6 Line editing | Console host only: history with arrow keys, Tab completion of names, aliases and enum values, basic editing; only when the console is interactive. | L | H1 | tests for the editing logic against a fake key source; manual check on Windows Terminal. |
+| A7 Plain-text formatter (opt-in) | A built-in human-readable alternative to the JSON default, chosen with `app.AddTextOutput(Console.Out, new PlainTextFormatter())`: a collection of records as aligned columns (from public properties), one object as key/value lines, `Unit` as "OK", a scalar as itself, an error with code, message and field details. An app changes one type with `IValueFormatter<T>` in DI, without writing a whole formatter. The booking formatter stays the example of a fully custom one. | M | H2 | tests per value shape. |
+| A8 Inline handlers | `app.Command("Ping", (int n) => ...)` and `app.Query("Hotels", (IHotelStore s) => ...)`: lambda parameters that are `IParsable<T>` become command arguments, the rest come from DI. Each becomes a generated request and handler, so pipeline, help and the startup handler check (F1) work the same. | M | H2 | tests: binding, DI parameters, help, duplicate names. |
+| A9 `--output json` | For `-p`: `--output json` replaces the app's own console text (such as the booking sample's formatter) with the JSON standard, so any app can be scripted. `-r` always answers in JSON. | S | A3 | tests: the switch, exit codes unchanged. |
+| A11 Session variables | Values passed between lines (design 6.12): `$name = Line` keeps the line's value; `$name`, `$name.Property` and `$_` (the previous line's value) can stand for an argument. A value is passed by turning it back into text (`IFormattable`, invariant culture) and binding it like a typed argument, so types, validation and errors stay the same. Assigning a failed result is a failure, and it stops a script. Variables live in one session, which can be the prompt, a `-p` script or an `-r` client (each client has its own); `Vars()` lists them. No pipes, loops or conditions: those belong to the shell around `-p` and `-r`. | M | H2, A3 | tests: assign and reuse; a property; `$_`; an unknown variable or property is a parse error naming it; a failed assignment stops a script; two `-r` clients don't share variables; JSON output carries the variable name. |
+| A10 Prompt for missing arguments | When required arguments are missing in interactive use, the session asks for each one (name, type, enum choices) through an `IArgumentPrompter` the host provides; the console host reads the next lines. Off in run and script modes and in hosts without a prompter. | M | P7, H1 | tests against a fake prompter; console host test with fake input. |
+
+### 3.3a Hosts track
+
+**Goal:** the same app runs in any front end. A host-neutral session turns a line into a typed outcome;
+hosts own input, and output goes to every attached sink, which decides the format. The console loop
+becomes one host. See design 6.1 and 6.9.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| H1 Session API | Extract `ICommandSession` from `ConsoleLoop`: `ExecuteAsync(line, ct)` returns a `SessionOutcome` (line, request, `Result`, kind: result, help, exit, blank, parse error); `Commands`; `IsClosed`. The loop becomes the console host on top of it; `IConsoleShell` still works through it. | M | – | tests drive the session without any console; the loop tests pass through the console host; smoke script unchanged. |
+| H2 Output sinks and formatters | The end of the flow stays the C# object: the session passes each `SessionOutcome` (line, kind, request, `Result<object>` with the handler's value) to every attached `IOutputSink`, in the order attached. Text is one choice: `TextSink(TextWriter, IOutputFormatter)` writes what a formatter makes of the outcome; built in is `JsonFormatter` (`System.Text.Json`, one JSON object per line: line, kind, request, value or error with details). `app.AddOutput(sink)`, `app.AddTextOutput(writer, formatter)`, `app.AddJsonOutput(writer)`; several at once. **JSON is the default:** with no output attached the console host writes JSON to the console. Human-readable text is the app's choice: it injects its own formatter (or, from A7, the built-in plain-text one). Help's value is the command list; `CloseAsync()` sends the exit outcome at end of input. A throwing sink gets an `Unexpected` outcome for that line; the other sinks and the session go on. `IConsoleShell` is deleted: the booking shell becomes the sample's own `BookingTextFormatter`, injected with `app.AddTextOutput`, its header and prompt a console-host option (`app.Console.Prompt`). | M | H1, C1 | tests: an app with no output attached writes JSON per kind to the console; two sinks see the same outcomes in order; a throwing sink; booking output unchanged in the smoke script. |
+| H3 Embedding | `services.AddCommandeer(assemblies)` registers the command registry, dispatcher and session factory in any container, and `CommandeerApp` uses the same registration, so every host has one setup; a session can be built from any `IServiceProvider`. On top of it `app.BuildSessionAsync()` (services and `OnStart`, no console) and `app.AddEventOutput()` raising `Written`; sinks are called on the caller's context; one command at a time per session. The design's embedding example keeps the session in a field and checks `IsClosed` before each line (`ExecuteAsync` throws once the session is closed). | M | H2 | tests: a session from a plain `ServiceCollection`; a test `SynchronizationContext` sees every sink call; two overlapping `ExecuteAsync` calls run in order; the console app's tests pass unchanged. |
+| H4 WinForms sample | Moved to the sample track as the weather desktop app, D1–D3 (3.5.2): a query typed in a text box draws a chart in another control. | – | – | – |
+| H5 Terminal window host (optional) | `Commandeer.Console.Terminal` add-on: the session in a full-screen terminal UI with an output pane, an input line with history and completion from `Commands`, and a status line. | L | H2, design open question 7 | manual check; the booking app can start in it with a switch. |
+
+### 3.3b Attach track (from another window, and ASP.NET)
+
+**Goal:** any running app that hosts a session (a console app with its prompt open, a WinForms app, a
+worker, an ASP.NET app) is driven from a terminal in another window: `-r` runs lines in the running
+instance and sees its memory; `-p` runs them in a new process when the app is down. ASP.NET apps add
+Commandeer next to their own pipeline without starting a second web server. See design 6.3, 6.10,
+6.11, 6.13 (who may attach) and [commandeer-aspnet.md](commandeer-aspnet.md). Attach is secured like a
+REST API: requests are mapped, each with its own authorization, and anything not mapped is unreachable.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| R1 Attach pipe in any host | The session behind a local named pipe (a Unix domain socket on Linux), named after the app and its process id, created `CurrentUserOnly`, only when the app's code turns it on (`app.EnableAttach()`; `Commandeer:Attach:Enabled` can switch it off, never on). Nothing is reachable until the app maps it (`app.MapAttach<T>()`, or explicitly `MapAttachQueries()` / `MapAttachAll()`); an unmapped request is refused like an unknown command. Each line runs like a typed one (one command at a time per session, H3); one JSON line goes back, and the app's own sinks see the outcome too. Every line received is logged through `ILogger`. Works in the console host while its prompt is open and in an embedded session. | M | H3 | tests: client and server over a real pipe in one test process; off means no pipe; an unmapped request refused; the outcome reaches both the client and the app's sink. |
+| R2 `-r` client | `app -r "line"` (repeatable), `app -r --script <file> [--continue]`: the arguments are checked before anything is built (`CommandeerApp.CreateBuilder`, or `CommandeerAttach.TryRunClientAsync(args)` in other apps), so the client connects, prints the JSON reply and exits with A3's codes without starting a second copy of the app. Finds the instance by app name, or `--pid` when several run; a clear error when none listens. | M | R1, A3 | tests: the client never builds the app; `--pid` needed with two instances; no instance gives a clear error and exit code 70. |
+| R3 Interactive attach | `app -r` without a line opens a prompt in this window that drives the running app; Help lists the commands reachable over the pipe. | S | R2 | tests with fake input over a pipe; manual: the booking console in one window driven from another (S6), and the weather desktop app driven from a terminal (D4). |
+| R0 ASP.NET spike | Answers the open points in [commandeer-aspnet.md](commandeer-aspnet.md) section 4 (argument parsing, IIS identity, containers, App Service, shutdown, startup order) with small tests or manual runs, and records them there. | S | R1 | each open point has an answer in the doc; R4 and R5 adjusted to them. |
+| R4 Generic host package | Built in the Asp package (N4; adds only `Microsoft.Extensions.Hosting`): `services.AddCommandeer(assemblies).AddAttach()` in a host app, scanning only the named assemblies with Commandeer's own dispatcher; the pipe server as a hosted service that listens after `ApplicationStarted` and stops with the host; `CommandeerAttach.WithoutOwnArguments(args)`; `app.RunOrProcessAsync(args)`: `-p` runs with the app's DI and configuration without starting the host (no Kestrel, no hosted services), otherwise `app.RunAsync()`. | M | R0, R2 | tests on a generic host: `-p` runs a query and no hosted service starts; exit codes; the app's own arguments still bind; `-r` reaches the hosted pipe. |
+| R5 ASP.NET sample | Moved to the sample track as the weather web app, W1–W3 (3.5.3): Commandeer added to an existing DI stack, `-r` and `-p` tested, and a chart page. | – | – | – |
+| R6 Connect tool (optional) | `dotnet commandeer connect <app> "line"` (the X6 dotnet tool) does what `-r` does without the app's binaries. | S | R2, X6 | tests against a test pipe server. |
+| R7 Watch events | `app -r --watch [EventType ...]` keeps the pipe open and prints each domain event the running app publishes (C6) as one JSON line (event type, time, the event as data) until Ctrl+C or the app stops. Optional filtering by event type name. Events also reach the app's own sinks, so a form or a log sees them like results. Each event type is mapped for watching separately from attach (`app.MapWatch<TEvent>()`, or explicitly `MapWatchAll()`), with the same checks as R8; every watch is audited with its caller and filter. Several watchers at once; a slow watcher drops events with a notice rather than slowing the app. The CQRS core is unchanged: watching subscribes to events after publication like any event handler. | M | C6, R8 | tests over a real pipe: a watcher sees events raised by a command sent from another client, in order; the filter; an unmapped event type is not delivered; a stopped watcher leaves the app running; a slow watcher gets a drop notice. Manual: in the weather samples, `AddReading(...)` raises `ReadingAdded` and a watching terminal shows it. |
+| R8 Caller identity and audit | In Cmd, for every host: the caller is read from the pipe (Windows: the client's `WindowsIdentity`; Linux: the peer's uid and groups via `SO_PEERCRED`) and becomes a `ClaimsPrincipal`; an anonymous caller is refused. The app can admit an operators group besides its own account (pipe ACL, socket file group), which also covers IIS. `MapAttach<T>().Require(principal => ...)` and the same on `MapAttachQueries()` and `MapAttachAll()`; `ICaller` gives handlers the caller. Every attempt, refused ones included, is a structured audit event (caller, line, request type, outcome, duration) through `ILogger`. The pipe takes one line with a size limit and a read timeout. The user guide gets a security page: threat model, trust boundary, defaults, production checklist (design 6.13). | M | R2 | tests named after the guarantees: `Attach_is_off_by_default`, `Unmapped_request_is_refused`, `Anonymous_caller_is_refused`, `Caller_failing_the_check_is_refused`, `Refused_attempt_is_audited`, `Oversized_line_is_refused`, `Configuration_cannot_widen_attach`; the booking console maps its commands with a check. |
+| R9 ASP.NET authorization for attach | In Asp: `MapAttach<T>().RequireAuthorization("Policy")` and `MapWatch<TEvent>().RequireAuthorization(...)` run the app's named policies through `IAuthorizationService` (the `Microsoft.AspNetCore.Authorization` package, no ASP.NET Core framework reference), with the caller's `ClaimsPrincipal` from R8; `MapAttach` is an extension on `IHost`, so it reads the same on a `WebApplication`. | S | R8, R4 | tests on a generic host: a policy allows and refuses; the same named policy guards an endpoint and an attach request; the weather web sample (W1) maps `Forecast` openly and `AddReading` behind an `Ops` policy. |
+| R10 Token sign-in for attach (optional) | For containers and cloud, where every caller has the same OS user: `app -r --login` signs in once with a device code and caches the token, or the token comes from `COMMANDEER_TOKEN`; never from a command-line argument. The client reads only the authority and client id, so it still builds nothing (R2). The server checks the token with `Microsoft.IdentityModel` against the authority and audience of the app's own JWT bearer setup and gets the same `ClaimsPrincipal` the web endpoints see. Design open question 11. | M | R9 | tests: a valid token gives the caller's claims and passes a policy; expired, wrong audience and missing tokens are refused and audited; a token given as an argument is rejected with a hint. |
+
+### 3.4 Cross-cutting track
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| X1 Testing package | `Commandeer.Testing`: run lines through the real session with test services and a recording sink; returns the outcomes and the text transcript, which can be compared with a stored snapshot file. Port the booking shell tests. | M | H2 | a command test is 5 lines or fewer. |
+| X2 Sample | `samples/HelloCommandeer`: one query, one command, one test, about 30 lines. | S | X1 | runs in CI. |
+| X3 Template | `dotnet new commandeer` from the sample. | S | X2 | creates a building, passing solution. |
+| X4 Packaging | Replaced by N5 and N6 in the packages track (3.6). | – | – | – |
+| X5 Analyzers, generator (optional) | Build-time checks; generated registry and invokers. | L | N5 | metadata equality tests against the reflection version. |
+| X6 Scaffolding | `dotnet commandeer add query ListOrders` (a dotnet tool) writes the request, handler and test files in the project's style. | M | X3 | creates files that build and pass. |
+| X7 Spectre add-on (optional) | Outside the core: `Commandeer.Console.Spectre`, a console sink and formatter on Spectre.Console (tables, colours). Apps take it only if they want it. The terminal window host is H5; saving stays the app's business (D11, sample S3). | M | N5, A7 | each has its own sample and tests. |
+
+### 3.6 Packages track
+
+**Goal:** the framework installs from NuGet as packages layered the way a user adopts it (design 2.2,
+D19). Each package adds one capability and depends only on those below it:
+
+```
+ Commandeer.Asp                 ASP.NET and generic-host apps: -p without the host, attach as a hosted service
+    │
+ Commandeer.Cmd                 -p runs and scripts, the attach pipe, the -r client
+    │
+ Commandeer.Console             text commands into handlers: registry, session, sinks, console host, embedding
+    │        │
+    │     Commandeer.Cqrs       dispatcher, behaviours, events
+    │        │
+ Commandeer.App                 startup arguments and the shared binder (text → typed value)
+    │        │
+ Commandeer.Cqrs.Abstractions   contracts, Result, Error (domain projects need only this)
+
+ Commandeer.Testing → Commandeer.Console     add-ons (Commandeer.Console.Terminal, .Spectre) → Commandeer.Console
+```
+
+App and Cqrs never reference each other; Console is where they meet. The name Commandeer and the `Commandeer.*` prefix
+were decided on 2026-12-14 (design open question 10); no package on nuget.org uses the prefix, so it is
+reserved before the first release (N6).
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| N1 Names and the dependency rule | Rename projects, assemblies and root namespaces to the package IDs: `QuickConsole.Abstractions` → `Commandeer.Cqrs.Abstractions`, `QuickConsole.Cqrs` → `Commandeer.Cqrs`, `QuickConsole` → `Commandeer.Console` (framework code inside `Commandeer.*` writes `System.Console`, which the namespace would otherwise hide). The product is renamed from QuickConsole to Commandeer (design open question 10), with `QuickConsoleApp` → `CommandeerApp` and `AddQuickCqrs` → `AddCommandeerCqrs`. Add an architecture test that every framework assembly references only the assemblies below it in design 2.2. Docs, samples and the user guide follow the new names. Best done early, while renaming is cheap. | S | – | the rename builds and tests green; the dependency test fails when a forbidden reference is added. |
+| N2 App package | New App project (replaces P1). The binder becomes a small public API (`text → typed value`, also used by P6 converters), next to `RequiredArgument` and a base builder (`Services`, `Configuration`, `OnStart`) that Console's app builder extends. App references Cqrs.Abstractions and the configuration packages, not Cqrs. P2, P8 and P9 are then built here. | M | N1 | Console binds command arguments through App's binder; App has no reference to Cqrs; a console tool can read typed startup arguments with App alone. |
+| N3 Cmd package | New Cmd project on Console. A3, A9 and R1–R3 are built here, not in Console. The `-r` client path checks arguments and connects without building the app (R2). | S | N1 | Console has no pipe or runner code; the dependency test covers Cmd. |
+| N4 Asp package | New Asp project on Cmd and `Microsoft.Extensions.Hosting`, with no ASP.NET Core framework reference, so workers can use it too (attach authorization later adds the standalone `Microsoft.AspNetCore.Authorization` and `Microsoft.IdentityModel` packages, R9 and R10). R4 is built here. | S | N1, N3 | the dependency test covers Asp; the weather web sample (W1) references only Asp. |
+| N5 Package build (replaces X4) | NuGet metadata for every package (ID, description, README from the user guide, licence, icon, repository), XML docs, SourceLink and symbols. One version for all packages, set in one place. CI packs to a local feed, and a test installs each package into a fresh project from that feed and builds the matching user-guide example. | S | N2, N3, N4 | the four user stories build from the local feed: App alone for startup arguments; Console for text commands; Cmd for `-p` and `-r`; Asp in a minimal API. |
+| N6 Publish | Publishing to nuget.org from a tagged release, with the API key as a CI secret. The `Commandeer.` ID prefix is reserved on nuget.org first, so every package shows as ours; trademarks, the GitHub organisation and domains are checked before that. Semantic versioning from the first release (section 5). A `SECURITY.md` says how to report a vulnerability, and the attach security page (R8) is linked from each package README. | S | N5 | a prerelease is on nuget.org and installs into a fresh project. |
+
+### 3.5 Sample track
+
+**Goal:** three sample apps, one per kind of host, each showing what the framework gives at that point in
+the plan. Samples are not part of the framework: nothing here goes into it, and no framework slice may
+depend on sample types. Chart and UI libraries are allowed in samples only.
+
+| Sample | Folder | Host | Shows |
+|---|---|---|---|
+| Booking console | `samples/BookingApp` | console host | a polished custom console: the app's own text, prompt, scripts, a full CQRS write and read side |
+| Weather desktop | `samples/Weather/WeatherDesktop` | embedded session in WinForms | a query typed in a text box, the result drawn as a chart in another control |
+| Weather web | `samples/Weather/WeatherWeb` | ASP.NET | Commandeer added to an existing DI stack, questioned with `-r` and `-p`, a chart page fed by the same handlers |
+
+The two weather apps share one library of requests and handlers (D1), so the same `Forecast(...)` query
+runs in a text box, a terminal and a web page.
+
+**Target code:** [commandeer-mvp-samples.md](commandeer-mvp-samples.md) shows each demo app as it
+looks when the MVP is done: program, handlers, formatter or form, terminal sessions and tests, each part
+tagged with the slices that deliver it. Its last table lists everything the MVP must provide. A sample
+slice is done when its part of that page works as written; a slice that changes a name there updates the
+page.
+
+#### 3.5.1 Booking console
+
+Target code: [MVP samples, section 1](commandeer-mvp-samples.md#1-booking-console).
+
+**Goal:** the booking console as the example of a polished, app-specific console, and of real write and
+read sides. It is also the regression check (smoke script, section 8).
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| S1 `BookRoom` | Write port `IBookingStore`; availability check, `Error.Conflict` when full, raises `RoomBooked`. Remove the placeholder `TestCommand` and `QueryAutoAdded`. | M | C6 | book a room, then `Availability` shows one less. |
+| S2 Read model | `IAvailabilityReader` built at startup and updated by `RoomBooked`; `Search` and `Availability` read from it, and query handlers no longer take `IDataContext`. | M | S1 | same results as the calculation for the sample data; replaying an event changes nothing. |
+| S3 Save after commands (optional) | The sample's own `SaveAfterCommandBehavior`, as an example of an app-level behaviour. | S | C2 | saves only after successful commands; `Save()` still works. |
+| S4 Polished console output | `BookingTextFormatter` (from H2) gets one consistent layout: the banner once at startup instead of before every prompt, one success and one failure layout, aligned columns for `Hotels`, `RoomTypes` and `Bookings`, help with usage and aliases. Fix the spelling in messages and type names (`succesfully`, `RoomAvaialabilityServiceResult`, `BookingAppIdentifierLenght`, `ConstrainedLenghtStringConverter`). | M | H2 | formatter tests per value shape; the smoke script's expected output is updated in the same commit. |
+| S5 Console comfort | The booking console turns on what the console host offers: Ctrl+C cancels a long command (A2), coloured success and error lines (A4), history and Tab completion of names, aliases and enum values (A6). The prompt text and colours come from `config.json`. | S | A2, A4, A6, S4 | manual check on Windows Terminal; configuration tests. |
+| S6 Scripts and a second window | The smoke script becomes `samples/BookingApp/scripts/smoke.qc`, run with `-p --script` and checked by exit code and output in a test, replacing the manual list in section 8. The README shows driving a running booking console from a second terminal with `-r`. | S | A3, R3, S4 | the smoke script test runs in CI; manual `-r` check. |
+| S7 Walkthrough | The sample README becomes a tour: commands and aliases, configuration, the custom formatter, scripts, `-r`, and where each lives in the code. | S | S5, S6 | a reader can run every step as written. |
+
+#### 3.5.2 Weather desktop (WinForms)
+
+Target code: [MVP samples, sections 2 and 3](commandeer-mvp-samples.md#3-weather-desktop-winforms).
+
+**Goal:** the session inside a desktop app. The user types a query in a text box, and the typed result
+(the handler's C# object, not text) is drawn as a chart in another control.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| D1 Weather sample library | `samples/Weather/WeatherSample` (net8.0 class library) and `WeatherSampleTest`. Queries `Forecast(city, days)` → `WeatherForecast(City, Hours)`, where each hour is `HourlyWeather(Time, TemperatureC, RainMm, CloudCoverPercent)`, and `Cities()`. Command `AddReading(city, time, temperatureC, rainMm, cloudCoverPercent)`. A validator keeps `days` within 1–14. Data comes from an in-memory `IWeatherStore` with a deterministic generator seeded per city, with no network, so tests and CI are stable. Shared by D2–D4 and W1–W3. | M | – | handler and validator tests; the same city and day always give the same forecast. |
+| D2 Desktop shell | `samples/Weather/WeatherDesktop` (net8.0-windows): a text box with Enter and a Run button, the session from `app.BuildSessionAsync()`, a log list of outcomes with errors shown inline, and auto-complete from `Commands`. Built on Windows only, not in the Linux CI. | M | H3, D1 | manual check on Windows; the session behaviour it relies on is covered by H3's tests. |
+| D3 Weather chart | A chart control subscribed to the event sink. When an outcome's value is a `WeatherForecast`, it draws temperature as a line (°C, left axis), rain as bars (mm, right axis) and cloud cover as a shaded area (%); other values go to the log. The series are built by a plain `ForecastChartModel`, so they can be tested without UI. The chart library (ScottPlot.WinForms, MIT, or GDI+ drawing) is chosen in the slice. | M | D2 | `ForecastChartModel` tests; manual: `Forecast(Oslo, 3)` draws three days, and an unknown city shows the error without clearing the chart. |
+| D4 Driven from a terminal | The desktop app turns on attach with `AddReading` allowed. `WeatherDesktop.exe -r "Forecast(Bergen, 5)"` redraws the running app's chart, and `-r "AddReading(...)"` changes the next forecast. | S | D3, R3 | manual check with two windows, written down in the sample README. |
+
+#### 3.5.3 Weather web (ASP.NET)
+
+Target code: [MVP samples, section 4](commandeer-mvp-samples.md#4-weather-web-aspnet).
+
+**Goal:** Commandeer added to an ASP.NET app that already has its own DI stack, without replacing any of
+it. The app is questioned from a terminal with `-r` and `-p`, and a chart page uses the same handlers.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| W1 Existing DI stack first | `samples/Weather/WeatherWeb` is a minimal API written first as an ordinary app: its own `IWeatherStore` singleton, options, logging, a health check and `GET /api/cities`. Then `builder.Services.AddCommandeer(typeof(ForecastQuery).Assembly).AddAttach()` is added in a few lines. Handlers get the app's own registrations, so the endpoints and the commands see the same store. | M | R4, D1 | `WebApplicationFactory` tests: the endpoint and `IDispatcher` resolve the same store instance; the app's own registrations (options, logging, store) are unchanged after `AddCommandeer`. |
+| W2 Chart page | `GET /api/forecast?city=&days=` sends `ForecastQuery` through `IDispatcher`: the same handler as the desktop app, with a failed `Result` mapped to a problem response. `/` is a static page using Chart.js (vendored in `wwwroot`, no CDN) that draws temperature, rain and cloud cover like D3, and refreshes every few seconds so changes made with `-r` appear. | M | W1 | endpoint tests for success, validation failure and an unknown city; manual chart check. |
+| W3 `-r` and `-p` tests | Integration tests start the web app on a free port and drive it from outside. `-r "AddReading(Oslo, ...)"` followed by `GET /api/forecast` shows the reading. `-r "Requests()"` sees an in-memory counter that the HTTP calls changed. `-p "Cities()"` works with the app down and starts no web server, so the port stays free. Exit codes follow A3. The README shows the two-window commands. | M | W2, R2 | the integration tests pass on Windows and Linux; manual check with the README's commands. |
+
+---
+
+## 4. Milestones
+
+Each milestone has a direction: what someone can do at its end that they could not do before. Slices run
+in the order given; a milestone is done when every slice in it is and its check passes. Optional slices
+are collected in M11 and can be picked up at any time once their dependencies are met.
+
+| # | Milestone | Direction: at the end you can… | Slices, in order | Check |
+|---|---|---|---|---|
+| M0 | Review fixes (done) | rely on what exists: handler check, case-insensitive names, structs, "did you mean" | F1, F3–F7 | closed 2026-12-13 |
+| M1 | Output as data | get every result as the handler's C# object in any number of outputs, as the JSON standard by default or through the app's own formatter; errors with per-field details | H1 (done), C0 (done), N1, C1, H2, S4 | the booking sample prints its own polished text through its formatter; an app with no output attached prints JSON; [MVP samples 1.3–1.4](commandeer-mvp-samples.md#13-its-own-text) work as written |
+| M2 | Inside other apps | host the session inside a desktop app and show a typed result as a chart, with one DI setup for every host | H3, D1, D2, D3 | in the weather desktop app, `Forecast(Oslo, 3)` typed in the text box draws temperature, rain and cloud cover; [MVP samples 3.1–3.2](commandeer-mvp-samples.md#31-the-form) work as written |
+| M3 | From another window | run lines and scripts with `-p` and exit codes, and drive any running app (a console app with its prompt open, the weather desktop app) from a second terminal with `-r` | N3, A3, A9, R1, R2, R3, R8, S6, D4 | the booking smoke script runs as a `-p` script in CI; the desktop chart redraws for a line typed in another window; [MVP samples 1.5–1.6 and 3.3](commandeer-mvp-samples.md#15-from-a-script-in-ci) work as written |
+| M4 | ASP.NET | add Commandeer to an existing ASP.NET app's DI stack and question it with `-r` and `-p` without starting a second web server | R0, N4, R4, R9, W1, W2, W3 | the spike's answers are in the ASP.NET doc; in the weather web app, a reading added with `-r` shows on the chart page, and `-p` works with the app down; [MVP samples 4](commandeer-mvp-samples.md#4-weather-web-aspnet) works as written |
+| M5 | A dependable pipeline | trust every request to be validated, logged, cancellable and safe from exceptions, written once | C2, C3, C4, C5, C8, A2, A5 | the booking sample's validators on FluentValidation; Ctrl+C cancels a long command; a log line per request; a handler can send a nested request in its scope, and callers can chain results with `BindAsync` |
+| M6 | Startup configuration | declare startup arguments and options as records, validated before the app starts | N2, P2, P8, P9 | the booking sample starts from `BookingArgs`; bad arguments list every problem with the usage |
+| M7 | Comfortable commands | type quoted, named and rest arguments, read per-command help, be asked for what is missing | P3, P4, P7, A1, A10, A11, P5, P6 | `Help(Name)` shows described parameters; a command with missing arguments prompts for them; a script books a room into `$b` and cancels it with `Cancel($b)` |
+| M8 | A new app in minutes | start from `dotnet new`, test a command in five lines, read results as plain text without a formatter, install from NuGet | X1, A7, X2, X3, N5, N6, A8, X6, R6 | a fresh template app with one query and one test builds and passes in CI; each of the four packages installs from nuget.org into a fresh project |
+| M9 | Full CQRS sample | see, in the booking sample, a write side with events and a read model kept current by them | C6, S1, S2, R7, S3 | book a room, then `Availability` shows one less, from the read model, and a terminal running `-r --watch` shows the `RoomBooked` event; [MVP samples 1.2 and 1.6](commandeer-mvp-samples.md#12-a-command-with-an-event) work as written |
+| M10 | Polished booking console | use the booking console as a showcase: Ctrl+C, colours, history and completion, and a walkthrough | A4, A6, S5, S7 | the walkthrough's steps run as written, and every row of the [MVP table](commandeer-mvp-samples.md#5-what-the-mvp-must-provide) is done |
+| M11 | Optional polish | – | C7, X5, X7, H5, R10 | per slice |
+
+Why this order: the four directions come first. M1 fixes the public shape of output (objects, JSON,
+own formatters) before anything builds on it; M2 puts the session inside other apps; M3 drives them from
+another window; M4 brings in ASP.NET. Each of these four ends in a sample a user can run: the polished
+booking console's output (M1), the weather desktop chart (M2), both driven from a terminal (M3) and the
+weather web app (M4). M5 then hardens what M3 and M4 expose; params work (M6, M7) is
+independent and can run in parallel with M3 to M5; M8 needs a stable surface to package and template.
+
+---
+
+## 5. Cross-cutting rules
+
+* **Branching:** one branch per group of slices, one commit per slice, merged to `master` when green.
+* **Boundaries:** packages follow design 2.2: App and Cqrs never reference each other, Console is where
+  they meet, and each package references only those below it (checked by N1's test). New areas start as
+  namespaces inside an existing package.
+* **Naming:** Commandeer is the product name; projects, assemblies, root namespaces and packages are
+  `Commandeer.*` (N1).
+* **Breaking changes:** signatures may change freely until the first published release (N6). After that, semantic versioning.
+
+## 6. Risks
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Reflection invoker bugs | handlers not found or called wrongly | thorough dispatcher tests; the generator (X5) reuses them |
+| FluentValidation changes its API or licence | validators need edits | validators are plain app classes behind one behaviour (C4); only the behaviour talks to the library |
+| Replacing `IConsoleShell` with sinks and formatters (H2) breaks apps | every app's shell needs moving | done before the first release, N6 (no compatibility promise yet); the booking app is the check; its shell becomes a text formatter one for one |
+| JSON by default is not friendly at an interactive prompt | new apps look raw until they add a formatter | the opt-in plain-text formatter with `IValueFormatter<T>` per type (A7); the booking app shows a full custom formatter |
+| Desktop hosts call into the session from the UI thread | frozen UI or cross-thread exceptions | sinks run on the caller's context and one command runs at a time (H3 tests); long work stays async |
+| Terminal UI library changes or is dropped | the terminal window host breaks | kept in an optional add-on (H5); the core has no third-party UI dependency |
+| Inline handlers (A8) grow into a second programming model | two ways to do everything | lambdas become ordinary requests and handlers; docs show moving to classes |
+| Line editing differs between terminals | broken input on some consoles | only when interactive; fall back to `ReadLine` (A6) |
+| The attach pipe opens a way into a running, possibly production, process | someone runs queries, or commands, against live state | secured like a REST API (design 6.13, D21): off until the app's code turns it on; local only; nothing reachable until mapped, each request and watched event type with its own authorization (R1, R7, R9); every caller identified and every attempt audited, refused ones included (R8); tokens where OS users are shared (R10); only deployed code runs; IIS identities checked in the spike (R0) |
+| `-p` runs the app's startup code without the host | services that expect a started host fail, or code in `Program.cs` (migrations) runs | the host's services are built but not started; the app registers the startup work its commands need; `-r` is the main mode (R4, ASP.NET doc section 3) |
+| Attach is seen as unsafe, and teams refuse the framework | adoption stops at the security review | presented as an operations console like the Rails console, `dotnet-counters` or `kubectl exec`, never as a side door or a way to patch production; a security page with the threat model and a production checklist (R8); guarantees as named tests; `SECURITY.md` (N6) |
+| Samples need chart and UI libraries (ScottPlot, Chart.js) | a library change breaks a sample, or one creeps into the framework | only sample projects reference them; Chart.js is vendored in `wwwroot`; the chart series are built by plain, tested classes (D3) |
+| The WinForms sample builds only on Windows | the Linux CI cannot check it | excluded from the Linux CI; what it relies on is tested in H3 and D1 |
+| The booking sample leaks into the framework | the framework fits one business | no framework slice depends on sample types; framework docs use a neutral example (design D17) |
+| Projection drift on files or external stores | stale reads | idempotent projections, rebuild at startup (S2) |
+
+## 7. Tracking checklist
+
+By milestone, in order.
+
+M0 Review fixes (closed)
+
+- [x] F1 Handler check at startup
+- [x] F3 Case-insensitive names
+- [x] F4 Blank line does not exit
+- [x] F5 Struct requests
+- [x] F6 Constructor rejection is validation
+- [x] F7 "Did you mean"
+
+M1 Output as data
+
+- [x] H1 Session API
+- [x] C0 Command and query dispatch (taken early, outside the milestone order)
+- [ ] N1 Names and the dependency rule
+- [ ] C1 Error codes and details
+- [ ] H2 Output sinks and formatters
+- [ ] S4 Polished console output
+
+M2 Inside other apps
+
+- [ ] H3 Embedding
+- [ ] D1 Weather sample library
+- [ ] D2 Desktop shell
+- [ ] D3 Weather chart
+
+M3 From another window
+
+- [ ] N3 Cmd package
+- [ ] A3 `-p` runs and scripts
+- [ ] A9 `--output json`
+- [ ] R1 Attach pipe in any host
+- [ ] R2 `-r` client
+- [ ] R3 Interactive attach
+- [ ] R8 Caller identity and audit
+- [ ] S6 Scripts and a second window
+- [ ] D4 Driven from a terminal
+
+M4 ASP.NET
+
+- [ ] R0 ASP.NET spike
+- [ ] N4 Asp package
+- [ ] R4 Generic host package
+- [ ] R9 ASP.NET authorization for attach
+- [ ] W1 Existing DI stack first
+- [ ] W2 Chart page
+- [ ] W3 `-r` and `-p` tests
+
+M5 A dependable pipeline
+
+- [ ] C2 Behaviour infrastructure
+- [ ] C3 Exception behaviour
+- [ ] C4 Validation behaviour (FluentValidation)
+- [ ] C5 Logging behaviour
+- [ ] A2 Cancellation
+- [ ] C8 Chaining in code
+- [ ] A5 Logging setup
+
+M6 Startup configuration
+
+- [ ] N2 App package (replaces P1)
+- [ ] P2 Startup-argument records
+- [ ] P8 Configuration in DI (was F2)
+- [ ] P9 Startup-argument validation
+
+M7 Comfortable commands
+
+- [ ] P3 Quoted values
+- [ ] P4 Named arguments
+- [ ] P7 Descriptions
+- [ ] A1 `Help(Name)`
+- [ ] A10 Prompt for missing arguments
+- [ ] A11 Session variables
+- [ ] P5 Rest parameters
+- [ ] P6 Converters
+
+M8 A new app in minutes
+
+- [ ] X1 Testing package
+- [ ] A7 Plain-text formatter (opt-in)
+- [ ] X2 Sample
+- [ ] X3 Template
+- [ ] N5 Package build (replaces X4)
+- [ ] N6 Publish
+- [ ] A8 Inline handlers
+- [ ] X6 Scaffolding
+- [ ] R6 Connect tool (optional)
+
+M9 Full CQRS sample
+
+- [ ] C6 Events
+- [ ] S1 `BookRoom`
+- [ ] S2 Read model
+- [ ] R7 Watch events
+- [ ] S3 Save after commands (optional)
+
+M10 Polished booking console
+
+- [ ] A4 Coloured console output
+- [ ] A6 Line editing
+- [ ] S5 Console comfort
+- [ ] S7 Walkthrough
+
+M11 Optional polish
+
+- [ ] C7 Timing (optional)
+- [ ] X5 Analyzers, generator (optional)
+- [ ] X7 Spectre add-on (optional)
+- [ ] H5 Terminal window host (optional)
+- [ ] R10 Token sign-in for attach (optional)
+
+## 8. Smoke script for the sample app
+
+Run after every slice. Expected output is unchanged unless the slice says otherwise. From S6 on, the
+commands below are `samples/BookingApp/scripts/smoke.qc` and a test runs them with `-p --script`.
+
+```powershell
+cd E:\repos\Guestline
+dotnet build
+dotnet test
+```
+
+```powershell
+cd E:\repos\Guestline\samples\BookingApp\ConsoleBookingApp
+dotnet run --launch-profile ConsoleBookingApp-With-Args
+```
+
+Commands to type:
+
+```
+Help()
+Search(H1, 30, SGL)                          -> (<tomorrow> - <+29 days>,2),
+Availability(H1, 20270115, SGL)              -> 20270115 - 2
+Availa(H1, 20240901-20240903, DBL)           -> three lines, 3 free each
+Availability(H1, 2027, SGL)                  -> failed, Parse error with usage
+Search(ZZ, 5, SGL)                           -> failed, NotFound: hotel not found
+NoSuchCommand()                              -> not found
+Serch(H1, 30, SGL)                           -> not found, Did you mean Search? with its usage
+Exit()
+```

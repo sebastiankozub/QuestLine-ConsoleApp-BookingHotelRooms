@@ -1,6 +1,6 @@
 ---
 name: slice-implement
-description: Implement the open QuickConsole slice - testable examples test-first (red, green, refactor), then the parts checked by hand such as wiring, sample app and docs. Use for "tdd the slice", "implement the slice", "next example".
+description: Implement the open Commandeer slice - testable examples test-first (red, green, refactor), then the parts checked by hand such as wiring, sample app and docs. Use for "tdd the slice", "implement the slice", "next example".
 argument-hint: "[example number | all]"
 ---
 
@@ -33,7 +33,7 @@ is left):
 1. Go through **Approach** and implement what no test forced into existence: builder wiring, the booking
    sample's use of the new API, deletions the slice names.
 2. Check that each file named in **Approach** was changed, or say why it didn't need to be.
-3. Update the docs named under **Docs**. Public API or behaviour changed: `Quick.Console/README.md` must
+3. Update the docs named under **Docs**. Public API or behaviour changed: `Commandeer.Console/README.md` must
    show it.
 4. `dotnet build` with 0 warnings and `dotnet test` green.
 5. Run the sample app with the smoke script (plan section 8), for example by piping the commands into
@@ -48,7 +48,7 @@ Stay inside the slice: nothing from **Out of scope**, nothing the slice doesn't 
 - Never change a test just to make it pass. If the example itself is wrong, fix `slice.md` with the user
   first.
 - NUnit 3. Hand-written fakes; Moq only where it is already used (`BookingAppTest`).
-- Framework tests (`Quick.Console.Tests`, `Quick.Cqrs.Abstractions.Tests`) use their own request types and
+- Framework tests (`Commandeer.Console.Tests`, `Commandeer.Cqrs.Abstractions.Tests`) use their own request types and
   never reference `samples/`. Test request types that must not become commands are private.
 - Fresh state per test: create fakes in `[SetUp]`, not in field initializers.
 - params and cqrs never reference each other. The framework never writes to the console.

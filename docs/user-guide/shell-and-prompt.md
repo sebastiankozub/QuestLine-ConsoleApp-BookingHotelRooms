@@ -29,7 +29,7 @@ outcome, and the host calls one shell method for each outcome:
 | `ShowExit(line)` | `Exit()` (line as typed) or end of input (`line` is empty); nothing is called afterwards |
 
 The shell is registered as a singleton and built by DI, so its constructor can take any service, such as
-a `TextWriter` or your options. If you register an instance of the shell yourself, QuickConsole uses
+a `TextWriter` or your options. If you register an instance of the shell yourself, Commandeer uses
 yours.
 
 ### Displaying results by type

@@ -1,4 +1,4 @@
-using Quick.Cqrs.Abstractions;
+using Commandeer.Cqrs.Abstractions;
 
 namespace ConsoleBookingApp.Handlers;
 

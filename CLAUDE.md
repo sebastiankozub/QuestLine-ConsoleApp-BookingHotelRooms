@@ -1,7 +1,7 @@
-# QuickConsole
+# Commandeer
 
-A .NET 8 framework giving text and attach access to CQRS handlers. The framework is `Quick.Cqrs.Abstractions`,
-`Quick.Cqrs` and `Quick.Console`; the product name stays QuickConsole. `samples/BookingApp` is a sample only.
+A .NET 8 framework giving text and attach access to CQRS handlers. The framework is `Commandeer.Cqrs.Abstractions`,
+`Commandeer.Cqrs` and `Commandeer.Console` (it was called QuickConsole until 2026-12-14). `samples/BookingApp` is a sample only.
 
 ```powershell
 dotnet build
@@ -10,16 +10,16 @@ dotnet test
 
 ## Positioning
 
-* **The value is in the layers above the CQRS core:** structured console tools (`Quick.App`,
-  `Quick.Console`), automation and CI with `-p` (`Quick.Cmd`), and inspecting live apps with `-r` and
-  `--watch` (`Quick.Cmd`, `Quick.Asp`). Each layer is usable on its own.
+* **The value is in the layers above the CQRS core:** structured console tools (`Commandeer.App`,
+  `Commandeer.Console`), automation and CI with `-p` (`Commandeer.Cmd`), and inspecting live apps with `-r` and
+  `--watch` (`Commandeer.Cmd`, `Commandeer.Asp`). Each layer is usable on its own.
 * **The layers reuse shared components** instead of duplicating them: text into handlers (one parser, one
   binder, one session) and outputs (typed outcomes to every attached sink).
 * **The CQRS core only makes things easier.** It is not another mediator, stays small and standard
   (separate command and query dispatch, behaviours, events, nothing more) and has no licence risk. Don't
   grow it; put new value in a layer above (design "Positioning", D1, D18).
-* Projects, assemblies and root namespaces carry the package names (`Quick.*`, plan N1). Inside
-  `Quick.Console.*` write `System.Console`: the namespace hides the class. `Quick.Architecture.Tests` checks
+* Projects, assemblies and root namespaces carry the package names (`Commandeer.*`, plan N1). Inside
+  `Commandeer.Console.*` write `System.Console`: the namespace hides the class. `Commandeer.Architecture.Tests` checks
   that each assembly references only those below it (design 2.2); a new package adds its row there.
 
 ## Documentation: read on demand
@@ -29,13 +29,13 @@ These files are not loaded automatically. Open only the page the task needs.
 | When the task is about | Read |
 |---|---|
 | how an app uses the framework (requests, handlers, shell, errors, testing) | `docs/user-guide/README.md`, then the one page it points to |
-| the framework's overview and current status | `Quick.Console/README.md` |
-| why the framework is built this way, or where it is going | `docs/quickconsole-framework-design.md` |
-| positioning and where new features belong | `docs/quickconsole-framework-design.md`, section "Positioning" |
-| the MVP target code of the three demo apps (booking console, weather desktop, weather web) | `docs/quickconsole-mvp-samples.md` |
-| milestones and slices | `docs/quickconsole-implementation-plan.md`, `docs/slices/` |
-| the cqrs segment's status | `docs/quickconsole-cqrs.md` |
-| hosting in ASP.NET | `docs/quickconsole-aspnet.md` |
+| the framework's overview and current status | `Commandeer.Console/README.md` |
+| why the framework is built this way, or where it is going | `docs/commandeer-framework-design.md` |
+| positioning and where new features belong | `docs/commandeer-framework-design.md`, section "Positioning" |
+| the MVP target code of the three demo apps (booking console, weather desktop, weather web) | `docs/commandeer-mvp-samples.md` |
+| milestones and slices | `docs/commandeer-implementation-plan.md`, `docs/slices/` |
+| the cqrs segment's status | `docs/commandeer-cqrs.md` |
+| hosting in ASP.NET | `docs/commandeer-aspnet.md` |
 | lessons from earlier slices | `docs/lessons.md` |
 
 ## Conventions
