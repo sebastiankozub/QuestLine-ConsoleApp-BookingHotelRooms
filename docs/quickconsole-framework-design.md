@@ -281,9 +281,15 @@ match case-insensitively; defaults make an argument optional; a missing or inval
 startup with a usage line built from the record (`--hotels <file> --bookings <file>`).
 `RequiredArgument(name)` stays as a shortcut for a single value.
 
+Rules beyond types use the same validators as commands: an `AbstractValidator<BookingArgs>` (or one for
+an options class) runs before startup, and every failure is reported with the usage line; the app does
+not start.
+
 Startup arguments are also part of `app.Configuration`, which is registered as `IConfiguration` with
 options support: `--Section:Key value` overrides a settings file, and handlers can take `IOptions<T>`
-bound with `app.Options<T>(section)`.
+bound with `app.Options<T>(section)`. Settings files are added with `app.AddSettingsFile(path, optional)`,
+which keeps them before the command line, so an override applies even to values the app reads before it
+runs.
 
 ---
 
@@ -453,8 +459,8 @@ usage line.
 | app | `QuickConsoleApp`, `IConsoleShell`, loop, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session | session API, output items and sinks, embedding, default renderers, WinForms sample, terminal window host, configuration in DI, inline handlers, `Help(Name)`, cancellation, run modes, JSON output, prompting, console text sink, line editing |
 | cross-cutting | tests for each segment | testing package with snapshots, sample, template, scaffolding, packaging, add-ons |
 
-The review of December 2026 found the gaps listed first in each "Open" cell; they are the fixes track
-(F1–F7) in the plan.
+The review of December 2026 found gaps that became the fixes track in the plan; it is closed. F1 and F3–F7
+are done, and configuration in DI (F2) moved to the params track as P8.
 
 ---
 

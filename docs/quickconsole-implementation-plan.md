@@ -1,8 +1,8 @@
 # QuickConsole: implementation plan
 
 Plan for building the framework described in [quickconsole-framework-design.md](quickconsole-framework-design.md).
-The work is split into a track of fixes from the December 2026 review, one track per segment (**cqrs**,
-**params**, **app**), a **hosts** track that makes the app segment work with any front end (console,
+The work is split into a track of fixes from the December 2026 review (closed), one track per segment
+(**cqrs**, **params**, split into startup arguments and command parameters, **app**), a **hosts** track that makes the app segment work with any front end (console,
 terminal window, a WinForms form), a cross-cutting track, and a sample track for the booking app, which
 shows the framework in use but is not part of it.
 
@@ -48,14 +48,16 @@ shows the framework in use but is not part of it.
 
 ## 3. Tracks
 
-### 3.0 Fixes track (review, December 2026)
+### 3.0 Fixes track (review, December 2026): closed
 
 **Goal:** close gaps in what already exists before building on it. Each slice is small and independent.
+
+**Closed on 2026-12-13.** F1 and F3–F7 are done. F2 (configuration in DI) moved to the params track as
+P8, next to the other startup-argument work.
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
 | F1 Handler check at startup | `RunAsync` fails when a command type (other than `Help`/`Exit`) has no handler, like duplicate names do today. | S | – | test: a request without a handler stops `RunAsync` with a clear message. |
-| F2 Configuration in DI | Command-line arguments become part of `app.Configuration`, which is registered as `IConfiguration`; `AddOptions()`, and `app.Options<T>(section)` binds a section. `--Section:Key value` overrides a file setting. The booking app drops its manual `IConfigurationRoot` registration. | S | – | tests: a handler gets `IOptions<T>`; a command-line value wins over a file. |
 | F3 Case-insensitive names | Command names and aliases match ignoring case; clash checks too. | S | – | tests: `exit()`, `SEARCH(...)`; names differing only by case clash at startup. |
 | F4 Blank line does not exit | A blank or whitespace line shows the prompt again; only `Exit()` and end of input leave. | S | – | loop tests; smoke script unchanged. |
 | F5 Struct requests | A public `record struct` request becomes a command, like a class. | S | – | registry test. |
@@ -82,12 +84,31 @@ app's business: no unit of work or repositories in the framework.
 
 ### 3.2 params track
 
-**Goal:** any typed input from text, for command lines and startup arguments alike.
+**Goal:** any typed input from text. Startup arguments and command parameters share one binder (D10) but
+are planned as two groups: what the app reads when it starts, and what each command takes.
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
-| P1 Own project | Move parser, registry, binder and `ConsoleCommands` into `QuickConsole.Params`, depending only on Abstractions. `Help`/`Exit` stay in app. | S | – | params has no reference to Cqrs or `QuickConsole`; all tests green. |
-| P2 Startup-argument records | `app.Arguments<T>()` binds `--name value` to a record with the same binder; usage line built from the record. The booking app uses `BookingArgs`. | M | P1 | tests: missing, invalid, optional, case-insensitive; booking app starts as before. |
+| P1 Own project | Move parser, registry, binder and `ConsoleCommands` into `QuickConsole.Params`, depending only on Abstractions. `Help`/`Exit` stay in app. Shared by both groups below. | S | – | params has no reference to Cqrs or `QuickConsole`; all tests green. |
+
+#### 3.2.1 Startup arguments: parsing and validation
+
+What the app reads before it starts: `--name value` arguments, settings files and their overrides. A bad
+startup argument stops the app with every problem and the usage line, before any startup work runs.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| P2 Startup-argument records | `app.Arguments<T>()` binds `--name value` to a record with the same binder; usage line built from the record. Missing, unknown and badly typed arguments fail before startup. The booking app uses `BookingArgs`. | M | P1 | tests: missing, invalid, optional, case-insensitive; booking app starts as before. |
+| P8 Configuration in DI (was F2) | Command-line arguments become part of `app.Configuration`, which is registered as `IConfiguration`; `AddOptions()`, and `app.Options<T>(section)` binds a section. `--Section:Key value` overrides a file setting: settings files are added with `app.AddSettingsFile(path, optional)`, which keeps them before the command line, so overrides apply to values read at any time (decided 2026-12-13). The booking app drops its manual `IConfigurationRoot` registration. | S | – | tests: a handler gets `IOptions<T>`; a command-line value wins over a file. |
+| P9 Startup-argument validation | Rules beyond types: an `AbstractValidator<T>` for the startup-argument record, or for an options class bound with `app.Options<T>`, runs before startup (in app, where params and cqrs meet). Every failure is reported with the usage line, and the app does not start. | S | P2, P8, C4 | tests: invalid arguments and options stop startup with all messages; valid ones start; no validator means no check. |
+
+#### 3.2.2 Command parameters
+
+What each command takes at the prompt. Type errors are the binder's (done), constructor rejections are
+validation errors (F6, done), and rules on the values are FluentValidation validators in cqrs (C4).
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
 | P3 Quoted values | `"Doe, John"` stays one argument; `\"` inside quotes. | S | P1 | parser tests, including the existing cases. |
 | P4 Named arguments | `key=value`, mixed after positional ones; unknown or duplicate names fail. An optional middle parameter can be skipped by naming the later ones. | M | P3 | table-driven tests. |
 | P5 Rest parameters | a last `T[]` parameter takes the remaining values. | S | P3 | tests. |
@@ -155,24 +176,24 @@ output items; hosts own input and show output through sinks. The console loop be
 The order puts first what makes every new app or command quicker to write; later groups can run in
 parallel by track.
 
-1. **Review fixes:** F1, F2, F3, F4, then F5, F6, F7. F1 and F3–F7 are done; F2 was postponed.
-   Small, independent, and they remove surprises before anything is built on top.
+1. **Review fixes:** done. F1 and F3–F7 closed the review's gaps; F2 moved to the params track as P8.
 2. **Session and output:** H1, H2, A7, then H3. The base for every front end: a host-neutral session,
    output as data, and default renderers, so a new app needs no presentation code in any host.
 3. **Desktop front end:** H4, the WinForms sample. Proves early that the session works outside a console.
 4. **Pipeline:** C1, C2, C3, C4, C5.
 5. **Session control:** A2, A3, then A9.
-6. **Params boundary:** P1, P2.
-7. **Richer input and help:** P3, P4, P7, A1, A10, then P5, P6.
+6. **Startup arguments:** P1, P2, P8, then P9 once C4 is done.
+7. **Command parameters and help:** P3, P4, P7, A1, A10, then P5, P6.
 8. **Testing and getting started:** X1, X2, X3, X4, then A8 and X6.
 9. **Events and the sample's write and read sides:** C6, S1, S2, S3.
 10. **Polish:** A4, A5, A6, C7, X5, X7, and H5 (terminal window host).
 
 ```
-fixes   F1─F2─F3─F4─F5─F6─F7
-hosts                         H1─H2─A7─H3─H4 ··················································· H5
-cqrs                                         C1─C2─C3─C4─C5 ············ C6
-params                                                      P1─P2 ── P3─P4─P7 ─ P5─P6
+fixes   F1 F3 F4 F5 F6 F7 (closed)
+hosts                      H1─H2─A7─H3─H4 ··················································· H5
+cqrs                                      C1─C2─C3─C4─C5 ············ C6
+args                                                     P1─P2─P8─P9
+params                                                   P1 ······· P3─P4─P7 ─ P5─P6
 app                                                   A2─A3─A9 ─ A1 A10 ── A8 ····· A4 A5 A6
 cross                                                         X1─X2─X3─X4 ── X6 ··· X5 X7
 sample                                                                     S1─S2 S3
@@ -205,7 +226,6 @@ sample                                                                     S1─
 ## 7. Tracking checklist
 
 - [x] F1 handler check at startup
-- [ ] F2 configuration in DI
 - [x] F3 case-insensitive names
 - [x] F4 blank line does not exit
 - [x] F5 struct requests
@@ -230,6 +250,8 @@ sample                                                                     S1─
 - [ ] P5 rest parameters
 - [ ] P6 converters
 - [ ] P7 descriptions
+- [ ] P8 configuration in DI (was F2)
+- [ ] P9 startup-argument validation
 - [ ] A1 `Help(Name)`
 - [ ] A2 cancellation
 - [ ] A3 run modes
