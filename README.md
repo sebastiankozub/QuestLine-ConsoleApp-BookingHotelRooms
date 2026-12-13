@@ -3,11 +3,27 @@
 **Text and attach access to your CQRS handlers.** Write a request record and a handler, and QuickConsole
 turns lines like `ListOrders(C42, 30)` into typed requests and hands back typed results.
 
+## Where the value is
+
+The CQRS core makes things easier: every operation becomes a typed request with one handler, failures
+are values, and the core stays small, standard and free of licence risk. **Most of the value is in the
+layers above it**, and each can be used on its own:
+
+| Layer | Packages | Use it to |
+|---|---|---|
+| Structured console tools | `Quick.App`, `Quick.Console` | build a console app or internal tool with typed arguments and commands, validation, help and tests, as quickly as a script |
+| Automation and CI | `Quick.Cmd` | run the app's own handlers from scripts and CI with `-p`, exit codes and JSON |
+| Inspecting live apps | `Quick.Cmd`, `Quick.Asp` | run a line inside a running console, desktop or ASP.NET app with `-r`, and watch its events |
+
+The layers don't each reinvent things. They reuse the same components: **text into handlers** (one
+parser, one binder, one session, so a line behaves the same at a prompt, in a text box, in a script and
+over `-r`) and **outputs** (every result as a typed object to every attached sink: JSON, your own
+formatter, a chart, a log, a watching terminal). The package names are planned; today the code is in
+the three `QuickConsole*` projects below. More in the
+[design](docs/quickconsole-framework-design.md#positioning-where-the-value-is).
+
 Where it is going (see the [design](docs/quickconsole-framework-design.md#direction)):
 
-* **Not another mediator.** What QuickConsole adds is reaching handlers through text, from a prompt, a
-  script or another window. Its own CQRS core is the default and works on its own. It stays small and
-  standard (separate command and query dispatch, behaviours, events) and free of licence risk.
 * **A framework, not an app.** The hotel-booking app in `samples/BookingApp` is only a sample.
 * **Text commands wherever the app runs.** A console app of its own, or inside any other app (a desktop
   app, a service, a web app), driven from a terminal in another window with `-r` (the running instance)
@@ -19,7 +35,7 @@ Where it is going (see the [design](docs/quickconsole-framework-design.md#direct
 
 | Folder | What |
 |---|---|
-| [QuickConsole.Abstractions](QuickConsole.Abstractions) | contracts shared by everything: requests, handlers, `IDispatcher`, `Result`, `Error` |
+| [QuickConsole.Abstractions](QuickConsole.Abstractions) | contracts shared by everything: requests, handlers, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Error` |
 | [QuickConsole.Cqrs](QuickConsole.Cqrs) | the cqrs segment: dispatcher and handler registration |
 | [QuickConsole](QuickConsole) | the app and params segments: app builder, session, console host, parser, binder |
 | `*Test` | the framework's tests |

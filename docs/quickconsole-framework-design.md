@@ -4,14 +4,45 @@ QuickConsole gives **text and attach access to your CQRS handlers**: typed comma
 from a prompt, a script, a text box, or a terminal attached to a running app. It is made of three segments
 that work together: **cqrs**, **params** and **app**.
 
+### Positioning: where the value is
+
+**The CQRS core makes things easier; the value is in the layers above it.** The core (`Quick.Cqrs.Abstractions`,
+`Quick.Cqrs`) is what the layers rely on, and it is not where QuickConsole competes. It gives every
+operation one shape: a typed request record, one dispatcher for every handler, failures as `Result` values
+with stable codes, validators before the handler, a DI scope per request, and events after a command. It
+stays small and standard, and has no licence risk (D1, D18).
+
+The layers above turn that shape into things no mediator offers. Each is usable on its own, without the
+layers above it:
+
+| Layer (packages) | What it gives | For whom |
+|---|---|---|
+| Structured console tools (`Quick.App`, `Quick.Console`) | a console app or internal tool with typed startup arguments and typed commands, validation, help and tests, as quickly as a script | developers writing admin consoles, data fixers, internal tools |
+| Automation and CI (`Quick.Cmd`) | `-p "line"` and `-p --script` run the app's own handlers with exit codes and JSON output, without its UI or web server | CI pipelines, deploy checks, scheduled jobs, seeding and reports that use the app's real code |
+| Inspecting and operating live apps (`Quick.Cmd`, `Quick.Asp`) | `-r` runs a line inside a running console, desktop, worker or ASP.NET app and sees its memory; `-r --watch` shows its events as they happen | developers, support and operations |
+
+Possibly later: AI agents that discover the typed commands and call them through `-p` or `-r`.
+
+**The layers share a few components instead of each doing it its own way:**
+
+* **Text into handlers:** one parser for lines, one binder for values (startup arguments and command
+  arguments, D10), one session that sends through the dispatcher. A line behaves the same at the prompt,
+  in a text box, in a `-p` script and over `-r`.
+* **Outputs:** every outcome reaches every attached sink as the typed C# object (6.1): the console's JSON,
+  the app's own formatter, a form or chart, a log, the `-r` client, a watcher (R7).
+
+An app that already uses another mediator may later reach the layers through an adapter; that is not
+planned until someone needs it.
+
+The three demo apps show one layer each, as they will look when the MVP is done:
+[quickconsole-mvp-samples.md](quickconsole-mvp-samples.md).
+
 ### Direction
 
-0. **Text and attach access is the product; the CQRS core is the default underneath.** QuickConsole does
-   not compete as one more mediator library. What it adds is reaching handlers through text: a request
-   record becomes a command, and `-r` reaches a running app. Its own CQRS core (Abstractions and Cqrs) is
-   the default and is usable on its own, with no text layer, but it stays **small and close to standard
-   CQRS**: separate command and query dispatch, pipeline behaviours and in-process events, and nothing
-   beyond (D1, D18).
+0. **The value is in the layers above the CQRS core** (Positioning, above). QuickConsole does not compete
+   as one more mediator. Its own CQRS core is the default and usable on its own, but stays **small and
+   close to standard CQRS**: separate command and query dispatch, pipeline behaviours and in-process
+   events, and nothing beyond (D1, D18).
 1. **A framework, not an app.** QuickConsole knows nothing about any business. The hotel-booking app in
    `samples/BookingApp` is only a sample that shows the framework in use.
 2. **Text commands into handlers, wherever the app runs.** A console app is built on it directly. Any
@@ -627,7 +658,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D14 | Validation rules | **FluentValidation, built into cqrs**; QuickConsole's own `IValidator<T>` is removed | A rich, well-known rule set (lengths, ranges, regex, conditions, async rules, custom messages) for free; validators stay plain app classes behind one behaviour. Abstractions keeps no dependency, so domain projects do not need it. |
 | D15 | Driving an app from another window | **Any host can expose its session on a local pipe (`-r`); `-p` runs the line in a new process** | Starting a second instance (a whole ASP.NET app) to run one line is slow and cannot see live memory; a local pipe limited to the app's own account needs no network exposure, and `-p` still works when the app is down. |
 | D16 | Command-line vocabulary | **One for every app: `-p` and `-r`, each with a line, `--script` or nothing (prompt)** | Console apps and host apps are used the same way from a terminal; one runner serves both. |
-| D18 | Positioning and the size of the CQRS core | **Text and attach access to CQRS handlers is the product; the own CQRS core is the default, small and standard**: separate `ICommandDispatcher` and `IQueryDispatcher`, behaviours (C2–C5), in-process events (C6), and no more | Competing as one more mediator adds little; reaching handlers as text, from scripts and from another window, is what no mediator offers. A small standard core is quick, fits the text layer and stays easy to replace or adapt later. |
+| D18 | Positioning and the size of the CQRS core | **The value is in the layers above the core** (structured console tools, automation and CI, inspecting live apps), each usable on its own and sharing the text-into-handlers and output components; **the own CQRS core is the default, small and standard**: separate `ICommandDispatcher` and `IQueryDispatcher`, behaviours (C2–C5), in-process events (C6), and no more | Competing as one more mediator adds little; reaching handlers as text, from scripts and from another window, is what no mediator offers. The core is what makes that possible (one shape for every operation), and a small standard core stays quick, fits the layers and is easy to adapt later. |
 | D19 | Packages | **`Quick.Cqrs.Abstractions` and `Quick.Cqrs` at the base, then `Quick.App` → `Quick.Console` → `Quick.Cmd` → `Quick.Asp`, one version for all** (2.2; prefix decided 2026-12-13, question 10) | Follows the order a user adopts the framework in: each package adds one capability and pulls in only what is below it, so an app that only needs startup arguments, or only the CQRS core, takes no console, pipe or hosting code. |
 | D17 | Samples | **The booking app is a sample only**; framework docs use a neutral example | Keeps the framework free of one business, and shows that an app's text is its own formatter. |
 

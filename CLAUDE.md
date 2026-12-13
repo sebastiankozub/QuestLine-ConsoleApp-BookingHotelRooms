@@ -1,14 +1,24 @@
 # QuickConsole
 
-A .NET 8 framework giving text and attach access to CQRS handlers. It is not another mediator: its own
-CQRS core stays small and standard (separate command and query dispatch, behaviours, events, nothing
-more) and has no licence risk (design D1, D18). The framework is `QuickConsole.Abstractions`,
+A .NET 8 framework giving text and attach access to CQRS handlers. The framework is `QuickConsole.Abstractions`,
 `QuickConsole.Cqrs` and `QuickConsole`. `samples/BookingApp` is a sample only. `Eratostenes` is unrelated.
 
 ```powershell
 dotnet build
 dotnet test
 ```
+
+## Positioning
+
+* **The value is in the layers above the CQRS core:** structured console tools (`Quick.App`,
+  `Quick.Console`), automation and CI with `-p` (`Quick.Cmd`), and inspecting live apps with `-r` and
+  `--watch` (`Quick.Cmd`, `Quick.Asp`). Each layer is usable on its own.
+* **The layers reuse shared components** instead of duplicating them: text into handlers (one parser, one
+  binder, one session) and outputs (typed outcomes to every attached sink).
+* **The CQRS core only makes things easier.** It is not another mediator, stays small and standard
+  (separate command and query dispatch, behaviours, events, nothing more) and has no licence risk. Don't
+  grow it; put new value in a layer above (design "Positioning", D1, D18).
+* Package names (`Quick.*`) are planned (plan N1); today's projects are `QuickConsole.*`.
 
 ## Documentation: read on demand
 
@@ -19,6 +29,8 @@ These files are not loaded automatically. Open only the page the task needs.
 | how an app uses the framework (requests, handlers, shell, errors, testing) | `docs/user-guide/README.md`, then the one page it points to |
 | the framework's overview and current status | `QuickConsole/README.md` |
 | why the framework is built this way, or where it is going | `docs/quickconsole-framework-design.md` |
+| positioning and where new features belong | `docs/quickconsole-framework-design.md`, section "Positioning" |
+| the MVP target code of the three demo apps (booking console, weather desktop, weather web) | `docs/quickconsole-mvp-samples.md` |
 | milestones and slices | `docs/quickconsole-implementation-plan.md`, `docs/slices/` |
 | the cqrs segment's status | `docs/quickconsole-cqrs.md` |
 | hosting in ASP.NET | `docs/quickconsole-aspnet.md` |

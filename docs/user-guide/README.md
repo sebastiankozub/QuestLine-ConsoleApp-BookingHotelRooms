@@ -6,8 +6,12 @@ you don't need them to write an app.
 
 QuickConsole gives **text access to your CQRS handlers**. It turns text commands such as
 `ListOrders(C42, 30)` into typed CQRS requests, runs them through their handlers and gives the results back
-to your app. Underneath is a small, standard CQRS core that also works on its own, with no text at all. You write a request record, a handler and,
-optionally, a validator. QuickConsole does the parsing, argument binding, dispatching and the prompt loop.
+to your app. You write a request record, a handler and, optionally, a validator. QuickConsole does the
+parsing, argument binding, dispatching and the prompt loop.
+
+The CQRS core underneath is small and standard, and also works on its own with no text at all. The value
+is in what sits on top of it. Today that's structured console apps (this guide). Planned next are running
+the app's handlers from scripts and CI (`-p`) and reaching a running app from another window (`-r`).
 
 ## Pages
 
@@ -57,7 +61,8 @@ This guide covers the framework as of December 2026 (.NET 8). Planned changes ar
 - driving a running app with `-r` and `-p`
 - ASP.NET hosting
 
-When those land, this guide changes with them.
+When those land, this guide changes with them. To see where it is going, the
+[MVP samples](../quickconsole-mvp-samples.md) show the three demo apps in their target code.
 
 A complete sample app lives in [samples/BookingApp](../../samples/BookingApp). It is a sample, not part
 of the framework.

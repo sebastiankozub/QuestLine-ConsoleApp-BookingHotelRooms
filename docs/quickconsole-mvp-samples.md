@@ -1,0 +1,387 @@
+# QuickConsole MVP: the three demo apps in code
+
+This is the **target**: how the three demo apps look once the MVP is done, written against the planned
+API. It is the reference for the sample milestones (plan section 4) and the sample track (plan 3.5).
+For what works **today**, read the [user guide](user-guide/README.md) instead.
+
+The MVP is the set of slices the three demo apps need:
+- M1–M4 complete;
+- C4 from M5;
+- N2, P2 and P8 from M6;
+- C6 and R7 from M9;
+- M10 for the booking console's comfort.
+
+Each snippet names the slices that deliver it. Names are targets: a slice may refine them, and it updates
+this page when it does.
+
+| Demo app | Shows the layer | Packages |
+|---|---|---|
+| [Booking console](#1-booking-console) | structured console tools; automation with `-p`; `-r` and `--watch` into a running console | `Quick.App`, `Quick.Console`, `Quick.Cmd` |
+| [Weather desktop](#3-weather-desktop-winforms) | the session inside a desktop app; typed results drawn as a chart; driven from a terminal | `Quick.Console`, `Quick.Cmd` |
+| [Weather web](#4-weather-web-aspnet) | QuickConsole added to an existing ASP.NET DI stack; `-r` and `-p` from a shell; a chart page on the same handlers | `Quick.Asp` |
+
+The weather apps share one library of requests and handlers ([section 2](#2-weather-library-shared)), so the
+same `Forecast(Oslo, 3)` runs in a text box, a terminal and a web page.
+
+---
+
+## 1. Booking console
+
+**Milestones:** M1 (polished output), M3 (scripts, `-r`), M9 (events, `--watch`), M10 (comfort,
+walkthrough). **Slices:** S1–S7, plus the framework slices named below.
+
+### 1.1 Program
+
+```csharp
+using Quick.Console;
+
+public record BookingArgs(string Hotels, string Bookings);                  // --hotels <file> --bookings <file>
+
+var app = QuickConsoleApp.CreateBuilder(args);
+var files = app.Arguments<BookingArgs>();                                   // N2, P2: fails with usage when missing
+
+app.AddSettingsFile("config.json").AddSettingsFile($"config.{app.Environment}.json", optional: true); // P8
+app.Options<UserInterfaceOptions>("UserInterface");                         // P8: IOptions<T> for handlers and the formatter
+
+app.Services.AddSingleton<IDataContext>(_ => new DataContext(files.Hotels, files.Bookings));
+app.Services.AddSingleton<IBookingStore, FileBookingStore>();               // S1: write port
+app.Services.AddSingleton<IAvailabilityReader, AvailabilityReadModel>();    // S2: read model kept current by events
+app.OnStart(services => services.GetRequiredService<IDataContext>().Initialization);
+
+app.AddTextOutput(Console.Out, new BookingTextFormatter());                  // H2, S4: the app's own text
+app.Console.Prompt = "booking> ";                                           // H2; colours and history: A4, A6, S5
+app.EnableAttach(allowCommands: true, watchEvents: true);                   // R1, R7: reachable from another window
+
+await app.RunAsync();                                                       // prompt, or -p / -r (A3, R2)
+```
+
+### 1.2 A command with an event
+
+```csharp
+/// <summary>Books a room for a stay; returns the booking id.</summary>
+[ConsoleCommand(Usage = "Book(hotelId, yyyyMMdd-yyyyMMdd, roomType)")]
+public record BookRoomCommand(string HotelId, DateRange Stay, string RoomType) : ICommand<string>;
+
+public record RoomBooked(string HotelId, DateRange Stay, string RoomType, string BookingId) : IEvent;  // C6
+
+public class BookRoomValidator : AbstractValidator<BookRoomCommand>                          // C4
+{
+    public BookRoomValidator() => RuleFor(c => c.Stay.To).GreaterThan(c => c.Stay.From).WithMessage("stay: at least one night");
+}
+
+public class BookRoomHandler(IBookingStore store, IAvailabilityReader availability, IEventCollector events)
+    : ICommandHandler<BookRoomCommand, string>                                                // S1
+{
+    public async Task<Result<string>> HandleAsync(BookRoomCommand c, CancellationToken ct)
+    {
+        if (!availability.HasFreeRoom(c.HotelId, c.Stay, c.RoomType))
+            return Error.Conflict($"No free {c.RoomType} room in {c.HotelId} for {c.Stay}.");   // C1
+
+        var id = await store.AddAsync(c.HotelId, c.Stay, c.RoomType, ct);
+        events.Raise(new RoomBooked(c.HotelId, c.Stay, c.RoomType, id));                     // published after success
+        return id;
+    }
+}
+```
+
+### 1.3 Its own text
+
+```csharp
+public sealed class BookingTextFormatter : IOutputFormatter                                  // H2, S4
+{
+    public string Format(SessionOutcome outcome) => outcome.Result switch
+    {
+        { IsFailure: true } failed => $"✗ {failed.Error.Message}",
+        { Value: IReadOnlyList<HotelSummary> hotels } => Table.Of(hotels, h => h.Id, h => h.Name, h => h.Rooms),
+        { Value: AvailabilityResponse a } => string.Join(Environment.NewLine, a.Days.Select(d => $"{d.Day:yyyyMMdd}  {d.Free}")),
+        { Value: Unit } => "✓",
+        var ok => $"✓ {ok.Value}",
+    };
+}
+```
+
+### 1.4 At the prompt
+
+```
+CONSOLE BOOKING APP                                     ← banner once (S4)
+booking> Hotels()
+H1  Hotel California  6
+booking> Book(H1, 20270115-20270117, SGL)
+✓ B-0042
+booking> Book(H1, 20270115-20270117, SGL)
+✗ No free SGL room in H1 for 20270115-20270117.
+booking> Serch(H1, 30, SGL)
+✗ Command 'Serch' not found. Did you mean Search? Usage: Search(hotelId, daysAhead, roomType)
+```
+
+Tab completes names, aliases and enum values, arrows recall history, and Ctrl+C cancels a long command
+(A2, A6, S5).
+
+### 1.5 From a script, in CI
+
+```powershell
+ConsoleBookingApp --hotels hotels.json --bookings bookings.json -p --script scripts/smoke.qc
+echo $LASTEXITCODE        # 0 all succeeded; 1 a failed result; 2 a parse error; 70 unexpected (A3)
+```
+
+`scripts/smoke.qc` replaces the manual smoke list (S6), and a test runs it in CI:
+
+```
+Search(H1, 30, SGL)
+Availability(H1, 20270115, SGL)
+Hotels()
+```
+
+### 1.6 From another window
+
+```powershell
+# window 2, while the booking console runs in window 1
+ConsoleBookingApp -r "Bookings(H1)"                  # runs inside window 1's process, prints JSON (R2)
+ConsoleBookingApp -r --watch RoomBooked              # streams RoomBooked events as JSON lines (R7)
+```
+
+```
+{"event":"RoomBooked","time":"2027-01-10T09:12:03Z","data":{"hotelId":"H1","stay":"20270115-20270117","roomType":"SGL","bookingId":"B-0042"}}
+```
+
+### 1.7 A test
+
+```csharp
+var run = await QuickConsoleTest.RunAsync(["Book(H1, 20270115-20270117, SGL)"],                // X1
+    services => services.AddSingleton<IBookingStore>(new InMemoryBookingStore()));
+
+Assert.That(run.Outcomes.Single().Result.Value, Is.EqualTo("B-0001"));
+```
+
+---
+
+## 2. Weather library (shared)
+
+**Slice:** D1 (events added with C6). One class library, referenced by both weather apps. It needs only
+`Quick.Cqrs.Abstractions` and FluentValidation. D1 comes before C4, so its validator starts as today's
+`IValidator<T>` and moves to `AbstractValidator<T>` when C4 ports the validators.
+
+```csharp
+public record HourlyWeather(DateTime Time, double TemperatureC, double RainMm, int CloudCoverPercent);
+public record WeatherForecast(string City, IReadOnlyList<HourlyWeather> Hours);
+
+public record ForecastQuery(string City, int Days) : IQuery<WeatherForecast>;               // Forecast(Oslo, 3)
+public record CitiesQuery : IQuery<IReadOnlyList<string>>;                                   // Cities()
+public record AddReadingCommand(string City, DateTime Time, double TemperatureC, double RainMm, int CloudCoverPercent)
+    : ICommand;                                                                              // AddReading(Oslo, 2027-01-10T12:00, 3.5, 0.2, 80)
+public record ReadingAdded(string City, HourlyWeather Reading) : IEvent;                    // C6
+
+public class ForecastValidator : AbstractValidator<ForecastQuery>
+{
+    public ForecastValidator() => RuleFor(q => q.Days).InclusiveBetween(1, 14);
+}
+
+public class ForecastHandler(IWeatherStore store) : IQueryHandler<ForecastQuery, WeatherForecast>
+{
+    public Task<Result<WeatherForecast>> HandleAsync(ForecastQuery q, CancellationToken ct) =>
+        Task.FromResult<Result<WeatherForecast>>(store.Knows(q.City)
+            ? store.Forecast(q.City, q.Days)                     // deterministic, seeded per city: stable tests
+            : Error.NotFound($"Unknown city {q.City}."));
+}
+
+public static class WeatherServices
+{
+    public static IServiceCollection AddWeatherSample(this IServiceCollection services) =>
+        services.AddSingleton<IWeatherStore, GeneratedWeatherStore>();
+}
+```
+
+---
+
+## 3. Weather desktop (WinForms)
+
+**Milestones:** M2 (D1–D3), M3 (D4). **Framework:** H3 embedding, H2 sinks, R1–R3 attach.
+
+### 3.1 The form
+
+```csharp
+public partial class ForecastForm(string[] args) : Form
+{
+    private ICommandSession? _session;
+
+    protected override async void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+
+        var app = QuickConsoleApp.CreateBuilder(args);
+        app.Services.AddWeatherSample();
+        app.EnableAttach(allowCommands: true, watchEvents: true);       // D4: reachable from a terminal
+
+        var output = app.AddEventOutput();                              // H3: a sink raising Written
+        output.Written += Show;                                         // called on the UI thread
+
+        _session = await app.BuildSessionAsync(typeof(ForecastQuery).Assembly);   // no console
+        input.AutoCompleteCustomSource.AddRange(_session.Commands.Select(c => c.Name + "(").ToArray());
+    }
+
+    private async void Input_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Enter && _session is { IsClosed: false })
+            await _session.ExecuteAsync(input.Text);                    // the outcome arrives in Show
+    }
+
+    // every outcome: typed in the box, or sent with -r from another window (R1)
+    private void Show(SessionOutcome outcome)
+    {
+        log.Items.Add(outcome.Result.IsSuccess ? $"✓ {outcome.Line}" : $"✗ {outcome.Line}: {outcome.Result.Error.Message}");
+
+        if (outcome.Result is { IsSuccess: true, Value: WeatherForecast forecast })
+            chart.Show(ForecastChartModel.From(forecast));             // D3: an unknown city keeps the old chart
+    }
+}
+```
+
+### 3.2 The chart model, tested without UI
+
+```csharp
+public record ForecastChartModel(
+    IReadOnlyList<DateTime> Times,
+    IReadOnlyList<double> TemperatureC,       // line, left axis
+    IReadOnlyList<double> RainMm,             // bars, right axis
+    IReadOnlyList<int> CloudCoverPercent)     // shaded area, 0–100 %
+{
+    public static ForecastChartModel From(WeatherForecast f) => new(
+        f.Hours.Select(h => h.Time).ToList(), f.Hours.Select(h => h.TemperatureC).ToList(),
+        f.Hours.Select(h => h.RainMm).ToList(), f.Hours.Select(h => h.CloudCoverPercent).ToList());
+}
+```
+
+`chart.Show(model)` draws the three series with the library D3 chooses (ScottPlot.WinForms or GDI+).
+
+### 3.3 Driven from a terminal
+
+```powershell
+WeatherDesktop.exe -r "Forecast(Bergen, 5)"                                  # the running window redraws its chart
+WeatherDesktop.exe -r "AddReading(Bergen, 2027-01-10T12:00, 3.5, 0.2, 80)"   # allowed: the app enabled commands
+WeatherDesktop.exe -r --watch ReadingAdded
+```
+
+Open point for D4: a WinForms exe (`WinExe`) has no console of its own. In client mode it must attach to
+the parent terminal's console (`AttachConsole`) so that the JSON reply appears there. The alternative is
+the connect tool (R6).
+
+---
+
+## 4. Weather web (ASP.NET)
+
+**Milestone:** M4 (W1–W3; R7 for `--watch`). **Framework:** N4 and R4 (`Quick.Asp`), R0 spike answers.
+
+### 4.1 Program: an existing app first, then three lines
+
+```csharp
+using Quick.Asp;
+
+if (await QuickAttach.TryRunClientAsync(args)) return;                       // -r: thin client, nothing built (R2, R4)
+
+var builder = WebApplication.CreateBuilder(QuickAttach.WithoutOwnArguments(args));
+
+// the app's own DI stack, as it was before QuickConsole (W1)
+builder.Services.AddWeatherSample();
+builder.Services.AddSingleton<RequestCounter>();
+builder.Services.Configure<WeatherOptions>(builder.Configuration.GetSection("Weather"));
+builder.Services.AddHealthChecks();
+
+// added for QuickConsole: the same handlers, the same singletons
+builder.Services.AddQuickConsole(typeof(ForecastQuery).Assembly, typeof(Program).Assembly)
+                .AddAttach(allowCommands: true, watchEvents: true);          // the pipe as a hosted service
+
+var app = builder.Build();
+
+app.MapGet("/api/forecast", async (string city, int days, IQueryDispatcher queries, RequestCounter counter) =>
+{
+    counter.Increment();
+    var result = await queries.QueryAsync(new ForecastQuery(city, days));    // same handler as the desktop
+    return result.IsSuccess
+        ? Results.Ok(result.Value)
+        : Results.Problem(result.Error.Message, statusCode: result.Error.Code switch
+          {
+              Error.NotFoundCode => 404,
+              Error.ValidationCode => 400,
+              _ => 500,
+          });
+});
+app.MapHealthChecks("/health");
+app.UseStaticFiles();                                                        // wwwroot/index.html: the chart page (W2)
+
+await app.RunOrProcessAsync(args);                                           // -p: run here and exit, no Kestrel
+```
+
+An investigation query that lives in the web app itself:
+
+```csharp
+public record RequestsQuery : IQuery<int>;                                   // Requests()
+
+public class RequestsHandler(RequestCounter counter) : IQueryHandler<RequestsQuery, int>
+{
+    public Task<Result<int>> HandleAsync(RequestsQuery q, CancellationToken ct) => Task.FromResult<Result<int>>(counter.Value);
+}
+```
+
+### 4.2 The chart page
+
+```js
+// wwwroot/index.html, Chart.js vendored in wwwroot/lib; refreshes so -r changes appear (W2)
+async function draw(city) {
+  const f = await (await fetch(`/api/forecast?city=${city}&days=3`)).json();
+  chart.data.labels = f.hours.map(h => h.time.slice(5, 16));
+  chart.data.datasets = [
+    { type: 'line', label: 'Temperature °C', data: f.hours.map(h => h.temperatureC), yAxisID: 'c' },
+    { type: 'bar',  label: 'Rain mm',        data: f.hours.map(h => h.rainMm),       yAxisID: 'mm' },
+    { type: 'line', label: 'Clouds %',       data: f.hours.map(h => h.cloudCoverPercent), yAxisID: 'pct', fill: true },
+  ];
+  chart.update();
+}
+setInterval(() => draw(citySelect.value), 5000);
+```
+
+### 4.3 From a shell
+
+```powershell
+# the web app is running
+WeatherWeb -r "Requests()"                                               # sees the counter the HTTP calls changed
+WeatherWeb -r "AddReading(Oslo, 2027-01-10T12:00, -4, 0, 100)"           # the chart page shows it on its next refresh
+WeatherWeb -r --watch ReadingAdded                                       # R7
+
+# the web app is stopped
+WeatherWeb -p "Cities()"                                                 # runs with the app's DI and config, starts no web server
+```
+
+### 4.4 The integration test
+
+```csharp
+await using var web = await WeatherWebProcess.StartAsync();               // W3: real Kestrel on a free port
+
+var added = await Cli.RunAsync("WeatherWeb", "-r", "AddReading(Oslo, 2027-01-10T12:00, -4, 0, 100)");
+var forecast = await web.Http.GetFromJsonAsync<WeatherForecast>("/api/forecast?city=Oslo&days=1");
+
+Assert.That(added.ExitCode, Is.Zero);
+Assert.That(forecast!.Hours, Has.Some.Matches<HourlyWeather>(h => h.TemperatureC == -4));
+```
+
+---
+
+## 5. What the MVP must provide
+
+Every row is something at least one demo app above uses. When all rows are done, the MVP is complete.
+
+| Need | API | Slices | Milestone | Used by |
+|---|---|---|---|---|
+| typed startup arguments, settings files, options | `app.Arguments<T>()`, `app.AddSettingsFile`, `app.Options<T>` | N2, P2, P8 | M6 | booking |
+| command and query dispatch | `ICommandDispatcher`, `IQueryDispatcher` | C0 (done) | M1 | web |
+| error codes with details | `Error.Conflict`, details | C1 | M1 | booking, web |
+| outputs as typed objects | `IOutputFormatter`, `app.AddTextOutput`, JSON default | H2 | M1 | all |
+| polished app text | `BookingTextFormatter` | S4 | M1 | booking |
+| the session inside another app | `app.BuildSessionAsync`, `app.AddEventOutput`, `services.AddQuickConsole` | H3 | M2 | desktop, web |
+| `-p` lines and scripts with exit codes | `-p`, `--script`, codes 0/1/2/70 | N3, A3, A9 | M3 | booking, web |
+| `-r` into a running app | `app.EnableAttach`, `-r` | R1, R2, R3 | M3 | all |
+| ASP.NET without a second web server | `QuickAttach`, `AddAttach`, `RunOrProcessAsync` | R0, N4, R4 | M4 | web |
+| validation with FluentValidation | `AbstractValidator<T>` | C4 | M5 | all |
+| events | `IEvent`, `IEventCollector`, `IEventHandler<T>` | C6 | M9 | booking, weather |
+| watching events | `-r --watch` | R7 | M9 | all |
+| console comfort | Ctrl+C, colours, history, completion | A2, A4, A6, S5 | M5, M10 | booking |
+| test helper | `QuickConsoleTest.RunAsync` | X1 | M8 | booking |

@@ -2,10 +2,12 @@
 
 Plan for building the framework described in [quickconsole-framework-design.md](quickconsole-framework-design.md).
 
-**Direction** (design, "Direction"): QuickConsole gives text and attach access to CQRS handlers; it does
-not compete as one more mediator. Its own CQRS core is the default, usable alone, and stays small and
-standard: separate command and query dispatch, behaviours and events, nothing more (D1, D18). The booking
-app is only a sample. It runs as a console app of its own or inside any other app, which a terminal in
+**Direction** (design, "Positioning" and "Direction"): the CQRS core makes things easier; the value is in
+the layers above it: structured console tools, automation and CI with `-p`, and inspecting live apps
+with `-r` and `--watch`. Each layer is usable on its own, and all share the same text-into-handlers and
+output components. QuickConsole does not compete as one more mediator: its own CQRS core is the default,
+usable alone, and stays small and standard (separate command and query dispatch, behaviours and events,
+nothing more; D1, D18). The booking app is only a sample. It runs as a console app of its own or inside any other app, which a terminal in
 another window drives with `-r` (the running instance) or `-p` (a new process). ASP.NET is a first-class
 host ([quickconsole-aspnet.md](quickconsole-aspnet.md)). Output stays the handler's C# object until a
 formatter makes text of it: JSON is the built-in standard, and apps inject their own.
@@ -36,7 +38,8 @@ say *when*, each ending in something a user can do that they could not do before
    behaviour where that makes sense.
 2. `dotnet build` has 0 warnings in the touched projects. `dotnet test` is green.
 3. The sample app smoke script (section 8) gives the expected output.
-4. `QuickConsole/README.md` and the design doc are updated if behaviour or public API changed.
+4. `QuickConsole/README.md`, the design doc and the user guide (`docs/user-guide`) are updated if
+   behaviour or public API changed; new public members have XML docs.
 5. One commit (or a small series) with a message that says what and why.
 
 ---
@@ -122,11 +125,11 @@ validation errors (F6, done), and rules on the values are FluentValidation valid
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
-| P3 Quoted values | `"Doe, John"` stays one argument; `\"` inside quotes. | S | N2 | parser tests, including the existing cases. |
+| P3 Quoted values | `"Doe, John"` stays one argument; `\"` inside quotes. | S | – | parser tests, including the existing cases. |
 | P4 Named arguments | `key=value`, mixed after positional ones; unknown or duplicate names fail. An optional middle parameter can be skipped by naming the later ones. | M | P3 | table-driven tests. |
 | P5 Rest parameters | a last `T[]` parameter takes the remaining values. | S | P3 | tests. |
 | P6 Converters | `ICommandArgumentConverter<T>` for types that are not `IParsable<T>`, registered in the app. | S | N2 | tests; registry accepts such parameters. |
-| P7 Descriptions | `[Description]` on records and parameters, or XML doc comments (`<summary>`, `<param>`) when the documentation file is generated; `CommandInfo` lists parameters with type, default, allowed enum values and description. | S | N2 | tests for both sources. |
+| P7 Descriptions | `[Description]` on records and parameters, or XML doc comments (`<summary>`, `<param>`) when the documentation file is generated; `CommandInfo` lists parameters with type, default, allowed enum values and description. | S | – | tests for both sources. |
 
 ### 3.3 app track
 
@@ -240,7 +243,15 @@ depend on sample types. Chart and UI libraries are allowed in samples only.
 The two weather apps share one library of requests and handlers (D1), so the same `Forecast(...)` query
 runs in a text box, a terminal and a web page.
 
+**Target code:** [quickconsole-mvp-samples.md](quickconsole-mvp-samples.md) shows each demo app as it
+looks when the MVP is done: program, handlers, formatter or form, terminal sessions and tests, each part
+tagged with the slices that deliver it. Its last table lists everything the MVP must provide. A sample
+slice is done when its part of that page works as written; a slice that changes a name there updates the
+page.
+
 #### 3.5.1 Booking console
+
+Target code: [MVP samples, section 1](quickconsole-mvp-samples.md#1-booking-console).
 
 **Goal:** the booking console as the example of a polished, app-specific console, and of real write and
 read sides. It is also the regression check (smoke script, section 8).
@@ -257,6 +268,8 @@ read sides. It is also the regression check (smoke script, section 8).
 
 #### 3.5.2 Weather desktop (WinForms)
 
+Target code: [MVP samples, sections 2 and 3](quickconsole-mvp-samples.md#3-weather-desktop-winforms).
+
 **Goal:** the session inside a desktop app. The user types a query in a text box, and the typed result
 (the handler's C# object, not text) is drawn as a chart in another control.
 
@@ -268,6 +281,8 @@ read sides. It is also the regression check (smoke script, section 8).
 | D4 Driven from a terminal | The desktop app turns on attach with `AddReading` allowed. `WeatherDesktop.exe -r "Forecast(Bergen, 5)"` redraws the running app's chart, and `-r "AddReading(...)"` changes the next forecast. | S | D3, R3 | manual check with two windows, written down in the sample README. |
 
 #### 3.5.3 Weather web (ASP.NET)
+
+Target code: [MVP samples, section 4](quickconsole-mvp-samples.md#4-weather-web-aspnet).
 
 **Goal:** QuickConsole added to an ASP.NET app that already has its own DI stack, without replacing any of
 it. The app is questioned from a terminal with `-r` and `-p`, and a chart page uses the same handlers.
@@ -289,16 +304,16 @@ are collected in M11 and can be picked up at any time once their dependencies ar
 | # | Milestone | Direction: at the end you can… | Slices, in order | Check |
 |---|---|---|---|---|
 | M0 | Review fixes (done) | rely on what exists: handler check, case-insensitive names, structs, "did you mean" | F1, F3–F7 | closed 2026-12-13 |
-| M1 | Output as data | get every result as the handler's C# object in any number of outputs, as the JSON standard by default or through the app's own formatter; errors with per-field details | H1 (done), C0 (done), N1, C1, H2, S4 | the booking sample prints its own polished text through its formatter; an app with no output attached prints JSON |
-| M2 | Inside other apps | host the session inside a desktop app and show a typed result as a chart, with one DI setup for every host | H3, D1, D2, D3 | in the weather desktop app, `Forecast(Oslo, 3)` typed in the text box draws temperature, rain and cloud cover |
-| M3 | From another window | run lines and scripts with `-p` and exit codes, and drive any running app (a console app with its prompt open, the weather desktop app) from a second terminal with `-r` | N3, A3, A9, R1, R2, R3, S6, D4 | the booking smoke script runs as a `-p` script in CI; the desktop chart redraws for a line typed in another window |
-| M4 | ASP.NET | add QuickConsole to an existing ASP.NET app's DI stack and question it with `-r` and `-p` without starting a second web server | R0, N4, R4, W1, W2, W3 | the spike's answers are in the ASP.NET doc; in the weather web app, a reading added with `-r` shows on the chart page, and `-p` works with the app down |
+| M1 | Output as data | get every result as the handler's C# object in any number of outputs, as the JSON standard by default or through the app's own formatter; errors with per-field details | H1 (done), C0 (done), N1, C1, H2, S4 | the booking sample prints its own polished text through its formatter; an app with no output attached prints JSON; [MVP samples 1.3–1.4](quickconsole-mvp-samples.md#13-its-own-text) work as written |
+| M2 | Inside other apps | host the session inside a desktop app and show a typed result as a chart, with one DI setup for every host | H3, D1, D2, D3 | in the weather desktop app, `Forecast(Oslo, 3)` typed in the text box draws temperature, rain and cloud cover; [MVP samples 3.1–3.2](quickconsole-mvp-samples.md#31-the-form) work as written |
+| M3 | From another window | run lines and scripts with `-p` and exit codes, and drive any running app (a console app with its prompt open, the weather desktop app) from a second terminal with `-r` | N3, A3, A9, R1, R2, R3, S6, D4 | the booking smoke script runs as a `-p` script in CI; the desktop chart redraws for a line typed in another window; [MVP samples 1.5–1.6 and 3.3](quickconsole-mvp-samples.md#15-from-a-script-in-ci) work as written |
+| M4 | ASP.NET | add QuickConsole to an existing ASP.NET app's DI stack and question it with `-r` and `-p` without starting a second web server | R0, N4, R4, W1, W2, W3 | the spike's answers are in the ASP.NET doc; in the weather web app, a reading added with `-r` shows on the chart page, and `-p` works with the app down; [MVP samples 4](quickconsole-mvp-samples.md#4-weather-web-aspnet) works as written |
 | M5 | A dependable pipeline | trust every request to be validated, logged, cancellable and safe from exceptions, written once | C2, C3, C4, C5, A2, A5 | the booking sample's validators on FluentValidation; Ctrl+C cancels a long command; a log line per request |
 | M6 | Startup configuration | declare startup arguments and options as records, validated before the app starts | N2, P2, P8, P9 | the booking sample starts from `BookingArgs`; bad arguments list every problem with the usage |
 | M7 | Comfortable commands | type quoted, named and rest arguments, read per-command help, be asked for what is missing | P3, P4, P7, A1, A10, P5, P6 | `Help(Name)` shows described parameters; a command with missing arguments prompts for them |
 | M8 | A new app in minutes | start from `dotnet new`, test a command in five lines, read results as plain text without a formatter, install from NuGet | X1, A7, X2, X3, N5, N6, A8, X6, R6 | a fresh template app with one query and one test builds and passes in CI; each of the four packages installs from nuget.org into a fresh project |
-| M9 | Full CQRS sample | see, in the booking sample, a write side with events and a read model kept current by them | C6, S1, S2, R7, S3 | book a room, then `Availability` shows one less, from the read model, and a terminal running `-r --watch` shows the `RoomBooked` event |
-| M10 | Polished booking console | use the booking console as a showcase: Ctrl+C, colours, history and completion, and a walkthrough | A4, A6, S5, S7 | the walkthrough's steps run as written |
+| M9 | Full CQRS sample | see, in the booking sample, a write side with events and a read model kept current by them | C6, S1, S2, R7, S3 | book a room, then `Availability` shows one less, from the read model, and a terminal running `-r --watch` shows the `RoomBooked` event; [MVP samples 1.2 and 1.6](quickconsole-mvp-samples.md#12-a-command-with-an-event) work as written |
+| M10 | Polished booking console | use the booking console as a showcase: Ctrl+C, colours, history and completion, and a walkthrough | A4, A6, S5, S7 | the walkthrough's steps run as written, and every row of the [MVP table](quickconsole-mvp-samples.md#5-what-the-mvp-must-provide) is done |
 | M11 | Optional polish | – | C7, X5, X7, H5 | per slice |
 
 Why this order: the four directions come first. M1 fixes the public shape of output (objects, JSON,

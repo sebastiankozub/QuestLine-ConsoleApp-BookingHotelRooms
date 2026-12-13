@@ -5,6 +5,10 @@ and what is left to the application. The whole framework is described in
 [quickconsole-framework-design.md](quickconsole-framework-design.md); the slices named here are in
 [quickconsole-implementation-plan.md](quickconsole-implementation-plan.md).
 
+The core is not where QuickConsole competes: it gives every operation one shape, and the value is in the
+layers above it (design, "Positioning"). It stays small and standard: separate command and query
+dispatch, behaviours and events, nothing more (D18).
+
 State as of December 2026.
 
 ---
@@ -58,8 +62,11 @@ caller would need a follow-up query just to learn the id.
 
 ### 2.2 Dispatcher
 
-* `SendAsync<TResponse>(IRequest<TResponse>)` for typed callers, and `SendAsync(object)` for the console,
-  which learns the request type only at run time.
+* `ICommandDispatcher.SendAsync` and `IQueryDispatcher.QueryAsync` for application code, so the
+  command/query split shows in its dependencies (C0).
+* `IDispatcher.SendAsync<TResponse>(IRequest<TResponse>)` for generic typed callers, and
+  `SendAsync(object)` for the session, which learns the request type only at run time. All three
+  contracts are one instance.
 * The handler is resolved from a new DI scope per request, so scoped services behave as in a web request.
 * Handlers are registered by scanning the assemblies the app passes in. Two handlers for one request
   fail at startup.
@@ -180,6 +187,7 @@ The sample keeps `Save()` by default. As an example of an app-level behaviour, i
 
 ## 6. Order
 
-C1 (error details) comes first, with the output work in plan milestone M1; C2–C5 (pipeline) are
-milestone M5; C6 (events) and the sample slices S1–S3 are milestone M9. After C6 every row in section 1.1
+C0 (command and query dispatch) is done. C1 (error details) comes next, with the output work in plan
+milestone M1; C2–C5 (pipeline) are milestone M5; C6 (events), the sample slices S1–S3 and watching events
+from a terminal (R7) are milestone M9. After C6 every row in section 1.1
 is ✅.

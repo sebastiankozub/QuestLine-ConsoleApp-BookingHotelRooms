@@ -1,6 +1,10 @@
 # QuickConsole
 
-QuickConsole is a small framework for triggering CQRS handlers with text commands. It reads the startup
+QuickConsole gives text and attach access to CQRS handlers: the CQRS core underneath only makes things
+easier, and the value is in the layers above it (structured console tools, automation with `-p`,
+inspecting live apps with `-r`; see the design's
+[positioning](../docs/quickconsole-framework-design.md#positioning-where-the-value-is)). Today it is a
+small framework for triggering CQRS handlers with text commands. It reads the startup
 arguments and the command lines, turns `ListOrders(C42)` into a request object, handles `Help` and
 `Exit`, and sends the request through the dispatcher. **The application decides what the user sees:**
 today it displays each outcome in one class called the shell.
@@ -177,10 +181,18 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 | Line parser `Name(a, b)` | ✅ positional arguments only; no quoted values |
 | Command registry, argument binder, aliases | ✅ works |
 | Requests, handlers, dispatcher, validators | ✅ works; a command without a handler stops `RunAsync` at startup |
+| Command and query dispatch | ✅ `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher`, one instance |
+| API docs | ✅ XML docs on every public member, generated with the build |
 | Pipeline behaviours, logging | ❌ not started |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
+
+* Application code can depend on `ICommandDispatcher` (`SendAsync`) and `IQueryDispatcher` (`QueryAsync`)
+  instead of `IDispatcher`, which stays for generic callers such as the session. All three are one
+  instance with one pipeline.
+* Access is the narrowest that works: the dispatcher class is internal (depend on the interfaces), and
+  `Result` can only be subclassed by `Result<T>`. Every public member has XML docs.
 
 * The app now has one presentation class (`IConsoleShell`) that displays the outcome (it called `Send` itself
   until the session took that over, see below).
@@ -216,15 +228,18 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 
 ## 4. What comes next
 
-See [the implementation plan](../docs/quickconsole-implementation-plan.md), milestone by milestone:
+See [the implementation plan](../docs/quickconsole-implementation-plan.md), milestone by milestone. Each
+of the first four ends in a sample you can run:
 
-1. **Output as data:** results reach any number of outputs as C# objects; JSON is the built-in default and
-   apps inject their own formatters. `IConsoleShell` is replaced by them.
-2. **Inside other apps:** the session hosted in another app, such as a WinForms form.
-3. **From another window:** `app -p "line"` and scripts with exit codes, and `app -r "line"` to drive a
-   running app from a second terminal.
-4. **ASP.NET:** QuickConsole next to an ASP.NET app's own pipeline, questioned with `-r` and `-p`
-   ([investigation](../docs/quickconsole-aspnet.md)).
-5. Then the cqrs pipeline behaviours (validation on FluentValidation with a detail per field, logging,
-   cancellation), startup configuration, richer command parameters, and a quick start with a template and
-   NuGet packages.
+1. **Output as data (M1):** results reach any number of outputs as C# objects; JSON is the built-in
+   default and apps inject their own formatters (`IConsoleShell` is replaced by them). The booking console
+   gets polished output, and the projects are renamed to the `Quick.*` packages.
+2. **Inside other apps (M2):** the session hosted in another app; the weather WinForms sample draws a
+   typed query result as a chart.
+3. **From another window (M3):** `app -p "line"` and scripts with exit codes, and `app -r "line"` to drive
+   a running app from a second terminal.
+4. **ASP.NET (M4):** the `Quick.Asp` package added to an existing DI stack, questioned with `-r` and `-p`;
+   the weather web sample with a chart page.
+5. Then the pipeline behaviours (M5), startup configuration in `Quick.App` (M6), richer command parameters
+   (M7), NuGet packages and a template (M8), events with `-r --watch` (M9), and a polished booking console
+   (M10).
