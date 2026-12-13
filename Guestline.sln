@@ -43,6 +43,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuickConsole.Abstractions",
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuickConsole.AbstractionsTest", "QuickConsole.AbstractionsTest\QuickConsole.AbstractionsTest.csproj", "{1AA0CB13-9E81-4722-99F7-5E16AA44E686}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "QuickConsole.Cqrs", "QuickConsole.Cqrs\QuickConsole.Cqrs.csproj", "{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -185,6 +187,18 @@ Global
 		{1AA0CB13-9E81-4722-99F7-5E16AA44E686}.Release|x64.Build.0 = Release|Any CPU
 		{1AA0CB13-9E81-4722-99F7-5E16AA44E686}.Release|x86.ActiveCfg = Release|Any CPU
 		{1AA0CB13-9E81-4722-99F7-5E16AA44E686}.Release|x86.Build.0 = Release|Any CPU
+		{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}.Debug|x64.Build.0 = Debug|Any CPU
+		{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}.Debug|x86.Build.0 = Debug|Any CPU
+		{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}.Release|x64.ActiveCfg = Release|Any CPU
+		{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}.Release|x64.Build.0 = Release|Any CPU
+		{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}.Release|x86.ActiveCfg = Release|Any CPU
+		{33DE3A77-11E1-4F0C-9A37-FAD7278C830B}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

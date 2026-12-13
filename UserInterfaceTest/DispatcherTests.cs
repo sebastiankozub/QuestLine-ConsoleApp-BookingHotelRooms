@@ -1,0 +1,103 @@
+using Microsoft.Extensions.DependencyInjection;
+using QuickConsole.Abstractions;
+using QuickConsole.Commands;
+using QuickConsole.Cqrs;
+
+namespace UserInterfaceTest;
+
+public class DispatcherTests
+{
+    public record Ping(int Value) : IQuery<Guid>;
+
+    public sealed class ScopeMarker
+    {
+        public Guid Id { get; } = Guid.NewGuid();
+    }
+
+    public class PingHandler(ScopeMarker marker) : IQueryHandler<Ping, Guid>
+    {
+        public Task<Result<Guid>> HandleAsync(Ping query, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(Result.Success(marker.Id));
+        }
+    }
+
+    public class PositivePing : IValidator<Ping>
+    {
+        public Result Validate(Ping request) =>
+            request.Value > 0 ? Result.Success() : Error.Validation("Value must be positive.");
+    }
+
+    private static ServiceProvider Build() => new ServiceCollection()
+        .AddSingleton<IDispatcher, Dispatcher>()
+        .AddScoped<ScopeMarker>()
+        .AddTransient<IRequestHandler<Ping, Guid>, PingHandler>()
+        .AddTransient<IValidator<Ping>, PositivePing>()
+        .BuildServiceProvider();
+
+    [Test]
+    public async Task EachRequest_GetsItsOwnScope()
+    {
+        using var services = Build();
+        var dispatcher = services.GetRequiredService<IDispatcher>();
+
+        var first = await dispatcher.SendAsync(new Ping(1));
+        var second = await dispatcher.SendAsync(new Ping(1));
+
+        Assert.That(first.Value, Is.Not.EqualTo(second.Value));
+    }
+
+    [Test]
+    public async Task FailedValidation_IsReturned()
+    {
+        using var services = Build();
+
+        var result = await services.GetRequiredService<IDispatcher>().SendAsync(new Ping(0));
+
+        Assert.That(result.Error, Is.EqualTo(Error.Validation("Value must be positive.")));
+    }
+
+    [Test]
+    public void Cancellation_IsNotTurnedIntoAFailure()
+    {
+        using var services = Build();
+        var dispatcher = services.GetRequiredService<IDispatcher>();
+
+        Assert.ThrowsAsync<OperationCanceledException>(
+            () => dispatcher.SendAsync(new Ping(1), new CancellationToken(canceled: true)));
+    }
+
+    // ---- registry --------------------------------------------------------------
+
+    public record ListRoomsQuery : IQuery<int>;
+    [ConsoleCommand("ListRooms")]
+    public record OtherListQuery : IQuery<int>;
+    public record Unbindable(object Value) : ICommand;
+
+    [Test]
+    public void CommandName_DropsTheQuerySuffix()
+    {
+        Assert.That(new CommandRegistry([typeof(ListRoomsQuery)]).Names, Is.EqualTo(new[] { "ListRooms" }));
+    }
+
+    [Test]
+    public void DuplicateNames_FailAtStartup()
+    {
+        Assert.Throws<InvalidOperationException>(() => _ = new CommandRegistry([typeof(ListRoomsQuery), typeof(OtherListQuery)]));
+    }
+
+    [Test]
+    public void AliasForUnknownCommand_FailsAtStartup()
+    {
+        var aliases = new Dictionary<string, string> { ["Nope"] = "N" };
+
+        Assert.Throws<InvalidOperationException>(() => _ = new CommandRegistry([typeof(ListRoomsQuery)], aliases));
+    }
+
+    [Test]
+    public void ParameterThatCannotBeParsed_FailsAtStartup()
+    {
+        Assert.Throws<InvalidOperationException>(() => _ = new CommandRegistry([typeof(Unbindable)]));
+    }
+}

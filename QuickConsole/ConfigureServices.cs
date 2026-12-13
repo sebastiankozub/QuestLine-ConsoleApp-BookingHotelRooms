@@ -3,11 +3,13 @@ using Microsoft.Extensions.Configuration;
 
 using QuickConsole.Configuration;
 using QuickConsole.Core;
-using QuickConsole.Handler;
+using QuickConsole.Commands;
+using QuickConsole.Cqrs;
 using QuickConsole.Options;
 using QuickConsole.RunCommand;
 using System;
-using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Options;
+using System.Reflection;
 
 namespace QuickConsole;
 
@@ -54,37 +56,25 @@ public static class ConfigureServices
         return services;
     }
 
-    public static IServiceCollection AddQuickHandlers(this IServiceCollection services)
+    /// <summary>
+    /// Turns the requests found in <paramref name="assemblies"/> into console commands and registers
+    /// their handlers, validators and result formatters.
+    /// </summary>
+    public static IServiceCollection AddQuickHandlers(this IServiceCollection services, params Assembly[] assemblies)
     {
+        services.AddQuickCqrs(assemblies);
         services.AddSingleton<ConsoleAppInterface>();
 
-        // COMMAND HANDLERS
-        var type = typeof(IHandler);
+        var types = assemblies.Distinct().SelectMany(a => a.GetTypes()).ToArray();
 
-        var handlers = AppDomain.CurrentDomain.GetAssemblies()
-            .SelectMany(s => s.GetTypes())
-            .Where(x => !x.IsAbstract && x.IsClass && (x.GetInterface(nameof(IHandler)) == typeof(IHandler)));
+        foreach (var type in types.Where(t => t is { IsClass: true, IsAbstract: false, ContainsGenericParameters: false }))
+        {
+            foreach (var contract in type.GetInterfaces()
+                         .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IResultFormatter<,>)))
+                services.AddTransient(contract, type);
+        }
 
-        //.Where(p => type.IsAssignableFrom(p)); // take also interface
-        foreach (var handler in handlers)       
-            services.Add(new ServiceDescriptor(typeof(IHandler), handler.Name, handler, ServiceLifetime.Transient));        
-
-        services
-            .AddTransient<Dictionary<string, string>>(sp => {
-                var defautCommandNames = new Dictionary<string, string>();
-                foreach (var handler in handlers)
-                {
-                    var h = sp.GetKeyedService<IHandler>(handler.Name);
-                    var defautCommandName = h?.DefaultHandlerName;
-
-                    if (defautCommandName is not null && h is not null)
-                    {
-                        var typeName = h.GetType().Name;
-                        defautCommandNames.Add(defautCommandName, typeName);
-                    }
-                }
-                return defautCommandNames;
-            });
+        services.AddSingleton(sp => new CommandRegistry(types, sp.GetService<IOptions<CommandAliasOptions>>()?.Value.Aliases));
 
         return services;
     }
@@ -119,6 +109,17 @@ public static class ConfigureServices
             .Bind(configuration.GetSection(UserInterfaceCommandsOptions.CommandsSegmentName))
             .ValidateDataAnnotations()
             .ValidateOnStart();
+
+        // every other entry of the same section is "command name": "alias"
+        services.Configure<CommandAliasOptions>(options =>
+        {
+            foreach (var entry in configuration.GetSection(UserInterfaceCommandsOptions.CommandsSegmentName).GetChildren())
+            {
+                var builtIn = entry.Key is nameof(UserInterfaceCommandsOptions.Help) or nameof(UserInterfaceCommandsOptions.Exit);
+                if (!builtIn && !string.IsNullOrWhiteSpace(entry.Value))
+                    options.Aliases[entry.Key] = entry.Value;
+            }
+        });
 
         return services;
     }

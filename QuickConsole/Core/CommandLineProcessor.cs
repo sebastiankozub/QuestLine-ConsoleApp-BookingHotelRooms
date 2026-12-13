@@ -1,150 +1,79 @@
-using QuickConsole.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using System.Text;
-using QuickConsole.Handler;
-using QuickConsole;
-using QuickConsole.Options;
 using Microsoft.Extensions.Options;
+using QuickConsole.Abstractions;
+using QuickConsole.Commands;
+using QuickConsole.Options;
 
 namespace QuickConsole.Core;
 
 internal class CommandLineProcessor
 {
     private readonly ILineCommandParser _parser;
-    //private readonly Dictionary<string, IHandler> _handlers;
-    private readonly Dictionary<string, string> _newHandlerDefaultNames;
+    private readonly CommandRegistry _registry;
 
     private readonly string _helpCommand;
     private readonly string _exitCommand;
-
-    private readonly UserInterfaceCommandsOptions _uiCommandsOptions;
 
     private readonly Action<int>? _closeApplicationAction;
 
     private readonly IServiceProvider _serviceProvider;
 
     public CommandLineProcessor(ILineCommandParser parser,
-        Dictionary<string, string> newHandlerDefaultNames,
+        CommandRegistry registry,
         IOptions<UserInterfaceCommandsOptions> userInterfaceCommandsOptions, Action<int>? closeApplicationAction, IServiceProvider serviceProvider)
     {
         _serviceProvider = serviceProvider;
 
         _parser = parser;
-        _newHandlerDefaultNames = newHandlerDefaultNames;
-        _uiCommandsOptions = userInterfaceCommandsOptions.Value;
+        _registry = registry;
 
-        _helpCommand = _uiCommandsOptions.Help ?? nameof(UserInterfaceCommandsOptions.Help);
-        _exitCommand = _uiCommandsOptions.Exit ?? nameof(UserInterfaceCommandsOptions.Exit);
+        _helpCommand = userInterfaceCommandsOptions.Value.Help ?? nameof(UserInterfaceCommandsOptions.Help);
+        _exitCommand = userInterfaceCommandsOptions.Value.Exit ?? nameof(UserInterfaceCommandsOptions.Exit);
 
         _closeApplicationAction = closeApplicationAction;
     }
 
-    public async Task<CommandLineProcessorResult> ProcessCommandAsync(string commandLine)  
+    public async Task<CommandLineProcessorResult> ProcessCommandAsync(string commandLine)
     {
         var (givenCommand, givenParameters) = _parser.Parse(commandLine);
 
         if (string.IsNullOrEmpty(commandLine))
-            return new ExitCommandLineProcessorResult(givenCommand, _closeApplicationAction); 
+            return new ExitCommandLineProcessorResult(givenCommand, _closeApplicationAction);
 
         // LineCommandParser signals a malformed line with an empty command name
         if (string.IsNullOrEmpty(givenCommand))
             return new InvalidFormatCommandLineProcessorResult(_helpCommand);
 
         if (givenCommand == _helpCommand)
-            return new HelpCommandLineProcessorResult(_newHandlerDefaultNames.Keys);
-        
-        if (givenCommand == _exitCommand)        
+            return new HelpCommandLineProcessorResult(_registry.Names);
+
+        if (givenCommand == _exitCommand)
             return new ExitCommandLineProcessorResult(givenCommand, _closeApplicationAction);
 
-        if (IsAlias(givenCommand, out var commandFromAlias) && commandFromAlias is not null)
-            givenCommand = commandFromAlias;
-
-        if (!_newHandlerDefaultNames.TryGetValue(givenCommand, out var defaultHandlerName))  // TODO replace with alias resolver
+        var command = _registry.Find(givenCommand);
+        if (command is null)
             return new NotResolvedCommandLineProcessorResult(commandLine);
 
-        using var scope = _serviceProvider.CreateScope();
+        var result = await ExecuteAsync(command, givenParameters);
 
-        var handler = scope.ServiceProvider.GetKeyedService<IHandler>(defaultHandlerName);
-
-        if (handler != null)
-        {
-            var handlerResult = await handler.HandleAsync(givenParameters);
-
-            if (handlerResult is FailureHandlerResult failureHandlerResult)
-            {
-                return new CommandLineProcessorResult
-                {
-                    Message = failureHandlerResult.Message,
-                    Success = false,
-                    Error = failureHandlerResult.Error,
-                    ExceptionMessage = failureHandlerResult.Error.ToString(),
-                    PostProcess = null
-                };
-            }
-
-            if (handlerResult is CommandHandlerResult commandHandlerResult)
-            {
-                var result = commandHandlerResult.ResultData;
-
-
-                return new CommandLineProcessorResult
-                {
-                    Message = handlerResult.Message,
-                    Success = handlerResult.Success,
-                    Result = commandHandlerResult.ResultData,
-                    PostProcess = null
-                };
-            }
-
-            if (handlerResult is QueryHandlerResult queryHandlerResult)
-            {
-                var stringTable = queryHandlerResult.ResultData;
-                var sb = new StringBuilder();
-
-                foreach (var line in stringTable)
-                    sb.AppendLine(line);                
-
-                return new CommandLineProcessorResult
-                {
-                    Message = handlerResult.Message,
-                    Success = handlerResult.Success,
-                    Result = sb.ToString(),
-                    PostProcess = null
-                };
-            }
-
-            // any other IHandlerResult implementation - the handler was found, so do not report "not found"
-            return new CommandLineProcessorResult
-            {
-                Message = handlerResult.Message,
-                Success = handlerResult.Success,
-                PostProcess = null
-            };
-        }
-
-        return new NotResolvedCommandLineProcessorResult(commandLine);        
+        return result.IsSuccess
+            ? new CommandLineProcessorResult { Success = true, Result = result.Value }
+            : new CommandLineProcessorResult { Success = false, Error = result.Error, ExceptionMessage = result.Error.ToString() };
     }
-    
-    private bool IsAlias(string alias, out string? defaultCommand)   
-    // TODO refactor to use CommandLineAliasResolver - given command or alias Resolve return default command string
+
+    private async Task<Result<string>> ExecuteAsync(CommandDescriptor command, string[] parameters)
     {
-        var aliasFound = false;
-        defaultCommand = null;
-
-        if (_uiCommandsOptions.Search == alias)  // add aliases to config as a json dictionary to foreach them
+        try
         {
-            defaultCommand = "Search";
-            aliasFound = true;
-        }
+            var request = ArgumentBinder.Bind(command, parameters);
 
-        if (_uiCommandsOptions.Availability == alias)
+            return request.IsFailure
+                ? Result.Failure<string>(request.Error)
+                : await command.Executor.ExecuteAsync(request.Value, _serviceProvider, CancellationToken.None);
+        }
+        catch (Exception ex)
         {
-            defaultCommand = "Availability";
-            aliasFound = true;
+            // binding and formatting run outside the dispatcher's own exception handling
+            return Error.Unexpected(ex.Message);
         }
-
-        return aliasFound;
     }
 }
-
-

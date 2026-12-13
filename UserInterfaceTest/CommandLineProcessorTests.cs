@@ -1,7 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using QuickConsole.Core;
-using QuickConsole.Handler;
+using QuickConsole.Commands;
+using QuickConsole.Cqrs;
+using QuickConsole;
 using QuickConsole.Abstractions;
 using QuickConsole.Options;
 
@@ -19,33 +21,24 @@ public class CommandLineProcessorTests
         _exitCode = null;
 
         _serviceProvider = new ServiceCollection()
-            .AddKeyedTransient<IHandler, EchoQueryHandler>(nameof(EchoQueryHandler))
-            .AddKeyedTransient<IHandler, ThrowingCommandHandler>(nameof(ThrowingCommandHandler))
-            .AddKeyedTransient<IHandler, CustomResultHandler>(nameof(CustomResultHandler))
-            .AddKeyedTransient<IHandler, FailingQueryHandler>(nameof(FailingQueryHandler))
-            .AddKeyedTransient<IHandler, SearchLikeHandler>(nameof(SearchLikeHandler))
+            .AddSingleton<IDispatcher, Dispatcher>()
+            .AddTransient<IRequestHandler<EchoQuery, string[]>, EchoQueryHandler>()
+            .AddTransient<IRequestHandler<BoomCommand, int>, BoomCommandHandler>()
+            .AddTransient<IRequestHandler<DoneCommand, Unit>, DoneCommandHandler>()
+            .AddTransient<IRequestHandler<FailQuery, bool>, FailQueryHandler>()
+            .AddTransient<IRequestHandler<BadFormatQuery, int>, BadFormatQueryHandler>()
+            .AddTransient<IResultFormatter<BadFormatQuery, int>, ThrowingFormatter>()
             .BuildServiceProvider();
 
-        var handlerNames = new Dictionary<string, string>
-        {
-            ["Echo"] = nameof(EchoQueryHandler),
-            ["Boom"] = nameof(ThrowingCommandHandler),
-            ["Custom"] = nameof(CustomResultHandler),
-            ["Fail"] = nameof(FailingQueryHandler),
-            ["Search"] = nameof(SearchLikeHandler),
-        };
+        var registry = new CommandRegistry(
+            [typeof(EchoQuery), typeof(BoomCommand), typeof(DoneCommand), typeof(FailQuery), typeof(BadFormatQuery), typeof(NoHandlerQuery)],
+            new Dictionary<string, string> { ["Echo"] = "Say" });
 
-        var options = Options.Create(new UserInterfaceCommandsOptions
-        {
-            Help = "Help",
-            Exit = "Exit",
-            Search = "Srch",
-            Availability = "Availability",
-        });
+        var options = Options.Create(new UserInterfaceCommandsOptions { Help = "Help", Exit = "Exit" });
 
         _processor = new CommandLineProcessor(
             new LineCommandParser(),
-            handlerNames,
+            registry,
             options,
             code => _exitCode = code,
             _serviceProvider);
@@ -91,8 +84,7 @@ public class CommandLineProcessorTests
         {
             Assert.That(result, Is.Not.InstanceOf<NotResolvedCommandLineProcessorResult>());
             Assert.That(result.Success, Is.False);
-            Assert.That(result.Error?.Code, Is.EqualTo(Error.UnexpectedCode));
-            Assert.That(result.Error?.Message, Is.EqualTo(ThrowingCommandHandler.ErrorMessage));
+            Assert.That(result.Error, Is.EqualTo(Error.Unexpected(BoomCommandHandler.ErrorMessage)));
         });
     }
 
@@ -104,58 +96,83 @@ public class CommandLineProcessorTests
         Assert.Multiple(() =>
         {
             Assert.That(result.Success, Is.False);
-            Assert.That(result.Error, Is.EqualTo(Error.Validation(FailingQueryHandler.ErrorMessage)));
-            Assert.That(result.ExceptionMessage, Is.EqualTo("[Validation] " + FailingQueryHandler.ErrorMessage));
+            Assert.That(result.Error, Is.EqualTo(Error.Validation(FailQueryHandler.ErrorMessage)));
+            Assert.That(result.ExceptionMessage, Is.EqualTo("[Validation] " + FailQueryHandler.ErrorMessage));
         });
     }
 
-    [Test]
-    public async Task Alias_IsResolvedToTheHandlerCommand()
+    [TestCase("Say(x)")]
+    [TestCase("Repeat(x)")]
+    public async Task Alias_FromConfigurationOrAttribute_RunsTheCommand(string line)
     {
-        var result = await _processor.ProcessCommandAsync("Srch(x)");
+        var result = await _processor.ProcessCommandAsync(line);
+
+        Assert.That(result.Result, Is.EqualTo("x" + Environment.NewLine));
+    }
+
+    [Test]
+    public async Task StringCollection_IsPrintedOnePerLine()
+    {
+        var result = await _processor.ProcessCommandAsync("Echo(a)");
 
         Assert.Multiple(() =>
         {
             Assert.That(result.Success, Is.True);
-            Assert.That(result.Result, Is.EqualTo("x" + Environment.NewLine));
+            Assert.That(result.Result, Is.EqualTo("a" + Environment.NewLine));
         });
     }
 
     [Test]
-    public async Task QueryHandler_ReturnsResultLines()
+    public async Task CommandWithoutValue_PrintsOk()
     {
-        var result = await _processor.ProcessCommandAsync("Echo(a, b)");
+        var result = await _processor.ProcessCommandAsync("Done()");
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(result.Success, Is.True);
-            Assert.That(result.Result, Is.EqualTo("a" + Environment.NewLine + "b" + Environment.NewLine));
-        });
+        Assert.That(result.Result, Is.EqualTo("OK"));
     }
 
     [Test]
-    public async Task HandlerWithCustomResultType_IsNotReportedAsNotFound()
+    public async Task RegisteredSuccessMessage_IsPrintedInsteadOfOk()
     {
-        var result = await _processor.ProcessCommandAsync("Custom()");
+        using var services = new ServiceCollection()
+            .AddSingleton<IDispatcher, Dispatcher>()
+            .AddTransient<IRequestHandler<DoneCommand, Unit>, DoneCommandHandler>()
+            .AddSuccessMessage<DoneCommand>("All done")
+            .BuildServiceProvider();
+
+        var processor = new CommandLineProcessor(new LineCommandParser(), new CommandRegistry([typeof(DoneCommand)]),
+            Options.Create(new UserInterfaceCommandsOptions { Help = "Help", Exit = "Exit" }), null, services);
+
+        var result = await processor.ProcessCommandAsync("Done()");
+
+        Assert.That(result.Result, Is.EqualTo("All done"));
+    }
+
+    [Test]
+    public async Task FormatterThrows_IsReportedAsUnexpectedFailure()
+    {
+        var result = await _processor.ProcessCommandAsync("BadFormat()");
+
+        Assert.That(result.Error?.Code, Is.EqualTo(Error.UnexpectedCode));
+    }
+
+    [Test]
+    public async Task MissingHandler_IsReportedAsFailure_NotAsUnknownCommand()
+    {
+        var result = await _processor.ProcessCommandAsync("NoHandler()");
 
         Assert.Multiple(() =>
         {
             Assert.That(result, Is.Not.InstanceOf<NotResolvedCommandLineProcessorResult>());
-            Assert.That(result.Success, Is.True);
-            Assert.That(result.Message, Is.EqualTo(CustomResultHandler.ResultMessage));
+            Assert.That(result.Error?.Message, Does.Contain(nameof(NoHandlerQuery)));
         });
     }
 
     [Test]
-    public async Task Help_ListsNewModelHandlers()
+    public async Task Help_ListsRegisteredCommands()
     {
         var result = await _processor.ProcessCommandAsync("Help()");
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(result.Success, Is.True);
-            Assert.That(result.Result, Does.Contain("Echo()").And.Contain("Boom()").And.Contain("Custom()"));
-        });
+        Assert.That(result.Result, Does.Contain("Echo()").And.Contain("Boom()").And.Contain("Done()"));
     }
 
     [Test]
@@ -171,76 +188,50 @@ public class CommandLineProcessorTests
         });
     }
 
-    public class EchoQueryHandler() : QueryHandler<string[]>("Echo")
+    [ConsoleCommand(Aliases = ["Repeat"])]
+    public record EchoQuery(string Value) : IQuery<string[]>;
+    public record BoomCommand(int Value) : ICommand<int>;
+    public record DoneCommand : ICommand;
+    public record FailQuery : IQuery<bool>;
+    public record BadFormatQuery : IQuery<int>;
+    public record NoHandlerQuery : IQuery<int>;
+
+    public class EchoQueryHandler : IQueryHandler<EchoQuery, string[]>
     {
-        public override IHandlerResult BuildResultFrom(string[] internalHandlerResult)
-            => new QueryHandlerResult { ResultData = internalHandlerResult };
-
-        protected override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] parameters)
-            => Task.FromResult(Result.Success(new Dictionary<string, IEnumerable<object>> { ["values"] = parameters }));
-
-        protected override Task<Result<string[]>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
-            => Task.FromResult(Result.Success(parametersDictionary["values"].Cast<string>().ToArray()));
+        public Task<Result<string[]>> HandleAsync(EchoQuery query, CancellationToken cancellationToken = default)
+            => Task.FromResult(Result.Success<string[]>([query.Value]));
     }
 
-    public class ThrowingCommandHandler() : CommandHandler<int>("Boom")
+    public class BoomCommandHandler : ICommandHandler<BoomCommand, int>
     {
         public const string ErrorMessage = "Something went wrong inside the handler";
 
-        public override CommandHandlerResult BuildResultFrom(int internalHandlerResult)
-            => new() { ResultData = internalHandlerResult.ToString() };
-
-        protected override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] parameters)
-            => Task.FromResult(Result.Success(new Dictionary<string, IEnumerable<object>>()));
-
-        protected override Task<Result<int>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
+        public Task<Result<int>> HandleAsync(BoomCommand command, CancellationToken cancellationToken = default)
             => throw new InvalidOperationException(ErrorMessage);
     }
 
-    public class CustomResultHandler() : QueryHandler<bool>("Custom")
+    public class DoneCommandHandler : ICommandHandler<DoneCommand>
     {
-        public const string ResultMessage = "custom result";
-
-        public override IHandlerResult BuildResultFrom(bool internalHandlerResult)
-            => new CustomResult { Success = internalHandlerResult, Message = ResultMessage };
-
-        protected override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] parameters)
-            => Task.FromResult(Result.Success(new Dictionary<string, IEnumerable<object>>()));
-
-        protected override Task<Result<bool>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
-            => Task.FromResult(Result.Success(true));
-
-        private class CustomResult : IHandlerResult
-        {
-            public bool Success { get; set; }
-            public string? Message { get; set; }
-            public Action? PostResultAction { get; set; }
-        }
+        public Task<Result<Unit>> HandleAsync(DoneCommand command, CancellationToken cancellationToken = default)
+            => Task.FromResult(Result.Success(Unit.Value));
     }
 
-    public class FailingQueryHandler() : QueryHandler<bool>("Fail")
+    public class FailQueryHandler : IQueryHandler<FailQuery, bool>
     {
         public const string ErrorMessage = "Input rejected";
 
-        public override IHandlerResult BuildResultFrom(bool internalHandlerResult)
-            => new QueryHandlerResult { ResultData = [] };
-
-        protected override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] parameters)
-            => Task.FromResult(Result.Failure<Dictionary<string, IEnumerable<object>>>(Error.Validation(ErrorMessage)));
-
-        protected override Task<Result<bool>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
-            => Task.FromResult(Result.Success(true));
+        public Task<Result<bool>> HandleAsync(FailQuery query, CancellationToken cancellationToken = default)
+            => Task.FromResult(Result.Failure<bool>(Error.Validation(ErrorMessage)));
     }
 
-    public class SearchLikeHandler() : QueryHandler<string[]>("Search")
+    public class BadFormatQueryHandler : IQueryHandler<BadFormatQuery, int>
     {
-        public override IHandlerResult BuildResultFrom(string[] internalHandlerResult)
-            => new QueryHandlerResult { ResultData = internalHandlerResult };
+        public Task<Result<int>> HandleAsync(BadFormatQuery query, CancellationToken cancellationToken = default)
+            => Task.FromResult(Result.Success(1));
+    }
 
-        protected override Task<Result<Dictionary<string, IEnumerable<object>>>> BuildParametersForHandleInternal(string[] parameters)
-            => Task.FromResult(Result.Success(new Dictionary<string, IEnumerable<object>> { ["values"] = parameters }));
-
-        protected override Task<Result<string[]>> HandleInternalAsync(Dictionary<string, IEnumerable<object>> parametersDictionary)
-            => Task.FromResult(Result.Success(parametersDictionary["values"].Cast<string>().ToArray()));
+    public class ThrowingFormatter : IResultFormatter<BadFormatQuery, int>
+    {
+        public string Format(BadFormatQuery query, int response) => throw new InvalidOperationException("broken formatter");
     }
 }

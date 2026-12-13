@@ -190,23 +190,23 @@ handler.
 
 ## 5. Tracking checklist
 
-- [ ] M0 merge `result-type` into `master`
-- [ ] M1.1 contracts
-- [ ] M1.2 dispatcher
-- [ ] M1.3 command registry
-- [ ] M1.4 bridge
-- [ ] M1.5 alias resolution
-- [ ] M2.1 argument binder
-- [ ] M2.2 converters and `DateRange`
+- [x] M0 merge `result-type` into `master`
+- [ ] M1.1 contracts (done except the extra error codes)
+- [x] M1.2 dispatcher
+- [x] M1.3 command registry
+- [x] M1.4 bridge (not needed: all handlers moved in one step)
+- [x] M1.5 alias resolution
+- [x] M2.1 argument binder
+- [x] M2.2 converters and `DateRange`
 - [ ] M2.3 parser upgrade
-- [ ] M2.4 formatting
+- [ ] M2.4 formatting (`IResultFormatter` and plain defaults done; table layout open)
 - [ ] M2.5 help
-- [ ] M2.6 migrate booking queries
-- [ ] M2.7 remove old base classes
+- [x] M2.6 migrate booking queries
+- [x] M2.7 remove old base classes
 - [ ] M3.1 behaviour infrastructure
 - [ ] M3.2 exception behaviour
 - [ ] M3.3 logging behaviour
-- [ ] M3.4 validation behaviour
+- [ ] M3.4 validation behaviour (the dispatcher already runs `IValidator<T>`; DataAnnotations open)
 - [ ] M3.5 timing (optional)
 - [ ] M4.1 `IConsoleIO`
 - [ ] M4.2 Generic Host
