@@ -126,6 +126,9 @@ public record SaveCommand : ICommand;       // success or failure, no value
 
 ### 3.3 The app's shell
 
+Small apps use the built-in default shell (6.7) and write no shell at all. An app that wants its own
+presentation implements `IConsoleShell`:
+
 ```csharp
 public async Task<Result> ExecuteAsync(string line, object request, CancellationToken ct)
 {
@@ -216,18 +219,22 @@ handlers have no `try/catch` unless they translate one specific exception into a
 
 `ConsoleCommands` turns `Name(a, b, c)` into a request record.
 
-* **Registry:** built once from types. The name is the type name without `Query`/`Command`, or
-  `[ConsoleCommand("Name")]`; aliases come from the attribute and from the app. Clashes fail at startup.
+* **Registry:** built once from public request types, classes or structs. The name is the type name
+  without `Query`/`Command`, or `[ConsoleCommand("Name")]`; aliases come from the attribute and from the
+  app. Names and aliases match ignoring case. Clashes, and commands without a handler, fail at startup.
 * **Binding:** positional, to the record's constructor; `IParsable<T>`, enums, nullable and optional
   parameters.
 * **To come:**
   * quoted values with commas: `AddGuest("Doe, John", 2)`;
-  * named arguments: `Search(hotelId=H1, days=30, roomType=SGL)`;
+  * named arguments: `Search(hotelId=H1, days=30, roomType=SGL)`, which also skip optional ones;
   * rest parameters (`params string[] Tags`);
   * `ICommandArgumentConverter<T>` for types that are not `IParsable<T>`;
-  * `[Description]` on the record and its parameters, exposed through `CommandInfo` for help.
+  * `[Description]` or XML doc comments on the record and its parameters, exposed through `CommandInfo`
+    for help, completion and prompting.
 * **Errors** name the parameter, the text and the usage line:
   `'abc' is not a valid whole number for 'daysAhead'. Usage: Search(hotelId, daysAhead, roomType)`.
+  An unknown name suggests the closest command (`Did you mean Search?`). An `ArgumentException` from the
+  request's constructor is a `Validation` error, not `Unexpected`.
 
 ### 5.2 Startup arguments
 
@@ -235,6 +242,10 @@ The same binder binds `--name value` pairs to a record: `app.Arguments<BookingAr
 match case-insensitively; defaults make an argument optional; a missing or invalid one fails before
 startup with a usage line built from the record (`--hotels <file> --bookings <file>`).
 `RequiredArgument(name)` stays as a shortcut for a single value.
+
+Startup arguments are also part of `app.Configuration`, which is registered as `IConfiguration` with
+options support: `--Section:Key value` overrides a settings file, and handlers can take `IOptions<T>`
+bound with `app.Options<T>(section)`.
 
 ---
 
@@ -251,7 +262,7 @@ handlers and runs. `IConsoleShell` is the app's single presentation class:
 | `ExecuteAsync(line, request, ct)` | a line became a request; the shell sends it and shows the outcome |
 | `ShowError(line, error)` | a line could not be parsed, or execution threw |
 | `ShowHelp(line, commands)` | `Help()`, or `Help(Name)` with one command and its parameters |
-| `ShowExit(line)` | `Exit()`, a blank line or the end of input |
+| `ShowExit(line)` | `Exit()` or the end of input; a blank line only shows the prompt again |
 
 Planned contract changes: `ExecuteAsync` takes a `CancellationToken` and returns the `Result`, so run
 modes know the outcome.
@@ -265,10 +276,11 @@ modes know the outcome.
 | Mode | Invocation | Behaviour |
 |---|---|---|
 | Interactive | `app` | prompt loop |
-| Single command | `app run "Search(H1, 30, SGL)"` | one command, then exit |
+| Single command | `app run "Search(H1, 30, SGL)"`, or `app Search H1 30 SGL` | one command, then exit |
 | Script | `app script commands.txt` | lines in order, stop at the first failure unless `--continue` |
 
-Exit codes: 0 success, 1 failed result, 2 parse error, 70 unexpected.
+Exit codes: 0 success, 1 failed result, 2 parse error, 70 unexpected. With `--output json`, every
+result and error is written as one JSON object per command, so any app can be used from scripts.
 
 ### 6.4 Cancellation
 
@@ -287,6 +299,40 @@ Optional helpers the shell may call; QuickConsole never calls them itself:
 When the console is interactive: history with the arrow keys, Tab completion of command names and
 aliases, and basic line editing. Off when input is redirected.
 
+### 6.7 Default shell
+
+An optional `DefaultShell` lets a new app start with requests and handlers only:
+
+| Result | Shown as |
+|---|---|
+| a collection of records | a table, columns from public properties |
+| one object | key/value lines |
+| `Unit` | `OK` |
+| a scalar or string | the value |
+| an `Error` | coloured line with code and message |
+
+An app adjusts single types with `IResultRenderer<T>` registered in DI, and replaces the whole shell
+when it needs to. `app.RunAsync()` without a shell type uses the default shell.
+
+### 6.8 Inline handlers
+
+For small tools a command can be a lambda:
+
+```csharp
+app.Command("Ping", (int n) => n * 2);
+app.Query("Hotels", (IHotelStore store) => store.All());
+```
+
+Parameters that are `IParsable<T>` are command arguments; the rest come from DI. Each lambda becomes a
+generated request and handler, so the pipeline, help and tests treat it like any other command. A
+command that grows moves to a request record and a handler class without changing its name.
+
+### 6.9 Prompting for missing arguments
+
+In interactive mode, `Search()` with required arguments missing asks for each one ("hotelId:",
+"days (number):", "roomType [SGL|DBL]:") instead of failing. Run and script modes still fail with the
+usage line.
+
 ---
 
 ## 7. Cross-cutting
@@ -295,9 +341,13 @@ aliases, and basic line editing. Off when input is redirected.
   what the shell received and the results, so a test is about five lines. Handlers and validators stay
   plain classes for unit tests.
 * **Getting started:** `samples/HelloQuickConsole` (about 30 lines) and `dotnet new quickconsole`.
+* **Scaffolding:** `dotnet quickconsole add query ListOrders` writes the request, handler and test.
+* **Snapshot tests:** the testing package compares a run's transcript with a stored file.
 * **Packaging:** NuGet packages per project in 2.2.
 * **Later, optional:** analyzers (duplicate names, unbindable parameters) and a source generator for the
   registry and invokers (trimming and AOT).
+* **Add-on packages, outside the core:** `QuickConsole.Storage.Json` (JSON file store and a
+  save-after-command behaviour) and `QuickConsole.Spectre` (renderers on Spectre.Console).
 
 ---
 
@@ -306,9 +356,12 @@ aliases, and basic line editing. Off when input is redirected.
 | Segment | Done | Open |
 |---|---|---|
 | cqrs | contracts, dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` | behaviours, extra error codes, events |
-| params | line parser, registry, positional binder, aliases, `DateRange`, `RequiredArgument` | own project, startup-argument records, quoted/named/rest, converters, descriptions |
-| app | `QuickConsoleApp`, `IConsoleShell`, loop, `Help`, `Exit`, `OnStart` | `Help(Name)`, cancellation, run modes, output helpers, line editing |
-| cross-cutting | tests for each segment | testing package, sample, template, packaging |
+| params | line parser, registry, positional binder, aliases, `DateRange`, `RequiredArgument` | case-insensitive names, struct requests, "did you mean", own project, startup-argument records, quoted/named/rest, converters, descriptions |
+| app | `QuickConsoleApp`, `IConsoleShell`, loop, `Help`, `Exit`, `OnStart` | handler check at startup, configuration in DI, blank line keeps the session, default shell, inline handlers, `Help(Name)`, cancellation, run modes, JSON output, prompting, output helpers, line editing |
+| cross-cutting | tests for each segment | testing package with snapshots, sample, template, scaffolding, packaging, add-ons |
+
+The review of December 2026 found the gaps listed first in each "Open" cell; they are the fixes track
+(F1–F7) in the plan.
 
 ---
 
@@ -323,7 +376,7 @@ aliases, and basic line editing. Off when input is redirected.
 | D5 | Events | **In process, after the command succeeds** | Lets apps build projections and notifications; kept small. |
 | D6 | Where `Result` lives | **`QuickConsole.Abstractions`** | Services use it without referencing the console. |
 | D7 | Target frameworks | **net8.0 now; net10.0 when the repo moves** | Keeps CI green; nothing newer is needed. |
-| D8 | Who writes output | **The app's shell**; QuickConsole offers helpers | Apps differ most in what they show. |
+| D8 | Who writes output | **The app's shell**; QuickConsole offers helpers and an optional default shell | Apps differ most in what they show, but a new app should not need a shell to start. |
 | D9 | Segment boundaries | **Namespaces first, packages when needed alone** | Avoids splitting before the boundaries settle. |
 | D10 | Startup arguments and command arguments | **One binder for both** | Same conversion rules and error messages everywhere. |
 | D11 | Persistence and saving | **Left to the app** | Stores differ too much; an app-level behaviour covers saving after commands. |
@@ -336,3 +389,5 @@ aliases, and basic line editing. Off when input is redirected.
 2. Are single-command and script modes wanted in the first release?
 3. Own output helpers, or a thin adapter over Spectre.Console?
 4. Own line editing (history, completion), or leave it to the terminal?
+5. Inline handlers (6.8): wanted, or does one way (records and handler classes) keep things simpler?
+6. Add-on packages: in this repository, or separate ones?
