@@ -211,17 +211,18 @@ D19). Each package adds one capability and depends only on those below it:
  Quick.Testing → Quick.Console          add-ons (.Terminal, .Spectre) → Quick.Console
 ```
 
-App and Cqrs never reference each other; Console is where they meet. IDs are as proposed by the owner;
-N1 settles the prefix (design open question 10).
+App and Cqrs never reference each other; Console is where they meet. The `Quick.*` prefix was decided on
+2026-12-13 (design open question 10). It cannot be reserved on nuget.org, so package descriptions and the
+repository link say which packages are ours.
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
-| N1 Names and the dependency rule | Decide the prefix (question 10). Rename projects, assemblies and root namespaces to the package IDs: today's `QuickConsole.Abstractions` becomes Cqrs.Abstractions, `QuickConsole.Cqrs` becomes Cqrs and `QuickConsole` becomes Console. Add an architecture test that every framework assembly references only the assemblies below it in design 2.2. Docs, samples and the user guide follow the new names. Best done early, while renaming is cheap. | S | – | the rename builds and tests green; the dependency test fails when a forbidden reference is added. |
+| N1 Names and the dependency rule | Rename projects, assemblies and root namespaces to the package IDs: `QuickConsole.Abstractions` → `Quick.Cqrs.Abstractions`, `QuickConsole.Cqrs` → `Quick.Cqrs`, `QuickConsole` → `Quick.Console` (framework code inside `Quick.*` writes `System.Console`, which the namespace would otherwise hide). The product name in docs stays QuickConsole. Add an architecture test that every framework assembly references only the assemblies below it in design 2.2. Docs, samples and the user guide follow the new names. Best done early, while renaming is cheap. | S | – | the rename builds and tests green; the dependency test fails when a forbidden reference is added. |
 | N2 App package | New App project (replaces P1). The binder becomes a small public API (`text → typed value`, also used by P6 converters), next to `RequiredArgument` and a base builder (`Services`, `Configuration`, `OnStart`) that Console's app builder extends. App references Cqrs.Abstractions and the configuration packages, not Cqrs. P2, P8 and P9 are then built here. | M | N1 | Console binds command arguments through App's binder; App has no reference to Cqrs; a console tool can read typed startup arguments with App alone. |
 | N3 Cmd package | New Cmd project on Console. A3, A9 and R1–R3 are built here, not in Console. The `-r` client path checks arguments and connects without building the app (R2). | S | N1 | Console has no pipe or runner code; the dependency test covers Cmd. |
 | N4 Asp package | New Asp project on Cmd and `Microsoft.Extensions.Hosting` only, with no ASP.NET Core framework reference, so workers can use it too. R4 is built here. | S | N1, N3 | the dependency test covers Asp; the weather web sample (W1) references only Asp. |
 | N5 Package build (replaces X4) | NuGet metadata for every package (ID, description, README from the user guide, licence, icon, repository), XML docs, SourceLink and symbols. One version for all packages, set in one place. CI packs to a local feed, and a test installs each package into a fresh project from that feed and builds the matching user-guide example. | S | N2, N3, N4 | the four user stories build from the local feed: App alone for startup arguments; Console for text commands; Cmd for `-p` and `-r`; Asp in a minimal API. |
-| N6 Publish | Publishing to nuget.org from a tagged release, with the API key as a CI secret. Request a prefix reservation if the prefix is distinctive. Semantic versioning from the first release (section 5). | S | N5 | a prerelease is on nuget.org and installs into a fresh project. |
+| N6 Publish | Publishing to nuget.org from a tagged release, with the API key as a CI secret. No prefix reservation (the `Quick.` prefix is shared with other publishers). Semantic versioning from the first release (section 5). | S | N5 | a prerelease is on nuget.org and installs into a fresh project. |
 
 ### 3.5 Sample track
 

@@ -111,9 +111,9 @@ choice, and it may attach several.
 
 The framework ships as packages layered in the order a user adopts them: read startup arguments, add text
 commands, reach the app from a terminal, then reach an ASP.NET app. Each package depends only on packages
-below it. The IDs are the owner's proposal; the prefix is open (question 10).
+below it. The `Quick.*` prefix was decided on 2026-12-13 (question 10).
 
-| # | Package (proposed ID) | Role | Contains | Depends on |
+| # | Package | Role | Contains | Depends on |
 |---|---|---|---|---|
 | 0 | `Quick.Cqrs.Abstractions` | contracts | requests, handler contracts, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` | nothing |
 | 0 | `Quick.Cqrs` | cqrs core | dispatcher, handler scanning, behaviours, events | Cqrs.Abstractions, DI abstractions, FluentValidation |
@@ -621,7 +621,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D15 | Driving an app from another window | **Any host can expose its session on a local pipe (`-r`); `-p` runs the line in a new process** | Starting a second instance (a whole ASP.NET app) to run one line is slow and cannot see live memory; a local pipe limited to the app's own account needs no network exposure, and `-p` still works when the app is down. |
 | D16 | Command-line vocabulary | **One for every app: `-p` and `-r`, each with a line, `--script` or nothing (prompt)** | Console apps and host apps are used the same way from a terminal; one runner serves both. |
 | D18 | Positioning and the size of the CQRS core | **Text and attach access to CQRS handlers is the product; the own CQRS core is the default, small and standard**: separate `ICommandDispatcher` and `IQueryDispatcher`, behaviours (C2–C5), in-process events (C6), and no more | Competing as one more mediator adds little; reaching handlers as text, from scripts and from another window, is what no mediator offers. A small standard core is quick, fits the text layer and stays easy to replace or adapt later. |
-| D19 | Packages | **Cqrs.Abstractions and Cqrs at the base, then App → Console → Cmd → Asp, one version for all** (2.2); prefix open (question 10) | Follows the order a user adopts the framework in: each package adds one capability and pulls in only what is below it, so an app that only needs startup arguments, or only the CQRS core, takes no console, pipe or hosting code. |
+| D19 | Packages | **`Quick.Cqrs.Abstractions` and `Quick.Cqrs` at the base, then `Quick.App` → `Quick.Console` → `Quick.Cmd` → `Quick.Asp`, one version for all** (2.2; prefix decided 2026-12-13, question 10) | Follows the order a user adopts the framework in: each package adds one capability and pulls in only what is below it, so an app that only needs startup arguments, or only the CQRS core, takes no console, pipe or hosting code. |
 | D17 | Samples | **The booking app is a sample only**; framework docs use a neutral example | Keeps the framework free of one business, and shows that an app's text is its own formatter. |
 
 ### Open questions for the owner
@@ -642,12 +642,8 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
    lines in the app.)
 9. ~~One-line runs: one vocabulary for console apps and other apps?~~ Decided 2026-12-13: yes, `-p` and
    `-r` (D16).
-10. Package prefix (2.2, D19): `Quick.*` as proposed, or a distinctive one? On 2026-12-13 every proposed
-    ID was free on nuget.org, but at least 38 packages from other publishers already start with `Quick.`
-    (among them `Quick.AspNetCore`, `Quick.Shell`, `Quick.Common`). The prefix therefore cannot be
-    reserved, and our packages would look like part of other families. A namespace `Quick.Console` also
-    hides `System.Console` inside our own `Quick.*` code. `QuickConsole.*` was free apart from one
-    unrelated Unity package, and can be reserved. (Recommendation: `QuickConsole.App`, `QuickConsole` for
-    the text-command package, `QuickConsole.Cmd`, `QuickConsole.Hosting`, with `QuickConsole.Cqrs` and
-    `.Cqrs.Abstractions` at the base. This keeps the four roles and their order, and today's names change
-    the least.)
+10. ~~Package prefix (2.2, D19)?~~ Decided 2026-12-13: **`Quick.*`**, as proposed. Known costs, accepted:
+    the prefix cannot be reserved on nuget.org, because other publishers already use it (38 or more
+    packages, among them `Quick.AspNetCore` and `Quick.Shell`); and inside our own `Quick.*` code the
+    namespace `Quick.Console` hides `System.Console`, so framework code writes `System.Console`. Package
+    descriptions and the repository link make clear which packages are ours.
