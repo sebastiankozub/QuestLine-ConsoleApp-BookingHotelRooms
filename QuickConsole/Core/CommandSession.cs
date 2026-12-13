@@ -42,9 +42,10 @@ internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispa
         {
             result = await dispatcher.SendAsync(request, cancellationToken);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // one failing command must not end the session (the pipeline takes this over in C3)
+            // one failing command must not end the session (the pipeline takes this over in C3);
+            // cancellation is not a failure and passes through, as it does in the dispatcher
             result = Result.Failure<object>(Error.Unexpected(ex.GetBaseException().Message));
         }
 

@@ -19,6 +19,7 @@ public interface ICommandSession
     /// dispatcher. A handler that throws gives a failed outcome; the session stays open.
     /// </summary>
     /// <exception cref="InvalidOperationException">The session is closed.</exception>
+    /// <exception cref="OperationCanceledException">The command was cancelled.</exception>
     Task<SessionOutcome> ExecuteAsync(string line, CancellationToken cancellationToken = default);
 }
 

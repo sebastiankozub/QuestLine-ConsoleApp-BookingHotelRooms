@@ -194,7 +194,7 @@ are collected in M9 and can be picked up at any time once their dependencies are
 | # | Milestone | Direction: at the end you can… | Slices, in order | Check |
 |---|---|---|---|---|
 | M0 | Review fixes (done) | rely on what exists: handler check, case-insensitive names, structs, "did you mean" | F1, F3–F7 | closed 2026-12-13 |
-| M1 | Output as data | get every result as the handler's C# object in any number of sinks; JSON by default; errors with per-field details; the booking app keeps its text through its own formatter | C1, H1, H2 | smoke script unchanged; an app with no output attached prints JSON |
+| M1 | Output as data | get every result as the handler's C# object in any number of sinks; JSON by default; errors with per-field details; the booking app keeps its text through its own formatter | H1 (in progress), C1, H2 | smoke script unchanged; an app with no output attached prints JSON |
 | M2 | Any front end | run the same handlers inside a desktop form, with one DI setup for every host | H3, H4 | the WinForms sample books and searches like the console |
 | M3 | A dependable pipeline | trust every request to be validated, logged, cancellable and safe from exceptions, written once | C2, C3, C4, C5, A2, A5 | booking validators on FluentValidation; Ctrl+C cancels a long command; a log line per request |
 | M4 | Scripts and inspection | script any QuickConsole app with exit codes, and question a running ASP.NET app from a shell | A3, A9, I1, I2, I4, I3 | `run`/`script` exit codes; in the ASP.NET sample `-r` sees live memory, `-p` works with the app down |
@@ -250,8 +250,8 @@ M0 Review fixes (closed)
 
 M1 Output as data
 
+- [ ] H1 session API (in progress)
 - [ ] C1 error codes and details
-- [ ] H1 session API
 - [ ] H2 output sinks and formatters
 
 M2 Any front end

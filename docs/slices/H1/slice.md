@@ -63,6 +63,9 @@ from private test requests: `Note(text)` succeeds, `Fail()` returns `Error.NotFo
 | 16 | the console host, a shell whose `ShowResult` throws | `Note(x)`, `Exit()` | the shell shows `Unexpected`, then exit | `QuickConsoleAppTests.ShellThatThrows_DoesNotEndTheSession` (adapted) | [x] |
 | 17 | the other loop tests (help, aliases, structs, case, unknown command, startup work, F1 checks) | as today | pass unchanged through the console host | `QuickConsoleAppTests.*` | [x] |
 | 18 | the booking app | its shell tests | pass unchanged: the booking shell shows results it is given instead of dispatching | `BookingShellTests.*` | [x] |
+| 20 | review fix: a handler throws `OperationCanceledException` | that line | the session lets it through, as the dispatcher does; not `Unexpected` | `CommandSessionTests.CancelledCommand_IsNotReportedAsUnexpected` | [x] |
+| 21 | review fix: the console host, a cancelled command | `Cancelled()`, `Exit()` | the host shows an error and the session goes on (anything thrown by the session is caught, as the old loop did) | `QuickConsoleAppTests.CancelledCommand_DoesNotEndTheSession` | [x] |
+| 22 | review fix: a shell throws a wrapped exception | `Note(x)` | the error shows the cause's message, like the session's | `QuickConsoleAppTests.ShellThatThrows_DoesNotEndTheSession` (extended) | [x] |
 | 19 | the booking app | smoke script (section 8) | output unchanged | **by hand** | [x] |
 
 ## Approach
@@ -120,3 +123,5 @@ Also: an empty line shows the prompt again; Ctrl+Z / end of input closes as befo
   provider.
 - A constructor rejection (F6) has code `Validation` but kind `ParseError`: the kind says where it
   failed (before dispatch), the code says why.
+- Review (medium) found three nits, all fixed (examples 20–22). The console host still shows a cancelled
+  command as `Unexpected`; showing it as cancelled is added to A2.

@@ -22,6 +22,14 @@ public class QuickConsoleAppTests
             Task.FromResult(Result.Success(Unit.Value));
     }
 
+    public record CancelledCommand : ICommand;
+
+    private sealed class CancelledCommandHandler : ICommandHandler<CancelledCommand>
+    {
+        public Task<Result<Unit>> HandleAsync(CancelledCommand request, CancellationToken cancellationToken) =>
+            throw new OperationCanceledException();
+    }
+
     // Commands with no handler class. Run registers a handler for each unless a test leaves it out.
     public record OrphanCommand : ICommand;
 
@@ -41,6 +49,7 @@ public class QuickConsoleAppTests
         public List<string> Calls { get; } = [];
         public List<object> Requests { get; } = [];
         public List<Result<object>> Results { get; } = [];
+        public List<string> ErrorMessages { get; } = [];
         public bool ThrowOnShowResult { get; set; }
         public int Prompts { get; private set; }
 
@@ -49,13 +58,17 @@ public class QuickConsoleAppTests
         public void ShowResult(string line, object request, Result<object> result)
         {
             if (ThrowOnShowResult)
-                throw new InvalidOperationException("broken shell");
+                throw new InvalidOperationException("wrapper", new FormatException("broken shell"));
 
             Requests.Add(request);
             Results.Add(result);
         }
 
-        public void ShowError(string line, Error error) => Calls.Add($"error {error.Code}");
+        public void ShowError(string line, Error error)
+        {
+            Calls.Add($"error {error.Code}");
+            ErrorMessages.Add(error.Message);
+        }
 
         public void ShowHelp(string line, IReadOnlyList<CommandInfo> commands) =>
             Calls.Add("help " + string.Join(",", commands.Select(c => c.Name)));
@@ -207,6 +220,18 @@ public class QuickConsoleAppTests
         _shell.ThrowOnShowResult = true;
 
         var shell = await Run(["Note(x)", "Exit()"]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(shell.Calls, Is.EqualTo(new[] { $"error {Error.UnexpectedCode}", "exit [Exit()]" }));
+            Assert.That(shell.ErrorMessages, Is.EqualTo(new[] { "broken shell" }));    // the cause, not the wrapper
+        });
+    }
+
+    [Test]
+    public async Task CancelledCommand_DoesNotEndTheSession()
+    {
+        var shell = await Run(["Cancelled()", "Exit()"]);
 
         Assert.That(shell.Calls, Is.EqualTo(new[] { $"error {Error.UnexpectedCode}", "exit [Exit()]" }));
     }

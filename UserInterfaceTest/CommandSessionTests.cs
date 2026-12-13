@@ -18,6 +18,8 @@ public class CommandSessionTests
 
     private sealed record WaitQuery : IQuery<Unit>;
 
+    private sealed record CancelledQuery : IQuery<Unit>;
+
     private sealed record PositiveQuery : IQuery<int>
     {
         public PositiveQuery(int value)
@@ -65,6 +67,12 @@ public class CommandSessionTests
         }
     }
 
+    private sealed class CancelledHandler : IQueryHandler<CancelledQuery, Unit>
+    {
+        public Task<Result<Unit>> HandleAsync(CancelledQuery request, CancellationToken cancellationToken) =>
+            throw new OperationCanceledException();
+    }
+
     private sealed class PositiveHandler(Recorder recorder) : IQueryHandler<PositiveQuery, int>
     {
         public Task<Result<int>> HandleAsync(PositiveQuery request, CancellationToken cancellationToken)
@@ -90,10 +98,11 @@ public class CommandSessionTests
             .AddTransient<IRequestHandler<BoomCommand, Unit>, BoomHandler>()
             .AddTransient<IRequestHandler<WaitQuery, Unit>, WaitHandler>()
             .AddTransient<IRequestHandler<PositiveQuery, int>, PositiveHandler>()
+            .AddTransient<IRequestHandler<CancelledQuery, Unit>, CancelledHandler>()
             .BuildServiceProvider();
 
         var commands = new ConsoleCommands(
-            [typeof(NoteCommand), typeof(FailQuery), typeof(BoomCommand), typeof(WaitQuery), typeof(PositiveQuery),
+            [typeof(NoteCommand), typeof(FailQuery), typeof(BoomCommand), typeof(WaitQuery), typeof(PositiveQuery), typeof(CancelledQuery),
              typeof(HelpCommand), typeof(ExitCommand)],
             new Dictionary<string, string> { ["Help"] = "h" });
 
@@ -218,7 +227,7 @@ public class CommandSessionTests
     public void Commands_ListAppCommandsThenBuiltIns()
     {
         Assert.That(_session.Commands.Select(c => c.Name),
-            Is.EqualTo(new[] { "Boom", "Fail", "Note", "Positive", "Wait", "Help", "Exit" }));
+            Is.EqualTo(new[] { "Boom", "Cancelled", "Fail", "Note", "Positive", "Wait", "Help", "Exit" }));
     }
 
     [Test]
@@ -251,5 +260,13 @@ public class CommandSessionTests
         await _session.ExecuteAsync("Wait()", source.Token);
 
         Assert.That(_recorder.Token, Is.EqualTo(source.Token));
+    }
+
+    [Test]
+    public void CancelledCommand_IsNotReportedAsUnexpected()
+    {
+        // the dispatcher lets cancellation through; the session must not turn it into an error
+        Assert.ThrowsAsync<OperationCanceledException>(() => _session.ExecuteAsync("Cancelled()"));
+        Assert.That(_session.IsClosed, Is.False);
     }
 }

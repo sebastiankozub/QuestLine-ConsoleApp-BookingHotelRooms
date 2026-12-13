@@ -22,16 +22,15 @@ internal sealed class ConsoleHost(TextReader input, ICommandSession session, ICo
                 return;
             }
 
-            var outcome = await session.ExecuteAsync(line);
-
             try
             {
-                Show(outcome);
+                Show(await session.ExecuteAsync(line));
             }
             catch (Exception ex)
             {
-                // a shell that fails to show one outcome must not end the session
-                shell.ShowError(line, Error.Unexpected(ex.Message));
+                // nothing one line does may end the session: not the session, not the shell showing it
+                // (a cancelled command lands here too until Ctrl+C gets its own handling in A2)
+                shell.ShowError(line, Error.Unexpected(ex.GetBaseException().Message));
             }
         }
     }
