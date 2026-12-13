@@ -1,11 +1,16 @@
 # QuickConsole
 
-QuickConsole is a small framework for building interactive console apps on CQRS quickly. It reads the
-startup arguments and the command lines, turns `Search(H1, 30, SGL)` into a request object, and handles
-`Help` and `Exit`, and sends the request through the dispatcher. **The application decides what the
-user sees:** it displays each outcome in one class called the shell.
+QuickConsole is a small framework for triggering CQRS handlers with text commands. It reads the startup
+arguments and the command lines, turns `ListOrders(C42)` into a request object, handles `Help` and
+`Exit`, and sends the request through the dispatcher. **The application decides what the user sees:**
+today it displays each outcome in one class called the shell.
 
-[samples/BookingApp](../samples/BookingApp) is the reference consumer. Its booking logic is only sample content.
+This README describes the framework **as it is today**. Where it is going (text commands inside any app,
+driven from another window with `-r` and `-p`, ASP.NET as a host, JSON or your own formatters) is in the
+[design](../docs/quickconsole-framework-design.md#direction) and the
+[implementation plan](../docs/quickconsole-implementation-plan.md).
+
+[samples/BookingApp](../samples/BookingApp) is only a sample that uses the framework.
 
 ---
 
@@ -149,7 +154,7 @@ in the shell if the default text is not enough.
 | `Ping()` | parentheses are required even without parameters |
 | `listorders(C42)` | names and aliases match ignoring case |
 | `Help()` | calls `ShowHelp` |
-| `Exit()` or the end of input | ends the session |
+| `Exit()` or the end of input | leaves the app (`Exit()` also closes the session) |
 | an empty or blank line | shows the prompt again |
 
 ### 2.5 Testing
@@ -169,11 +174,13 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 | Line parser `Name(a, b)` | ✅ positional arguments only; no quoted values |
 | Command registry, argument binder, aliases | ✅ works |
 | Requests, handlers, dispatcher, validators | ✅ works; a command without a handler stops `RunAsync` at startup |
-| Pipeline behaviours, logging, cancellation | ❌ not started |
+| Pipeline behaviours, logging | ❌ not started |
+| Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
 
-* The app now has one presentation class (`IConsoleShell`) that calls `Send` and displays the outcome.
+* The app now has one presentation class (`IConsoleShell`) that displays the outcome (it called `Send` itself
+  until the session took that over, see below).
   QuickConsole keeps the startup arguments, the prompt loop, `Help` and `Exit`, and writes nothing.
 * `QueryHandler<T>` / `CommandHandler<T>` with `string[]` parameters were replaced by typed requests.
 * No booking code is left in the library.
@@ -194,15 +201,27 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
   the console host on top of it. The session sends the request, so the shell's `ExecuteAsync(line,
   request)` became `ShowResult(line, request, result)`: a shell no longer needs `IDispatcher`. Apps get
   a session of their own in a later slice (`BuildSessionAsync`).
+* Only the caller's own cancellation passes through the dispatcher and the session. A handler whose own
+  timeout throws `OperationCanceledException` (an `HttpClient` timeout, for example) gets
+  `Error.Unexpected` with that exception's message, like any other fault.
+* `ShowError` also receives failures on the way to the screen: the session throwing, or the shell's own
+  `ShowResult`, `ShowHelp` or `ShowExit` throwing. The message is the exception's own (`ex.Message`).
+* To wrap every request (logging, auditing, saving), wait for pipeline behaviours (C2): the shell no longer
+  sends, and `AddQuickCqrs` replaces an `IDispatcher` the app registered itself.
 
 ---
 
 ## 4. What comes next
 
-See [the implementation plan](../docs/quickconsole-implementation-plan.md). The review fixes are done
-(configuration in DI moved to the params track). The host-neutral session is in place; next, output stays data (the typed outcome goes to every attached
-sink, and text or JSON is a formatter's choice), so the same app runs in the console, inside a desktop app such as a WinForms form, or in a
-terminal window. `IConsoleShell` is replaced along the way. Then the cqrs pipeline behaviours,
-cancellation and run modes, and a separate params project. Validation moves to FluentValidation
-(`AbstractValidator<T>` with `RuleFor(...)`), and every failure comes back in one error with a detail per
-field.
+See [the implementation plan](../docs/quickconsole-implementation-plan.md), milestone by milestone:
+
+1. **Output as data:** results reach any number of outputs as C# objects; JSON is the built-in default and
+   apps inject their own formatters. `IConsoleShell` is replaced by them.
+2. **Inside other apps:** the session hosted in another app, such as a WinForms form.
+3. **From another window:** `app -p "line"` and scripts with exit codes, and `app -r "line"` to drive a
+   running app from a second terminal.
+4. **ASP.NET:** QuickConsole next to an ASP.NET app's own pipeline, questioned with `-r` and `-p`
+   ([investigation](../docs/quickconsole-aspnet.md)).
+5. Then the cqrs pipeline behaviours (validation on FluentValidation with a detail per field, logging,
+   cancellation), startup configuration, richer command parameters, and a quick start with a template and
+   NuGet packages.
