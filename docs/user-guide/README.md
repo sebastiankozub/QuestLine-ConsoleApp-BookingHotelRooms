@@ -30,11 +30,11 @@ There are no NuGet packages yet: reference the projects.
 
 | Project | Namespace(s) | What you use from it |
 |---|---|---|
-| `QuickConsole.Abstractions` | `QuickConsole.Abstractions` | `IQuery<T>`, `ICommand`, `ICommand<T>`, handler interfaces, `IValidator<T>`, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Result<T>`, `Error`, `Unit`, `DateRange` |
-| `QuickConsole.Cqrs` | `QuickConsole.Cqrs` | `services.AddQuickCqrs(assemblies)`: registers the dispatchers, handlers and validators |
-| `QuickConsole` | `QuickConsole`, `QuickConsole.Commands` | `QuickConsoleApp`, `IConsoleShell`, `CommandInfo`, `ConsoleCommands`, `ICommandSession`, `[ConsoleCommand]` |
+| `Quick.Cqrs.Abstractions` | `Quick.Cqrs.Abstractions` | `IQuery<T>`, `ICommand`, `ICommand<T>`, handler interfaces, `IValidator<T>`, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Result<T>`, `Error`, `Unit`, `DateRange` |
+| `Quick.Cqrs` | `Quick.Cqrs` | `services.AddQuickCqrs(assemblies)`: registers the dispatchers, handlers and validators |
+| `Quick.Console` | `Quick.Console`, `Quick.Console.Commands` | `QuickConsoleApp`, `IConsoleShell`, `CommandInfo`, `ConsoleCommands`, `ICommandSession`, `[ConsoleCommand]` |
 
-A library that only declares requests and handlers needs `QuickConsole.Abstractions` alone.
+A library that only declares requests and handlers needs `Quick.Cqrs.Abstractions` alone.
 
 ## How a line flows
 

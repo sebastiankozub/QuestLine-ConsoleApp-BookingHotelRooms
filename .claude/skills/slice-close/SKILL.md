@@ -28,7 +28,7 @@ stayed open under **Notes**.
    real from "To come" or "Planned" wording to present tense; add a decision row in section 9 if the slice
    settled an open question.
 4. cqrs slices: update the tables in `docs/quickconsole-cqrs.md`.
-5. `QuickConsole/README.md`: usage, "Current status" and "Changed" sections for new or changed public API.
+5. `Quick.Console/README.md`: usage, "Current status" and "Changed" sections for new or changed public API.
 6. Follow-ups left out of scope and still wanted: add them to the plan as new slices or to an existing
    row. Defects found on the way: add them to the fixes track.
 7. `docs/lessons.md`: add an entry only for something that cost real time and can happen again. Create

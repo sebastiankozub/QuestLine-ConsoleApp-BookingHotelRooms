@@ -50,7 +50,9 @@ app.OnStart(services => services.GetRequiredService<IDataContext>().Initializati
 
 app.AddTextOutput(Console.Out, new BookingTextFormatter());                  // H2, S4: the app's own text
 app.Console.Prompt = "booking> ";                                           // H2; colours and history: A4, A6, S5
-app.EnableAttach(allowCommands: true, watchEvents: true);                   // R1, R7: reachable from another window
+app.EnableAttach();                                                         // R1: reachable from another window
+app.MapAttachAll().Require(c => c.IsInRole("booking"));                   // R8: a local tool maps everything
+app.MapWatchAll();                                                          // R7: and its events
 
 await app.RunAsync();                                                       // prompt, or -p / -r (A3, R2)
 ```
@@ -210,7 +212,9 @@ public partial class ForecastForm(string[] args) : Form
 
         var app = QuickConsoleApp.CreateBuilder(args);
         app.Services.AddWeatherSample();
-        app.EnableAttach(allowCommands: true, watchEvents: true);       // D4: reachable from a terminal
+        app.EnableAttach();                                             // D4: reachable from a terminal
+        app.MapAttachAll();                                             // R1: every request, explicitly
+        app.MapWatchAll();                                              // R7
 
         var output = app.AddEventOutput();                              // H3: a sink raising Written
         output.Written += Show;                                         // called on the UI thread
@@ -257,7 +261,7 @@ public record ForecastChartModel(
 
 ```powershell
 WeatherDesktop.exe -r "Forecast(Bergen, 5)"                                  # the running window redraws its chart
-WeatherDesktop.exe -r "AddReading(Bergen, 2027-01-10T12:00, 3.5, 0.2, 80)"   # allowed: the app enabled commands
+WeatherDesktop.exe -r "AddReading(Bergen, 2027-01-10T12:00, 3.5, 0.2, 80)"   # allowed: the app mapped it
 WeatherDesktop.exe -r --watch ReadingAdded
 ```
 
@@ -285,10 +289,11 @@ builder.Services.AddWeatherSample();
 builder.Services.AddSingleton<RequestCounter>();
 builder.Services.Configure<WeatherOptions>(builder.Configuration.GetSection("Weather"));
 builder.Services.AddHealthChecks();
+builder.Services.AddAuthorization(o => o.AddPolicy("Ops", p => p.RequireRole("ops")));   // the app's own policies
 
 // added for QuickConsole: the same handlers, the same singletons
 builder.Services.AddQuickConsole(typeof(ForecastQuery).Assembly, typeof(Program).Assembly)
-                .AddAttach(allowCommands: true, watchEvents: true);          // the pipe as a hosted service
+                .AddAttach();                                                // the pipe as a hosted service
 
 var app = builder.Build();
 
@@ -306,6 +311,9 @@ app.MapGet("/api/forecast", async (string city, int days, IQueryDispatcher queri
           });
 });
 app.MapHealthChecks("/health");
+app.MapAttachQueries();                                                      // R1: every query, to any identified caller
+app.MapAttach<AddReadingCommand>().RequireAuthorization("Ops");              // R9: the same policy as an endpoint
+app.MapWatch<ReadingAdded>().RequireAuthorization("Ops");                    // R7, R9
 app.UseStaticFiles();                                                        // wwwroot/index.html: the chart page (W2)
 
 await app.RunOrProcessAsync(args);                                           // -p: run here and exit, no Kestrel
@@ -378,7 +386,8 @@ Every row is something at least one demo app above uses. When all rows are done,
 | polished app text | `BookingTextFormatter` | S4 | M1 | booking |
 | the session inside another app | `app.BuildSessionAsync`, `app.AddEventOutput`, `services.AddQuickConsole` | H3 | M2 | desktop, web |
 | `-p` lines and scripts with exit codes | `-p`, `--script`, codes 0/1/2/70 | N3, A3, A9 | M3 | booking, web |
-| `-r` into a running app | `app.EnableAttach`, `-r` | R1, R2, R3 | M3 | all |
+| `-r` into a running app | `app.EnableAttach`, `MapAttach`, `-r` | R1, R2, R3 | M3 | all |
+| who may attach | `Require(...)`, `RequireAuthorization(policy)`, `ICaller`, audit events | R8, R9 | M3, M4 | all |
 | ASP.NET without a second web server | `QuickAttach`, `AddAttach`, `RunOrProcessAsync` | R0, N4, R4 | M4 | web |
 | validation with FluentValidation | `AbstractValidator<T>` | C4 | M5 | all |
 | events | `IEvent`, `IEventCollector`, `IEventHandler<T>` | C6 | M9 | booking, weather |

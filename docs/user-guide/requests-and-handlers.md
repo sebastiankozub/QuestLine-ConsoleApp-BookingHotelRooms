@@ -23,7 +23,7 @@ request off the prompt, make it `internal`. Handlers and validators may be inter
 - **Usage.** Generated as `Name(param1, param2)` with camelCase parameter names. It is shown in help and
   appended to argument errors.
 
-`[ConsoleCommand]` (namespace `QuickConsole.Commands`) overrides any of these:
+`[ConsoleCommand]` (namespace `Quick.Console.Commands`) overrides any of these:
 
 ```csharp
 [ConsoleCommand("Find", Aliases = ["f"], Usage = "Find(hotelId, yyyyMMdd | yyyyMMdd-yyyyMMdd)")]
@@ -41,7 +41,7 @@ A parameter can be any of these types. Each argument is trimmed and parsed with 
 | `string` | `H1` (no quoting; a `,` or `)` can't be part of a value) |
 | an enum | `Single`, `single` (by name, ignoring case; must be a defined value) |
 | `int`, `long`, `decimal`, `bool`, `Guid`, `DateOnly`, ... | `30`, `12.5`, `true` |
-| `DateRange` (QuickConsole.Abstractions) | `20240901` or `20240901-20240905` (ends may be reversed) |
+| `DateRange` (Quick.Cqrs.Abstractions) | `20240901` or `20240901-20240905` (ends may be reversed) |
 | your own `IParsable<T>` type | whatever its `TryParse` accepts |
 | `T?` of any of the above | the same |
 

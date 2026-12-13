@@ -3,7 +3,7 @@ using Microsoft.Extensions.Configuration;
 using ConsoleBookingApp.Configuration;
 using BookingData;
 using BookingApp.Service;
-using QuickConsole;
+using Quick.Console;
 
 namespace ConsoleBookingApp;
 
