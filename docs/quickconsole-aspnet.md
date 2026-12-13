@@ -31,7 +31,7 @@ slice R0 before anything is built.
 | E | Each handler as a minimal API endpoint (`MapQuery<T>(...)`) | yes | many endpoints | rejected: makes QuickConsole a web framework (design non-goal) |
 | F | Runtime diagnostics channel (EventPipe, `dotnet-counters`) | yes | none | rejected: built for runtime metrics, not typed app commands |
 
-**Recommendation: A and B**, packaged in `QuickConsole.Hosting`, with the same `-r`/`-p` vocabulary as
+**Recommendation: A and B**, packaged in `Quick.Asp` (design 2.2), with the same `-r`/`-p` vocabulary as
 every other QuickConsole app (design D16).
 
 ## 3. How A and B fit into ASP.NET

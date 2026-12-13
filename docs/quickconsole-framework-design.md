@@ -153,7 +153,7 @@ below it. The `Quick.*` prefix was decided on 2026-12-13 (question 10).
 | 3 | `Quick.Cmd` | from another window | the `-p` runner and scripts with exit codes, the attach pipe server, the `-r` client | Console |
 | 4 | `Quick.Asp` | generic-host apps | `-p` without starting the host, the attach pipe as a hosted service (6.11); any generic-host app, ASP.NET and workers alike | Cmd, Microsoft.Extensions.Hosting |
 | – | `Quick.Testing` | test helpers | the session with a recording sink, snapshot transcripts | Console |
-| – | add-ons (`.Terminal`, `.Spectre`) | optional | terminal window host, Spectre output | Console |
+| – | add-ons (`Quick.Console.Terminal`, `Quick.Console.Spectre`) | optional | terminal window host, Spectre output | Console |
 
 ```mermaid
 graph BT
@@ -568,7 +568,7 @@ usage line.
   calls `ExecuteAsync` with each line and registers sinks. The weather desktop sample
   (`samples/Weather/WeatherDesktop`, Windows only) takes a query from a text box and draws the typed
   result as a chart in another control subscribed to an event sink (plan D1–D4).
-* **Terminal window** (add-on, optional): `QuickConsole.Terminal` runs the session in a full-screen
+* **Terminal window** (add-on, optional): `Quick.Console.Terminal` runs the session in a full-screen
   terminal UI with an output pane, an input line with history and completion from `Commands`, and a
   status line. Built on a terminal UI library (open question 7).
 * **Anything else** (a chat bot, a web page with a command box, a test) uses the same session and sinks.
@@ -603,6 +603,8 @@ through `docker exec`.
 `QuickConsole:Attach:Enabled`). The pipe is created `CurrentUserOnly`, so only the app's own account on
 that machine connects. What is reachable is the app's choice: queries only by default, all commands when
 it says so. Every line received is logged through `ILogger`. There is no network endpoint.
+Configuration sections carry the product name (`QuickConsole:...`), not the package prefix: users type
+them in `appsettings.json`, where the product name is what they know (decided 2026-12-13).
 
 **Watching events.** `orders -r --watch [EventType ...]` keeps the pipe open and prints each domain event
 the running app publishes (4.3) as a JSON line while it happens, for example the `OrderPlaced` events of a
@@ -657,7 +659,7 @@ Plot($_.Hours)                                # $_ is the previous line's value;
 
 ## 7. Cross-cutting
 
-* **Testing (`QuickConsole.Testing`):** runs lines through the real session with test services and a
+* **Testing (`Quick.Testing`):** runs lines through the real session with test services and a
   recording sink, and returns the outcomes and the text transcript, which can be compared with a stored
   snapshot file, so a test is about five lines. Handlers and validators stay plain classes for unit tests.
 * **Getting started:** `samples/HelloQuickConsole` (about 30 lines) and `dotnet new quickconsole`.
@@ -665,8 +667,8 @@ Plot($_.Hours)                                # $_ is the previous line's value;
 * **Packaging:** NuGet packages per project in 2.2.
 * **Later, optional:** analyzers (duplicate names, unbindable parameters) and a source generator for the
   registry and invokers (trimming and AOT).
-* **Add-on packages, outside the core:** `QuickConsole.Spectre` (a console sink and formatter on
-  Spectre.Console) and `QuickConsole.Terminal` (the terminal window host, 6.9). Storage stays the app's
+* **Add-on packages, outside the core:** `Quick.Console.Spectre` (a console sink and formatter on
+  Spectre.Console) and `Quick.Console.Terminal` (the terminal window host, 6.9). Storage stays the app's
   business (D11).
 
 ---
