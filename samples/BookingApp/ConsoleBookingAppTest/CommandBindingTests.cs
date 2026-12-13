@@ -1,16 +1,16 @@
 using ConsoleBookingApp.Handlers;
 using QuickConsole.Abstractions;
-using QuickConsole.Commands;
+using QuickConsole;
 
 namespace ConsoleBookingAppTest;
 
 /// <summary>What the booking commands accept on the command line.</summary>
 public class CommandBindingTests
 {
-    private static readonly CommandRegistry Registry = new([typeof(SearchQuery), typeof(AvailabilityQuery), typeof(SaveCommand)]);
+    private static readonly ConsoleCommands Commands = new([typeof(SearchQuery), typeof(AvailabilityQuery), typeof(SaveCommand)]);
 
     private static Result<object> Bind(string command, params string[] arguments) =>
-        ArgumentBinder.Bind(Registry.Find(command)!, arguments);
+        Commands.Parse($"{command}({string.Join(", ", arguments)})");
 
     [TestCase(" A B ", "1", "Standard ", "A B", 1, "Standard")]
     [TestCase("D E", "4", "Delu xe", "D E", 4, "Delu xe")]

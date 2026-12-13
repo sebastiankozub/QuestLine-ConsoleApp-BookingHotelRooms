@@ -18,11 +18,6 @@
   </ItemGroup>
 
 
-  <ItemGroup>
-    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
-      <_Parameter1>UserInterfaceTest</_Parameter1>
-    </AssemblyAttribute>
-  </ItemGroup>
 
   <!--AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">-->
 
@@ -61,8 +56,8 @@
   <ItemGroup>
     <ProjectReference Include="..\BookingApp\BookingApp.csproj" />
     <ProjectReference Include="..\BookingData\BookingData.csproj" />
-    <ProjectReference Include="..\QuickConsole\QuickConsole.csproj" />
-    <ProjectReference Include="..\QuickConsole.Abstractions\QuickConsole.Abstractions.csproj" />
+    <ProjectReference Include="..\..\..\QuickConsole\QuickConsole.csproj" />
+    <ProjectReference Include="..\..\..\QuickConsole.Abstractions\QuickConsole.Abstractions.csproj" />
   </ItemGroup>
 
   <ItemGroup>

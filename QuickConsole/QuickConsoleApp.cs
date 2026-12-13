@@ -45,15 +45,16 @@ public sealed class QuickConsoleApp
 
     /// <summary>Runs until the user leaves.</summary>
     /// <param name="assemblies">
-    /// Where requests, handlers and validators are. Defaults to the assembly of <typeparamref name="TShell"/>.
+    /// Where requests, handlers and validators are. Public request types become commands. Defaults to the assembly of <typeparamref name="TShell"/>.
     /// </param>
     public async Task RunAsync<TShell>(params Assembly[] assemblies) where TShell : class, IConsoleShell
     {
         if (assemblies.Length == 0)
             assemblies = [typeof(TShell).Assembly];
 
+        // only public request types become commands
         var types = assemblies.Distinct()
-            .SelectMany(a => a.GetTypes())
+            .SelectMany(a => a.GetExportedTypes())
             .Append(typeof(HelpCommand))
             .Append(typeof(ExitCommand));
 

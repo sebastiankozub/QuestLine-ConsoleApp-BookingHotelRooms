@@ -1,4 +1,3 @@
-using ConsoleBookingApp.Handlers;
 using Microsoft.Extensions.DependencyInjection;
 using QuickConsole;
 using QuickConsole.Abstractions;
@@ -7,6 +6,8 @@ namespace UserInterfaceTest;
 
 public class QuickConsoleAppTests
 {
+    public record NoteCommand(string Text) : ICommand;
+
     private sealed class RecordingShell : IConsoleShell
     {
         public List<string> Calls { get; } = [];
@@ -41,7 +42,7 @@ public class QuickConsoleAppTests
         app.Services.AddSingleton(_shell);
         configure?.Invoke(app);
 
-        await app.RunAsync<RecordingShell>(typeof(SaveCommand).Assembly);
+        await app.RunAsync<RecordingShell>(typeof(QuickConsoleAppTests).Assembly);
 
         return _shell;
     }
@@ -52,11 +53,11 @@ public class QuickConsoleAppTests
     [Test]
     public async Task TypedRequests_AreHandedToTheShell_UntilExit()
     {
-        var shell = await Run(["Save()", "Exit()", "Save()"]);
+        var shell = await Run(["Note(x)", "Exit()", "Note(x)"]);
 
         Assert.Multiple(() =>
         {
-            Assert.That(shell.Requests, Is.EqualTo(new object[] { new SaveCommand() }));
+            Assert.That(shell.Requests, Is.EqualTo(new object[] { new NoteCommand("x") }));
             Assert.That(shell.Calls, Is.EqualTo(new[] { "exit [Exit()]" }));
         });
     }
@@ -82,7 +83,7 @@ public class QuickConsoleAppTests
     {
         _shell.ThrowOnExecute = true;
 
-        var shell = await Run(["Save()", "Exit()"]);
+        var shell = await Run(["Note(x)", "Exit()"]);
 
         Assert.That(shell.Calls, Is.EqualTo(new[] { $"error {Error.UnexpectedCode}", "exit [Exit()]" }));
     }
@@ -92,7 +93,7 @@ public class QuickConsoleAppTests
     {
         var shell = await Run(["h()"], app => app.Aliases["Help"] = "h");
 
-        Assert.That(shell.Calls[0], Is.EqualTo("help Availability,QueryAutoAdded,Save,Search,TestCommand,Help,Exit"));
+        Assert.That(shell.Calls[0], Does.StartWith("help ").And.Contain("Note").And.EndWith(",Help,Exit"));
     }
 
     [Test]
@@ -100,7 +101,7 @@ public class QuickConsoleAppTests
     {
         var order = new List<string>();
 
-        await Run(["Save()"], app => app.OnStart(_ =>
+        await Run(["Note(x)"], app => app.OnStart(_ =>
         {
             order.Add($"start, shell calls so far: {_shell.Requests.Count}");
             return Task.CompletedTask;

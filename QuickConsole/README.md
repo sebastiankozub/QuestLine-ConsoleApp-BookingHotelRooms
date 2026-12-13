@@ -5,7 +5,7 @@ startup arguments and the command lines, turns `Search(H1, 30, SGL)` into a requ
 `Help` and `Exit`. **The application decides what happens with a request:** it calls `Send` and
 displays the outcome, in one class called the shell.
 
-`ConsoleBookingApp` is the reference consumer. Its booking logic is only sample content.
+[samples/BookingApp](../samples/BookingApp) is the reference consumer. Its booking logic is only sample content.
 
 ---
 
@@ -146,7 +146,7 @@ enough.
 
 Handlers and validators are plain classes. To test what the user sees, set `app.Input` to a
 `StringReader` and have the shell write to a `StringWriter`, as in
-`ConsoleBookingAppTest/BookingShellTests.cs`.
+`samples/BookingApp/ConsoleBookingAppTest/BookingShellTests.cs`.
 
 ---
 

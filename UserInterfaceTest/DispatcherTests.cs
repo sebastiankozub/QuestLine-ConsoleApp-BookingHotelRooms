@@ -114,10 +114,11 @@ public class DispatcherTests
 
     // ---- registry --------------------------------------------------------------
 
-    public record ListRoomsQuery : IQuery<int>;
+    // private: the registry gets them explicitly, and an app scanning this assembly must not see them
+    private record ListRoomsQuery : IQuery<int>;
     [ConsoleCommand("ListRooms")]
-    public record OtherListQuery : IQuery<int>;
-    public record Unbindable(object Value) : ICommand;
+    private record OtherListQuery : IQuery<int>;
+    private record Unbindable(object Value) : ICommand;
 
     [Test]
     public void CommandName_DropsTheQuerySuffix()

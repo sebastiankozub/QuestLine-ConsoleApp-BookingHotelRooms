@@ -9,7 +9,7 @@ The work is split into one track per segment (**cqrs**, **params**, **app**) plu
 * **Slices** are small vertical pieces. Each slice:
   * is deliverable on its own branch or commit,
   * leaves `dotnet build` and `dotnet test` green,
-  * keeps `ConsoleBookingApp` runnable (checked with the smoke script in section 7),
+  * keeps the booking sample (`samples/BookingApp`) runnable (checked with the smoke script in section 7),
   * names what it deletes, so no old and new approaches live side by side for long.
 * **Sizes** are relative effort for one developer: **S** ≈ half a day, **M** ≈ 1–2 days,
   **L** ≈ 3–5 days. They are for ordering and spotting oversized slices, not commitments.
@@ -176,7 +176,7 @@ dotnet test
 ```
 
 ```powershell
-cd E:\repos\Guestline\ConsoleBookingApp
+cd E:\repos\Guestline\samples\BookingApp\ConsoleBookingApp
 dotnet run --launch-profile ConsoleBookingApp-With-Args
 ```
 
