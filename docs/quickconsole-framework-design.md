@@ -449,7 +449,7 @@ usage line.
 | Segment | Done | Open |
 |---|---|---|
 | cqrs | contracts, dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` | behaviours, extra error codes and error details, FluentValidation, events |
-| params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, `DateRange`, `RequiredArgument` | "did you mean", own project, startup-argument records, quoted/named/rest, converters, descriptions |
+| params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, "did you mean", constructor rejections as validation, `DateRange`, `RequiredArgument` | own project, startup-argument records, quoted/named/rest, converters, descriptions |
 | app | `QuickConsoleApp`, `IConsoleShell`, loop, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session | session API, output items and sinks, embedding, default renderers, WinForms sample, terminal window host, configuration in DI, inline handlers, `Help(Name)`, cancellation, run modes, JSON output, prompting, console text sink, line editing |
 | cross-cutting | tests for each segment | testing package with snapshots, sample, template, scaffolding, packaging, add-ons |
 

@@ -87,7 +87,8 @@ public class BookingShellTests
         Assert.That(text, Does.Contain("Error message: [Validation]").And.Contain("Saved"));
     }
 
-    [TestCase("Nope()", "Command ['Nope()'] not found. Try Help()")]
+    [TestCase("Nope()", "Command 'Nope' not found. Try Help()")]
+    [TestCase("Serch(H1, 30, SGL)", "Command 'Serch' not found. Did you mean Search? Usage: Search(hotelId, daysAhead, roomType) Try Help()")]
     [TestCase("bad input", "Invalid command format.")]
     public async Task LineThatIsNoCommand_PointsToHelp(string line, string expected)
     {

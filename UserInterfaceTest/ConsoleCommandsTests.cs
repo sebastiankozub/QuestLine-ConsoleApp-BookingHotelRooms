@@ -32,6 +32,27 @@ public class ConsoleCommandsTests
     [ConsoleCommand(Aliases = ["GO"])]
     private record RunCommand : ICommand;
 
+    // constructors that reject values in other ways
+    private record WeekdayCommand(int Day) : ICommand
+    {
+        public int Day { get; } = Day is >= 1 and <= 5 ? Day : throw new ArgumentException("must be a weekday");
+    }
+
+    private record BlankParameterCommand(int Value) : ICommand
+    {
+        public int Value { get; } = Value > 0 ? Value : throw new ArgumentException("must be positive", "");
+    }
+
+    private record BrokenCommand(int Value) : ICommand
+    {
+        public int Value { get; } = Value < 0 ? Value : throw new InvalidOperationException("boom");
+    }
+
+    // two names at the same distance from "Puck"
+    private record PickCommand : ICommand;
+
+    private record PackCommand : ICommand;
+
     // structs are requests too
     private readonly record struct WhisperQuery(string Value) : IQuery<string>;
 
@@ -129,16 +150,37 @@ public class ConsoleCommandsTests
         Assert.That(Commands.Parse(line).Error.Code, Is.EqualTo(ConsoleCommands.InvalidFormatCode));
     }
 
-    [Test]
-    public void UnknownCommand_FailsAndNamesTheLine()
+    [TestCase("Eho(x)", "Eho")]
+    [TestCase("ECOH(x)", "ECOH")]
+    public void UnknownCommand_SuggestsTheClosestName(string line, string typed)
     {
-        var error = Commands.Parse("Nope()").Error;
+        var error = Commands.Parse(line).Error;
 
-        Assert.Multiple(() =>
-        {
-            Assert.That(error.Code, Is.EqualTo(ConsoleCommands.UnknownCommandCode));
-            Assert.That(error.Message, Does.Contain("Nope()"));
-        });
+        Assert.That(error, Is.EqualTo(new Error(ConsoleCommands.UnknownCommandCode,
+            $"Command '{typed}' not found. Did you mean Echo? Usage: Echo(value)")));
+    }
+
+    [Test]
+    public void UnknownCommand_SuggestsAnAlias()
+    {
+        Assert.That(Commands.Parse("Repaet(x)").Error.Message,
+            Is.EqualTo("Command 'Repaet' not found. Did you mean Repeat? Usage: Echo(value)"));
+    }
+
+    [TestCase("NoSuchCommand()", "NoSuchCommand")]
+    [TestCase("X()", "X")]
+    [TestCase("Nope()", "Nope")]
+    public void UnknownCommand_WithoutCloseName_OnlyNamesIt(string line, string typed)
+    {
+        Assert.That(Commands.Parse(line).Error, Is.EqualTo(new Error(ConsoleCommands.UnknownCommandCode, $"Command '{typed}' not found.")));
+    }
+
+    [Test]
+    public void UnknownCommand_Tie_SuggestsTheFirstByName()
+    {
+        var commands = new ConsoleCommands([typeof(PickCommand), typeof(PackCommand)]);
+
+        Assert.That(commands.Parse("Puck()").Error.Message, Does.Contain("Did you mean Pack?"));
     }
 
     [Test]
@@ -154,9 +196,35 @@ public class ConsoleCommandsTests
     }
 
     [Test]
-    public void ValueRejectedByTheRequest_IsAFailure_NotAnException()
+    public void ArgumentExceptionWithoutParameter_IsAValidationError()
     {
-        Assert.That(Commands.Parse("Picky(0)").Error.Code, Is.EqualTo(Error.UnexpectedCode));
+        var commands = new ConsoleCommands([typeof(WeekdayCommand)]);
+
+        Assert.That(commands.Parse("Weekday(6)").Error, Is.EqualTo(Error.Validation("must be a weekday Usage: Weekday(day)")));
+    }
+
+    [Test]
+    public void ArgumentExceptionWithEmptyParameterName_IsAValidationError()
+    {
+        var commands = new ConsoleCommands([typeof(BlankParameterCommand)]);
+
+        Assert.That(commands.Parse("BlankParameter(0)").Error, Is.EqualTo(
+            Error.Validation("must be positive Usage: BlankParameter(value)")));
+    }
+
+    [Test]
+    public void OtherConstructorException_StaysUnexpected()
+    {
+        var commands = new ConsoleCommands([typeof(BrokenCommand)]);
+
+        Assert.That(commands.Parse("Broken(1)").Error, Is.EqualTo(Error.Unexpected("boom")));
+    }
+
+    [Test]
+    public void ValueRejectedByTheRequest_IsAValidationError()
+    {
+        Assert.That(Commands.Parse("Picky(0)").Error, Is.EqualTo(
+            Error.Validation("'value': Specified argument was out of the range of valid values. Usage: Picky(value)")));
     }
 
     [Test]

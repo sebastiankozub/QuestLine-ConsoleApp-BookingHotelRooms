@@ -132,8 +132,11 @@ class OrderShell(IDispatcher dispatcher) : IConsoleShell
 ```
 
 The shell is built by DI, so it can take any registered service. `ShowError` also receives lines that
-could not be parsed: `ConsoleCommands.InvalidFormatCode`, `ConsoleCommands.UnknownCommandCode` or
-`Error.ParseCode` (wrong arguments, with the usage line).
+could not be parsed: `ConsoleCommands.InvalidFormatCode`, `ConsoleCommands.UnknownCommandCode` (names the
+command and, for a likely typo, suggests the closest name or alias with its usage: `Command 'Serch' not
+found. Did you mean Search? Usage: Search(hotelId, daysAhead, roomType)`), `Error.ParseCode` (wrong
+arguments, with the usage line) or `Error.ValidationCode` when the request's constructor throws an
+`ArgumentException` (the parameter and the usage line are named).
 
 **Adding a request** is a record (a `record` class or a `record struct`) and a handler, plus a line
 in the shell if the default text is not enough.
@@ -181,6 +184,10 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
   startup.
 * A request may be a `record struct` as well as a class; one declared without parentheses is a command
   without arguments.
+* An `ArgumentException` from a request's constructor is a `Validation` error naming the parameter, not
+  `Unexpected`.
+* An unknown command is reported by name, with "Did you mean ...?" and the usage when it looks like a
+  typo of a name or alias.
 * A blank line no longer ends the session: it shows the prompt again. `Exit()` or the end of input
   leaves.
 

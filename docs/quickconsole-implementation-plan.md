@@ -40,6 +40,8 @@ shows the framework in use but is not part of it.
 | params (F3) | command names and aliases match ignoring case; names or aliases differing only by case clash at startup |
 | app (F4) | a blank or whitespace line shows the prompt again; only `Exit()` and end of input leave |
 | params (F5) | public structs implementing `IRequest<T>` are commands; a struct without a declared constructor is a command without arguments |
+| params (F6) | an `ArgumentException` from a request's constructor is `Error.Validation` naming the parameter and the usage |
+| params (F7) | an unknown command is reported by name with "Did you mean ...?" and the usage for a likely typo of a name or alias |
 | sample (F5) | `Hotels()`, `RoomTypes(hotelId)`, `Bookings(hotelId, roomType?)` and `AddRoom(hotelId, roomId, roomType)`, all record structs, on the in-memory data |
 
 ---
@@ -153,7 +155,7 @@ output items; hosts own input and show output through sinks. The console loop be
 The order puts first what makes every new app or command quicker to write; later groups can run in
 parallel by track.
 
-1. **Review fixes:** F1, F2, F3, F4, then F5, F6, F7. F1, F3, F4 and F5 are done; F2 was postponed.
+1. **Review fixes:** F1, F2, F3, F4, then F5, F6, F7. F1 and F3–F7 are done; F2 was postponed.
    Small, independent, and they remove surprises before anything is built on top.
 2. **Session and output:** H1, H2, A7, then H3. The base for every front end: a host-neutral session,
    output as data, and default renderers, so a new app needs no presentation code in any host.
@@ -207,8 +209,8 @@ sample                                                                     S1─
 - [x] F3 case-insensitive names
 - [x] F4 blank line does not exit
 - [x] F5 struct requests
-- [ ] F6 constructor rejection is validation
-- [ ] F7 "did you mean"
+- [x] F6 constructor rejection is validation
+- [x] F7 "did you mean"
 - [ ] H1 session API
 - [ ] H2 output items, renderers, sinks
 - [ ] H3 embedding
@@ -274,5 +276,6 @@ Availa(H1, 20240901-20240903, DBL)           -> three lines, 3 free each
 Availability(H1, 2027, SGL)                  -> failed, Parse error with usage
 Search(ZZ, 5, SGL)                           -> failed, NotFound: hotel not found
 NoSuchCommand()                              -> not found
+Serch(H1, 30, SGL)                           -> not found, Did you mean Search? with its usage
 Exit()
 ```

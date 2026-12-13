@@ -63,6 +63,42 @@ internal sealed class CommandRegistry
     public CommandDescriptor? Find(string nameOrAlias) =>
         _commands.GetValueOrDefault(nameOrAlias) ?? _aliases.GetValueOrDefault(nameOrAlias);
 
+    /// <summary>
+    /// The name or alias closest to <paramref name="typed"/>, when it is near enough to be a typo: at most
+    /// two edits and fewer than half the typed length. Ties go to the alphabetically first name.
+    /// </summary>
+    public (string NameOrAlias, CommandDescriptor Command)? Suggest(string typed)
+    {
+        var closest = _commands.Concat(_aliases)
+            .Select(entry => (entry.Key, entry.Value, Distance: EditDistance(typed.ToLowerInvariant(), entry.Key.ToLowerInvariant())))
+            .Where(entry => entry.Distance <= 2 && entry.Distance * 2 < typed.Length)
+            .OrderBy(entry => entry.Distance)
+            .ThenBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault();
+
+        return closest.Key is null ? null : (closest.Key, closest.Value);
+    }
+
+    // optimal string alignment: insert, delete, replace, and a swap of two neighbouring letters, one edit each
+    private static int EditDistance(string a, string b)
+    {
+        var d = new int[a.Length + 1, b.Length + 1];
+        for (var i = 0; i <= a.Length; i++) d[i, 0] = i;
+        for (var j = 0; j <= b.Length; j++) d[0, j] = j;
+
+        for (var i = 1; i <= a.Length; i++)
+        for (var j = 1; j <= b.Length; j++)
+        {
+            var cost = a[i - 1] == b[j - 1] ? 0 : 1;
+            d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + cost);
+
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1])
+                d[i, j] = Math.Min(d[i, j], d[i - 2, j - 2] + 1);
+        }
+
+        return d[a.Length, b.Length];
+    }
+
     private void AddAlias(string alias, CommandDescriptor command)
     {
         if (!_aliases.TryAdd(alias, command) && _aliases[alias] != command)
