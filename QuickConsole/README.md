@@ -188,6 +188,8 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 
 ## 4. What comes next
 
-See [the implementation plan](../docs/quickconsole-implementation-plan.md). Next up are the cqrs pipeline
-behaviours, a separate params project with startup arguments bound to a record, then cancellation and
-single-command and script modes.
+See [the implementation plan](../docs/quickconsole-implementation-plan.md). After the last review fixes
+comes a host-neutral session: output becomes data (output items shaped by renderers and delivered by
+sinks), so the same app runs in the console, inside a desktop app such as a WinForms form, or in a
+terminal window. `IConsoleShell` is replaced along the way. Then the cqrs pipeline behaviours,
+cancellation and run modes, and a separate params project.

@@ -1,7 +1,11 @@
 # QuickConsole: target design
 
-QuickConsole is a framework for building console apps quickly on CQRS. It is made of three segments
-that work together: **cqrs**, **params** and **app**.
+QuickConsole is a framework for building command-driven apps quickly on CQRS: typed commands in, results
+out. It is made of three segments that work together: **cqrs**, **params** and **app**.
+
+The console is the first front end, not the only one. The same session of commands can run inside a
+full-screen terminal window app, or inside a desktop app, for example with a WinForms text box as input
+and the output shown in another form that subscribes to it (6.1, 6.10).
 
 The plan to get there is in [quickconsole-implementation-plan.md](quickconsole-implementation-plan.md).
 The current state and usage are in [../QuickConsole/README.md](../QuickConsole/README.md). The cqrs
@@ -19,8 +23,9 @@ A developer who has a use case writes:
 3. a line in the app's shell, if the default text isn't good enough.
 
 QuickConsole does the rest: reading startup arguments and command lines, converting text into typed
-requests, finding the handler, validation, error reporting as values, `Help` and `Exit`. Calling `Send`
-and writing the output stay in the app.
+requests, finding the handler, validation, error reporting as values, `Help` and `Exit`, and turning
+results into output items. Where the output is shown (console, terminal window, a form) is the host's
+choice; how the app's own types look is the app's choice.
 
 ### Principles
 
@@ -29,7 +34,8 @@ and writing the output stay in the app.
 | **Convention over registration** | Requests and handlers are found by scanning; names and usage come from the types. |
 | **One concept, one place** | Parsing, validation, logic and display are separate and each lives in exactly one place. |
 | **Failures are values** | Expected failures are returned as `Result`; only bugs throw. |
-| **The app owns the output** | QuickConsole reads but never writes. It offers output helpers the app may call. |
+| **Output is data, the host shows it** | Results become neutral output items (text, table, record, error, help). Sinks chosen by the host show them; renderers chosen by the app shape them. QuickConsole never writes to a console by itself. |
+| **Any front end** | The session takes a line and returns an outcome. The console loop is one host; a terminal window or a WinForms form is another. |
 | **Persistence is the app's business** | QuickConsole never references a database, ORM or file layout. |
 | **Segments, not a monolith** | Each segment has one job and can be used without the others below it. |
 | **Small surface** | Few public types, each with one job. No dependency on third-party mediator libraries. |
@@ -39,7 +45,8 @@ and writing the output stay in the app.
 * Not a general command-line parser for one-shot tools with many flags (use `System.CommandLine`
   for that). QuickConsole is built for interactive and scripted *sessions* of typed commands.
 * Not event sourcing, not a distributed system, no message broker. Everything runs in one process.
-* Not a UI framework. Everything the user sees is the app's.
+* Not a UI framework: no widgets, layouts or themes. Front ends other than the console are thin adapters
+  over the session, shipped as samples or add-on packages.
 * No hosting framework, plugins or background jobs of its own.
 
 ---
@@ -50,26 +57,28 @@ and writing the output stay in the app.
 |---|---|---|
 | **cqrs** | requests, handlers, dispatcher, pipeline, `Result`, events | the same handlers behind an API, a worker or tests |
 | **params** | text into typed values: command lines (`Search(H1, 30, SGL)`) and startup arguments (`--hotels file`) | any tool that needs typed input from text |
-| **app** | builder, prompt loop, `Help`/`Exit`, run modes, the shell contract, output helpers | – (it puts the other two together) |
+| **app** | builder, session (`Help`/`Exit`, line → request → result → output items), renderers, sinks, hosts (console loop, run modes, embedding) | – (it puts the other two together) |
 
 ```
-                 ┌──────────────────────────── app ────────────────────────────┐
- startup args ──▶│ builder ── params: args → record ── services                 │
- command line ──▶│ loop ───── params: line → request ── IConsoleShell (yours) ─┼──▶ output (yours)
-                 └─────────────────────────────────────────────┬────────────────┘
-                                                               │ SendAsync(request)
-                                                               ▼
-                                     cqrs: scope → behaviours → handler → Result
+                ┌─────────────────────────────── app ───────────────────────────────┐
+ startup args ─▶│ builder ── params: args → record ── services                       │
+                │                                                                    │
+ host input ───▶│ session ── params: line → request ── renderers ── output items ────┼─▶ sinks ─▶ host output
+ (console,      │               │                     (default + yours)              │   (console, terminal
+  text box, …)  └───────────────┼────────────────────────────────────────────────────┘    window, a form, …)
+                                │ SendAsync(request)
+                                ▼
+                 cqrs: scope → behaviours → handler → Result
 ```
 
 ### 2.1 How they cooperate
 
 * **app → params:** the loop asks params to turn a line into a request; the builder asks params to bind
   the startup arguments.
-* **app → cqrs:** the builder registers the handlers; the shell sends each request.
+* **app → cqrs:** the builder registers the handlers; the session sends each request.
 * **params → app:** command names, usage and parameter descriptions feed `Help` and `Help(Name)`.
 * **cqrs and params share one error model:** both return `Result` with an `Error(Code, Message)`, so the
-  shell shows parse errors and handler errors the same way, and run modes map codes to exit codes.
+  session renders parse errors and handler errors the same way, and run modes map codes to exit codes.
 * **params and cqrs never reference each other.** Both depend only on `QuickConsole.Abstractions`.
 
 ### 2.2 Projects
@@ -102,7 +111,20 @@ var files = app.Arguments<BookingArgs>();                       // params; fails
 app.Services.AddSingleton<IDataContext>(_ => new DataContext(files.Hotels, files.Bookings));
 app.OnStart(services => services.GetRequiredService<IDataContext>().Initialization);
 
-await app.RunAsync<BookingShell>();                             // REPL, or a run/script mode from args
+await app.RunAsync();                                           // console host: REPL, or a run/script mode
+```
+
+Another front end builds the session instead of running the console host (6.1):
+
+```csharp
+var output = app.AddEventOutput();                              // a sink that raises Written
+await using var session = await app.BuildSessionAsync();       // runs OnStart work; no console
+
+output.Written += item => outputForm.Append(item);              // e.g. another WinForms form
+inputBox.KeyDown += async (_, e) =>
+{
+    if (e.KeyCode == Keys.Enter) await session.ExecuteAsync(inputBox.Text);
+};
 ```
 
 ### 3.2 A query and a command
@@ -124,29 +146,27 @@ public class AvailabilityHandler(IRoomAvailabilityService rooms)
 public record SaveCommand : ICommand;       // success or failure, no value
 ```
 
-### 3.3 The app's shell
+### 3.3 The app's presentation
 
-Small apps use the built-in default shell (6.7) and write no shell at all. An app that wants its own
-presentation implements `IConsoleShell`:
+Small apps write no presentation code: the default renderers (6.7) turn any result into output items,
+and every host can show those. An app that wants its own look for a type registers a renderer:
 
 ```csharp
-public async Task<Result> ExecuteAsync(string line, object request, CancellationToken ct)
+public class PeriodsRenderer : IResultRenderer<SearchResponse>
 {
-    var result = await dispatcher.SendAsync(request, ct);
-
-    if (result.IsFailure) ShowError(line, result.Error);
-    else output.Table(result.Value);              // optional output helper
-
-    return result;                                // lets run modes choose the exit code
+    public IEnumerable<OutputItem> Render(SearchResponse search) =>
+        [new TextOutput(string.Join(Environment.NewLine, search.Periods.Select(Format)))];
 }
 ```
+
+Renderers know nothing about the host: the same renderer feeds the console, a terminal window and a form.
 
 ### 3.4 A test
 
 ```csharp
-var run = await QuickConsoleTest.RunAsync<BookingShell>(["Save()"], services => services.AddSingleton(fakeStore));
+var run = await QuickConsoleTest.RunAsync(["Save()"], services => services.AddSingleton(fakeStore));
 
-Assert.That(run.Results.Single().IsSuccess);
+Assert.That(run.Outcomes.Single().Result.IsSuccess);     // run.Output holds the output items, run.Transcript the text
 ```
 
 ---
@@ -251,27 +271,63 @@ bound with `app.Options<T>(section)`.
 
 ## 6. Segment: app
 
-### 6.1 Builder and shell
+### 6.1 Builder, session and hosts
 
-`QuickConsoleApp` reads startup arguments, collects services, aliases and startup work, registers the
-handlers and runs. `IConsoleShell` is the app's single presentation class:
+`QuickConsoleApp` reads startup arguments, collects services, aliases, renderers, sinks and startup work,
+registers the handlers and builds a **session**, the host-neutral core:
 
-| Member | Called when |
+```csharp
+public interface ICommandSession : IAsyncDisposable
+{
+    IReadOnlyList<CommandInfo> Commands { get; }      // for help, completion, menus
+    bool IsClosed { get; }                            // after Exit()
+    Task<SessionOutcome> ExecuteAsync(string line, CancellationToken ct = default);
+}
+```
+
+`ExecuteAsync` parses the line, answers `Help` and `Exit`, sends anything else through the dispatcher,
+renders the outcome into output items and passes them to every registered `IOutputSink`. It returns a
+`SessionOutcome`: the line, the request, the `Result` and its kind (result, help, exit, blank, parse
+error), so a host can also act on it directly. The session never reads input and never writes to a
+console.
+
+A **host** owns input and decides where output goes:
+
+| Host | Input | Output | Where |
+|---|---|---|---|
+| console | `TextReader` prompt loop; run and script modes; Ctrl+C | console text sink | built in: `app.RunAsync()` |
+| embedded | the app calls `ExecuteAsync`, for example on a text box's Enter key | sinks the app registers, for example `app.AddEventOutput()` raising `Written` for another form to subscribe to | built in: `app.BuildSessionAsync()`, no UI code |
+| terminal window | input line with history in a full-screen terminal UI | output pane | add-on package (6.10) |
+
+**Output items** are plain records every host can show:
+
+| Item | Made from |
 |---|---|
-| `ShowPrompt()` | before each line |
-| `ExecuteAsync(line, request, ct)` | a line became a request; the shell sends it and shows the outcome |
-| `ShowError(line, error)` | a line could not be parsed, or execution threw |
-| `ShowHelp(line, commands)` | `Help()`, or `Help(Name)` with one command and its parameters |
-| `ShowExit(line)` | `Exit()` or the end of input; a blank line only shows the prompt again |
+| `TextOutput(text)` | a string or scalar |
+| `TableOutput(columns, rows)` | a collection of records |
+| `RecordOutput(fields)` | one object |
+| `SuccessOutput` | `Unit` ("OK") |
+| `ErrorOutput(error)` | a failed result or a line that could not be parsed |
+| `HelpOutput(commands)` | `Help()` or `Help(Name)` |
+| `ExitOutput` | `Exit()` or the end of input |
 
-Planned contract changes: `ExecuteAsync` takes a `CancellationToken` and returns the `Result`, so run
-modes know the outcome.
+Each item carries the line it answers. **Renderers** (`IResultRenderer<T>`) turn results into items; the
+default ones cover every shape (6.7), the app adds its own per type. **Sinks** (`IOutputSink`) receive
+the items: the console text sink, an event sink, a recording sink for tests, a JSON sink for scripts.
+
+**Threading.** Sinks are called on the context `ExecuteAsync` was called from, so a WinForms handler can
+touch its controls directly. The session does not use `ConfigureAwait(false)` on the way to the sinks.
+Long commands run asynchronously; one command runs at a time per session (a second `ExecuteAsync` while
+one is running waits).
+
+`IConsoleShell` is today's single presentation class; it is replaced by renderers and the console host
+(plan slice H2). The booking app's formats become renderers.
 
 ### 6.2 Built-in commands
 
 `Help`, `Help(Name)` and `Exit` are built-in requests, so they are parsed and aliased like the app's own.
 
-### 6.3 Run modes
+### 6.3 Run modes (console host)
 
 | Mode | Invocation | Behaviour |
 |---|---|---|
@@ -279,40 +335,45 @@ modes know the outcome.
 | Single command | `app run "Search(H1, 30, SGL)"`, or `app Search H1 30 SGL` | one command, then exit |
 | Script | `app script commands.txt` | lines in order, stop at the first failure unless `--continue` |
 
-Exit codes: 0 success, 1 failed result, 2 parse error, 70 unexpected. With `--output json`, every
-result and error is written as one JSON object per command, so any app can be used from scripts.
+Exit codes: 0 success, 1 failed result, 2 parse error, 70 unexpected, taken from each `SessionOutcome`.
+With `--output json` the console host uses the JSON sink: every result and error is written as one JSON
+object per command, so any app can be used from scripts.
 
 ### 6.4 Cancellation
 
-Ctrl+C cancels the running command and returns to the prompt; a second Ctrl+C at the prompt exits.
+`ExecuteAsync` takes a `CancellationToken`. The console host cancels it on Ctrl+C and returns to the
+prompt; a second Ctrl+C at the prompt exits. Other hosts pass their own token, for example from a Cancel
+button.
 
-### 6.5 Output helpers
+### 6.5 Console text sink
 
-Optional helpers the shell may call; QuickConsole never calls them itself:
+How the console host shows output items:
 
-* a table writer for a list of records (columns from public properties, aligned);
+* `TableOutput` as aligned columns, `RecordOutput` as key/value lines;
 * coloured success and error lines, switched off when output is redirected;
 * a progress indicator for long commands.
 
-### 6.6 Interactive line editing
+Other hosts show the same items their own way: a grid in a form, a list view in a terminal window.
+
+### 6.6 Interactive line editing (console host)
 
 When the console is interactive: history with the arrow keys, Tab completion of command names and
 aliases, and basic line editing. Off when input is redirected.
 
-### 6.7 Default shell
+### 6.7 Default renderers
 
-An optional `DefaultShell` lets a new app start with requests and handlers only:
+Default renderers let a new app start with requests and handlers only, in any host:
 
-| Result | Shown as |
+| Result | Output item |
 |---|---|
-| a collection of records | a table, columns from public properties |
-| one object | key/value lines |
-| `Unit` | `OK` |
-| a scalar or string | the value |
-| an `Error` | coloured line with code and message |
+| a collection of records | `TableOutput`, columns from public properties |
+| one object | `RecordOutput` |
+| `Unit` | `SuccessOutput` |
+| a scalar or string | `TextOutput` |
+| an `Error` | `ErrorOutput` with code and message |
 
-An app adjusts single types with `IResultRenderer<T>` registered in DI, and replaces the whole shell
-when it needs to. `app.RunAsync()` without a shell type uses the default shell.
+An app adjusts single types with `IResultRenderer<T>` registered in DI. With the console host, a new app
+needs no presentation code at all.
 
 ### 6.8 Inline handlers
 
@@ -330,15 +391,28 @@ command that grows moves to a request record and a handler class without changin
 ### 6.9 Prompting for missing arguments
 
 In interactive mode, `Search()` with required arguments missing asks for each one ("hotelId:",
-"days (number):", "roomType [SGL|DBL]:") instead of failing. Run and script modes still fail with the
+"days (number):", "roomType [SGL|DBL]:") instead of failing. The session asks through an
+`IArgumentPrompter` the host provides: the console host reads the next lines, a desktop host may show a
+small dialog, and a host without one gets the usage error. Run and script modes still fail with the
 usage line.
+
+### 6.10 Other hosts
+
+* **Embedded** (built in): `app.BuildSessionAsync()` gives the session without any console. The host
+  calls `ExecuteAsync` with each line and registers sinks. A WinForms sample (`samples/BookingWinForms`,
+  Windows only) shows a text box as input and the output in a second form subscribed to an event sink.
+* **Terminal window** (add-on, optional): `QuickConsole.Terminal` runs the session in a full-screen
+  terminal UI with an output pane, an input line with history and completion from `Commands`, and a
+  status line. Built on a terminal UI library (open question 7).
+* **Anything else** (a chat bot, a web page with a command box, a test) uses the same session and sinks.
 
 ---
 
 ## 7. Cross-cutting
 
-* **Testing (`QuickConsole.Testing`):** runs lines through the real app with test services and returns
-  what the shell received and the results, so a test is about five lines. Handlers and validators stay
+* **Testing (`QuickConsole.Testing`):** runs lines through the real session with test services and a
+  recording sink, and returns the outcomes, the output items and the text transcript, so a test is about
+  five lines. Handlers and validators stay
   plain classes for unit tests.
 * **Getting started:** `samples/HelloQuickConsole` (about 30 lines) and `dotnet new quickconsole`.
 * **Scaffolding:** `dotnet quickconsole add query ListOrders` writes the request, handler and test.
@@ -347,7 +421,8 @@ usage line.
 * **Later, optional:** analyzers (duplicate names, unbindable parameters) and a source generator for the
   registry and invokers (trimming and AOT).
 * **Add-on packages, outside the core:** `QuickConsole.Storage.Json` (JSON file store and a
-  save-after-command behaviour) and `QuickConsole.Spectre` (renderers on Spectre.Console).
+  save-after-command behaviour), `QuickConsole.Spectre` (a console sink on Spectre.Console) and
+  `QuickConsole.Terminal` (the terminal window host, 6.10).
 
 ---
 
@@ -357,7 +432,7 @@ usage line.
 |---|---|---|
 | cqrs | contracts, dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` | behaviours, extra error codes, events |
 | params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, `DateRange`, `RequiredArgument` | "did you mean", own project, startup-argument records, quoted/named/rest, converters, descriptions |
-| app | `QuickConsoleApp`, `IConsoleShell`, loop, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session | configuration in DI, default shell, inline handlers, `Help(Name)`, cancellation, run modes, JSON output, prompting, output helpers, line editing |
+| app | `QuickConsoleApp`, `IConsoleShell`, loop, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session | session API, output items and sinks, embedding, default renderers, WinForms sample, terminal window host, configuration in DI, inline handlers, `Help(Name)`, cancellation, run modes, JSON output, prompting, console text sink, line editing |
 | cross-cutting | tests for each segment | testing package with snapshots, sample, template, scaffolding, packaging, add-ons |
 
 The review of December 2026 found the gaps listed first in each "Open" cell; they are the fixes track
@@ -376,18 +451,24 @@ The review of December 2026 found the gaps listed first in each "Open" cell; the
 | D5 | Events | **In process, after the command succeeds** | Lets apps build projections and notifications; kept small. |
 | D6 | Where `Result` lives | **`QuickConsole.Abstractions`** | Services use it without referencing the console. |
 | D7 | Target frameworks | **net8.0 now; net10.0 when the repo moves** | Keeps CI green; nothing newer is needed. |
-| D8 | Who writes output | **The app's shell**; QuickConsole offers helpers and an optional default shell | Apps differ most in what they show, but a new app should not need a shell to start. |
+| D8 | Who writes output | **Hosts, through sinks**; results become output items through default renderers and the app's own | Apps differ in what they show and where: the same commands must work in a console, a terminal window and a desktop form, and a new app should need no presentation code. |
 | D9 | Segment boundaries | **Namespaces first, packages when needed alone** | Avoids splitting before the boundaries settle. |
 | D10 | Startup arguments and command arguments | **One binder for both** | Same conversion rules and error messages everywhere. |
 | D11 | Persistence and saving | **Left to the app** | Stores differ too much; an app-level behaviour covers saving after commands. |
 | D12 | Handler failures | **`Result` for expected, exceptions for faults** | One catch in the pipeline; handlers stay free of `try/catch`, and signatures say how they fail. |
+| D13 | Front ends | **A host-neutral session**; the console loop is one host | Lets the same app run in a console, a terminal window or a WinForms form; the console-only features (run modes, line editing, Ctrl+C) sit in the console host. |
 
 ### Open questions for the owner
 
 1. Named arguments as `key=value` or `--key value`? (Recommendation: `key=value`, because it stays
    inside the `Name(...)` syntax.)
 2. Are single-command and script modes wanted in the first release?
-3. Own output helpers, or a thin adapter over Spectre.Console?
+3. Console text sink: own formatting, or a thin adapter over Spectre.Console?
 4. Own line editing (history, completion), or leave it to the terminal?
 5. Inline handlers (6.8): wanted, or does one way (records and handler classes) keep things simpler?
 6. Add-on packages: in this repository, or separate ones?
+7. Terminal window host: on an existing terminal UI library (Terminal.Gui), or a small own one?
+   (Recommendation: Terminal.Gui in an add-on package, so the core keeps no third-party dependency.)
+8. Output delivery for embedded hosts: `IOutputSink` plus an event sink (planned), or also
+   `IObservable<OutputItem>`? (Recommendation: sinks and the event sink; an observable adapter is a few
+   lines in the app.)
