@@ -1,10 +1,17 @@
 # QuickConsole: target design
 
-QuickConsole is a framework for triggering CQRS handlers with text commands: typed commands in, typed
-results out. It is made of three segments that work together: **cqrs**, **params** and **app**.
+QuickConsole gives **text and attach access to your CQRS handlers**: typed commands in, typed results out,
+from a prompt, a script, a text box, or a terminal attached to a running app. It is made of three segments
+that work together: **cqrs**, **params** and **app**.
 
 ### Direction
 
+0. **Text and attach access is the product; the CQRS core is the default underneath.** QuickConsole does
+   not compete as one more mediator library. What it adds is reaching handlers through text: a request
+   record becomes a command, and `-r` reaches a running app. Its own CQRS core (Abstractions and Cqrs) is
+   the default and is usable on its own, with no text layer, but it stays **small and close to standard
+   CQRS**: separate command and query dispatch, pipeline behaviours and in-process events, and nothing
+   beyond (D1, D18).
 1. **A framework, not an app.** QuickConsole knows nothing about any business. The hotel-booking app in
    `samples/BookingApp` is only a sample that shows the framework in use.
 2. **Text commands into handlers, wherever the app runs.** A console app is built on it directly. Any
@@ -55,6 +62,8 @@ choice, and it may attach several.
 
 ### Non-goals
 
+* Not a general mediator library: no request/response streaming, no out-of-process messaging, no
+  plugin model for dispatch. The CQRS core stays small (Direction 0); behaviours and events are its limit.
 * Not a general command-line parser for one-shot tools with many flags (use `System.CommandLine`
   for that). QuickConsole is built for interactive and scripted *sessions* of typed commands.
 * Not event sourcing, not a distributed system, no message broker. Commands run in the process that owns
@@ -231,12 +240,27 @@ public interface IRequestHandler<in TRequest, TResponse> where TRequest : IReque
 }
 // ICommandHandler<TCommand>, ICommandHandler<TCommand, TResponse>, IQueryHandler<TQuery, TResponse>
 
+// what application code depends on: the command/query split shows in its constructor
+public interface ICommandDispatcher
+{
+    Task<Result<Unit>> SendAsync(ICommand command, CancellationToken ct = default);
+    Task<Result<TResponse>> SendAsync<TResponse>(ICommand<TResponse> command, CancellationToken ct = default);
+}
+
+public interface IQueryDispatcher
+{
+    Task<Result<TResponse>> QueryAsync<TResponse>(IQuery<TResponse> query, CancellationToken ct = default);
+}
+
+// for generic callers that treat every request alike, such as the text layer
 public interface IDispatcher
 {
     Task<Result<TResponse>> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken ct = default);
     Task<Result<object>> SendAsync(object request, CancellationToken ct = default);   // type known at run time
 }
 ```
+
+All three are one instance with one pipeline, registered by `AddQuickCqrs`.
 
 `Error` codes: `Parse`, `Validation`, `NotFound`, `Unexpected` today; `Conflict`, `Forbidden` and
 `Cancelled` to come. An `Error` will also carry optional **details**, a list of `ErrorDetail(Field, Message)`,
@@ -543,7 +567,7 @@ works for worker services and any generic-host app. The options considered, the 
 
 | Segment | Done |
 |---|---|
-| cqrs | contracts, dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result`, only the caller's cancellation passes through |
+| cqrs | contracts, `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher` (one instance), dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result`, only the caller's cancellation passes through |
 | params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, "did you mean", constructor rejections as validation, `DateRange`, `RequiredArgument` |
 | app | `QuickConsoleApp`, `IConsoleShell`, session API with the console host on top, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session |
 | cross-cutting | tests for each segment |
@@ -556,7 +580,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 
 | # | Decision | Choice | Why |
 |---|---|---|---|
-| D1 | Own dispatcher or a mediator library | **Own** | MediatR is now commercially licensed; our needs are small and the error model is ours. |
+| D1 | Own dispatcher or a mediator library | **Own**, kept (reconfirmed 2026-12-13) | **No licence risk:** MediatR is now commercially licensed. **Fit:** the error model (`Result`, faults as `Unexpected`), the cancellation rules and the runtime-typed `SendAsync(object)` the text layer needs are ours. **Speed:** cached invokers today and a source generator later (X5), with no layers we don't use. |
 | D2 | Reflection or source generator | **Reflection first**, generator later | Value sooner; the generator only changes how metadata is produced. |
 | D3 | Positional or named arguments | **Both** | Positional is fastest to type; named makes long commands readable. |
 | D4 | Commands return a value | **Allowed** (`ICommand<TResponse>`) | Strict void commands force a follow-up query to learn an id. |
@@ -572,6 +596,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D14 | Validation rules | **FluentValidation, built into cqrs**; QuickConsole's own `IValidator<T>` is removed | A rich, well-known rule set (lengths, ranges, regex, conditions, async rules, custom messages) for free; validators stay plain app classes behind one behaviour. Abstractions keeps no dependency, so domain projects do not need it. |
 | D15 | Driving an app from another window | **Any host can expose its session on a local pipe (`-r`); `-p` runs the line in a new process** | Starting a second instance (a whole ASP.NET app) to run one line is slow and cannot see live memory; a local pipe limited to the app's own account needs no network exposure, and `-p` still works when the app is down. |
 | D16 | Command-line vocabulary | **One for every app: `-p` and `-r`, each with a line, `--script` or nothing (prompt)** | Console apps and host apps are used the same way from a terminal; one runner serves both. |
+| D18 | Positioning and the size of the CQRS core | **Text and attach access to CQRS handlers is the product; the own CQRS core is the default, small and standard**: separate `ICommandDispatcher` and `IQueryDispatcher`, behaviours (C2–C5), in-process events (C6), and no more | Competing as one more mediator adds little; reaching handlers as text, from scripts and from another window, is what no mediator offers. A small standard core is quick, fits the text layer and stays easy to replace or adapt later. |
 | D17 | Samples | **The booking app is a sample only**; framework docs use a neutral example | Keeps the framework free of one business, and shows that an app's text is its own formatter. |
 
 ### Open questions for the owner

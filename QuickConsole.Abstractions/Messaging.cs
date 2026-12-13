@@ -88,9 +88,61 @@ public interface IValidator<in TRequest>
 }
 
 /// <summary>
-/// Sends a request to its single <see cref="IRequestHandler{TRequest, TResponse}"/> after its
-/// <see cref="IValidator{TRequest}"/>s have passed. Register it with
-/// <c>services.AddQuickCqrs(assemblies)</c> from <c>QuickConsole.Cqrs</c>.
+/// The write side's entry point: sends an <see cref="ICommand"/> or <see cref="ICommand{TResponse}"/> to its
+/// handler. Application code that changes state depends on this rather than on <see cref="IDispatcher"/>, so
+/// the command/query split shows in its constructor.
+/// </summary>
+/// <remarks>
+/// Registered by <c>services.AddQuickCqrs(assemblies)</c> from <c>QuickConsole.Cqrs</c>, as the same instance
+/// as <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; the pipeline (validators, error handling,
+/// DI scope per request) is identical for all three.
+/// </remarks>
+public interface ICommandDispatcher
+{
+    /// <summary>Validates and handles a command that returns nothing.</summary>
+    /// <param name="command">The command to send; not null.</param>
+    /// <param name="cancellationToken">Cancels the command; passed on to the handler.</param>
+    /// <returns><see cref="Unit.Value"/> on success, or the validator's or handler's failure.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="command"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    Task<Result<Unit>> SendAsync(ICommand command, CancellationToken cancellationToken = default);
+
+    /// <summary>Validates and handles a command that returns a value, such as the id of what it created.</summary>
+    /// <typeparam name="TResponse">The value the command returns.</typeparam>
+    /// <param name="command">The command to send; not null.</param>
+    /// <param name="cancellationToken">Cancels the command; passed on to the handler.</param>
+    /// <returns>The handler's result, or the validator's failure.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="command"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    Task<Result<TResponse>> SendAsync<TResponse>(ICommand<TResponse> command, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// The read side's entry point: sends an <see cref="IQuery{TResponse}"/> to its handler. Code that only reads
+/// depends on this, so it cannot send a command by accident.
+/// </summary>
+/// <remarks>
+/// Registered by <c>services.AddQuickCqrs(assemblies)</c> as the same instance as
+/// <see cref="ICommandDispatcher"/> and <see cref="IDispatcher"/>.
+/// </remarks>
+public interface IQueryDispatcher
+{
+    /// <summary>Validates and handles a query.</summary>
+    /// <typeparam name="TResponse">The value the query returns.</typeparam>
+    /// <param name="query">The query to send; not null.</param>
+    /// <param name="cancellationToken">Cancels the query; passed on to the handler.</param>
+    /// <returns>The handler's result, or the validator's failure.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="query"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    Task<Result<TResponse>> QueryAsync<TResponse>(IQuery<TResponse> query, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Sends any request to its single <see cref="IRequestHandler{TRequest, TResponse}"/> after its
+/// <see cref="IValidator{TRequest}"/>s have passed. For generic callers that handle commands and queries
+/// alike, such as the text layer; application code prefers <see cref="ICommandDispatcher"/> and
+/// <see cref="IQueryDispatcher"/>. Register it with <c>services.AddQuickCqrs(assemblies)</c> from
+/// <c>QuickConsole.Cqrs</c>.
 /// </summary>
 public interface IDispatcher
 {

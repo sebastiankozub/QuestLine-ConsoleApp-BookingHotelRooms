@@ -1,10 +1,13 @@
 # QuickConsole
 
-A .NET framework for triggering CQRS handlers with text commands: write a request record and a handler,
-and QuickConsole turns lines like `ListOrders(C42, 30)` into typed requests and hands back typed results.
+**Text and attach access to your CQRS handlers.** Write a request record and a handler, and QuickConsole
+turns lines like `ListOrders(C42, 30)` into typed requests and hands back typed results.
 
 Where it is going (see the [design](docs/quickconsole-framework-design.md#direction)):
 
+* **Not another mediator.** What QuickConsole adds is reaching handlers through text, from a prompt, a
+  script or another window. Its own CQRS core is the default and works on its own. It stays small and
+  standard (separate command and query dispatch, behaviours, events) and free of licence risk.
 * **A framework, not an app.** The hotel-booking app in `samples/BookingApp` is only a sample.
 * **Text commands wherever the app runs.** A console app of its own, or inside any other app (a desktop
   app, a service, a web app), driven from a terminal in another window with `-r` (the running instance)

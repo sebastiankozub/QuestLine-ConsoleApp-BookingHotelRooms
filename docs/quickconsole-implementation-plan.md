@@ -2,7 +2,9 @@
 
 Plan for building the framework described in [quickconsole-framework-design.md](quickconsole-framework-design.md).
 
-**Direction** (design, "Direction"): QuickConsole triggers CQRS handlers with text commands; the booking
+**Direction** (design, "Direction"): QuickConsole gives text and attach access to CQRS handlers; it does
+not compete as one more mediator. Its own CQRS core is the default, usable alone, and stays small and
+standard: separate command and query dispatch, behaviours and events, nothing more (D1, D18). The booking
 app is only a sample. It runs as a console app of its own or inside any other app, which a terminal in
 another window drives with `-r` (the running instance) or `-p` (a new process). ASP.NET is a first-class
 host ([quickconsole-aspnet.md](quickconsole-aspnet.md)). Output stays the handler's C# object until a
@@ -44,7 +46,7 @@ say *when*, each ending in something a user can do that they could not do before
 | Area | What |
 |---|---|
 | shared | `QuickConsole.Abstractions`: `Result`, `Result<T>`, `Error`, `Unit`, request and handler contracts, `IValidator<T>` (to be replaced by FluentValidation in C4), `IDispatcher`, `DateRange` |
-| cqrs | `QuickConsole.Cqrs`: dispatcher with a DI scope per request, cached invokers, validators, `SendAsync(object)`, handler scanning |
+| cqrs | `QuickConsole.Cqrs`: `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher`, one instance (C0); dispatcher with a DI scope per request, cached invokers, validators, `SendAsync(object)`, handler scanning |
 | params | line parser, command registry with names and aliases, positional binder with `IParsable<T>`, enums, nullable and optional parameters, `RequiredArgument` |
 | app | `QuickConsoleApp`, `IConsoleShell`, `Help`, `Exit`, `OnStart`; the booking sample's `BookingShell` writes all output |
 | app (H1) | host-neutral `ICommandSession`: `ExecuteAsync(line, ct)` returns a `SessionOutcome` (line, kind, request, `Result`); `Commands` (read-only, built-ins last); `IsClosed` after `Exit()`. The prompt loop is the console host on top of it; the session sends the requests and the shell's `ShowResult` only shows them. Only the caller's own cancellation passes through the session and the dispatcher; a handler's own timeout is `Unexpected` |
@@ -77,11 +79,14 @@ cancellation is A2. Arguments containing `,` or `)` are P3; skipping an optional
 
 ### 3.1 cqrs track
 
-**Goal:** cross-cutting behaviour written once around every request, and events. Persistence stays the
+**Goal:** a small, standard CQRS core that is the default under the text layer and usable on its own:
+separate command and query dispatch, cross-cutting behaviour written once around every request, and
+events. It stops there: no streaming, no out-of-process messaging (design D18). Persistence stays the
 app's business: no unit of work or repositories in the framework.
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
+| C0 Command and query dispatch (done) | `ICommandDispatcher` (`SendAsync` for `ICommand` and `ICommand<T>`) and `IQueryDispatcher` (`QueryAsync`) in Abstractions, next to `IDispatcher`, which stays for generic callers such as the text layer. `AddQuickCqrs` registers one singleton behind all three, so the pipeline is the same. | S | – | tests: one instance behind three contracts; queries, commands with and without a value, validation, faults and cancellation through the new contracts. |
 | C1 Error codes and details | `Error.Conflict`, `Forbidden`, `Cancelled`; optional `Details` on `Error`, a list of `ErrorDetail(Field, Message)`; equality stays by value, details included; `ToString` lists them. `Result` and `Result<T>` compare by value too, so `SessionOutcome` records do (today `Result` compares by reference: found in H1). | S | – | tests for the factories, details and equality. |
 | C2 Behaviour infrastructure | `IPipelineBehavior<TRequest, TResponse>`, ordering, composition in the dispatcher. Behaviours are the way to wrap dispatch: since H1 the shell no longer sends, and `AddQuickCqrs` replaces an `IDispatcher` the app registered (`AddSingleton`, not `TryAdd`); the README says so. | S | – | tests: order, short-circuit, behaviour sees request and result. |
 | C3 Exception behaviour | Move the dispatcher's `try/catch` into a behaviour; `OperationCanceledException` becomes `Error.Cancelled` when the caller's token was cancelled; a handler's own timeout stays `Unexpected` (H1). The full exception is logged (C5); the user sees a generic message with a short id that matches the log entry, not `ex.Message`. | S | C1, C2 | tests, including cancellation; dispatcher has no `try/catch`. |
@@ -313,6 +318,7 @@ M0 Review fixes (closed)
 M1 Output as data
 
 - [x] H1 Session API
+- [x] C0 Command and query dispatch (taken early, outside the milestone order)
 - [ ] C1 Error codes and details
 - [ ] H2 Output sinks and formatters
 - [ ] S4 Polished console output

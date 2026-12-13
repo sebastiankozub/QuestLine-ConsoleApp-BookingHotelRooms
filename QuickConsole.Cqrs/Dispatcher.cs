@@ -9,12 +9,13 @@ namespace QuickConsole.Cqrs;
 /// and an unexpected exception is returned as an <see cref="Error.UnexpectedCode"/> failure.
 /// </summary>
 /// <remarks>
-/// Internal: callers depend on <see cref="IDispatcher"/>, registered by
+/// Internal: callers depend on <see cref="ICommandDispatcher"/>, <see cref="IQueryDispatcher"/> or
+/// <see cref="IDispatcher"/>, all three resolved to one instance by
 /// <see cref="CqrsServiceCollectionExtensions.AddQuickCqrs"/>. Invokers are cached per request type, so the
 /// reflection cost is paid once.
 /// </remarks>
 /// <param name="scopeFactory">Creates the DI scope each request runs in.</param>
-internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatcher
+internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatcher, ICommandDispatcher, IQueryDispatcher
 {
     private static readonly ConcurrentDictionary<(Type Request, Type Response), Invoker> Invokers = new();
 
@@ -27,6 +28,18 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatche
 
         return InScopeAsync(services => invoker.InvokeAsync(request, services, cancellationToken), cancellationToken);
     }
+
+    /// <inheritdoc />
+    public Task<Result<Unit>> SendAsync(ICommand command, CancellationToken cancellationToken = default) =>
+        SendAsync<Unit>(command, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<Result<TResponse>> SendAsync<TResponse>(ICommand<TResponse> command, CancellationToken cancellationToken = default) =>
+        SendAsync((IRequest<TResponse>)command, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<Result<TResponse>> QueryAsync<TResponse>(IQuery<TResponse> query, CancellationToken cancellationToken = default) =>
+        SendAsync((IRequest<TResponse>)query, cancellationToken);
 
     /// <inheritdoc />
     public Task<Result<object>> SendAsync(object request, CancellationToken cancellationToken = default)

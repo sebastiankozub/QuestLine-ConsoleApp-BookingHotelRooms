@@ -64,4 +64,4 @@ If your `ShowResult`, `ShowHelp` or `ShowExit` throws, the host reports it throu
 Override it with `[ConsoleCommand(Usage = "...")]` when the format needs explaining, such as a date
 format. The same usage string is appended to argument errors, so a good usage line helps in both places.
 
-Next: [Using the dispatcher without a console](dispatcher-only.md).
+Next: [Using the CQRS core without a console](dispatcher-only.md).

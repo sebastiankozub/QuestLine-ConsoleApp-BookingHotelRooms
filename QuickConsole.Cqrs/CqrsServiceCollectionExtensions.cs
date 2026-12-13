@@ -15,7 +15,8 @@ public static class CqrsServiceCollectionExtensions
     /// A request may have one handler only.
     /// </summary>
     /// <remarks>
-    /// <see cref="IDispatcher"/> is a singleton; each concrete, non-generic implementation of
+    /// One singleton dispatcher is registered behind <see cref="ICommandDispatcher"/>,
+    /// <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; each concrete, non-generic implementation of
     /// <see cref="IRequestHandler{TRequest, TResponse}"/> or <see cref="IValidator{TRequest}"/> is registered as
     /// transient. Handlers registered before this call count against the one-handler rule.
     /// </remarks>
@@ -25,7 +26,10 @@ public static class CqrsServiceCollectionExtensions
     /// <exception cref="InvalidOperationException">Two handlers answer the same request type.</exception>
     public static IServiceCollection AddQuickCqrs(this IServiceCollection services, params Assembly[] assemblies)
     {
-        services.AddSingleton<IDispatcher, Dispatcher>();
+        services.AddSingleton<Dispatcher>();
+        services.AddSingleton<IDispatcher>(provider => provider.GetRequiredService<Dispatcher>());
+        services.AddSingleton<ICommandDispatcher>(provider => provider.GetRequiredService<Dispatcher>());
+        services.AddSingleton<IQueryDispatcher>(provider => provider.GetRequiredService<Dispatcher>());
 
         var types = assemblies
             .Distinct()

@@ -19,7 +19,7 @@ public async Task Cancelling_an_unknown_order_is_not_found()
 ## Through the dispatcher
 
 To check that validators and handlers work together, register them with `AddQuickCqrs` and send the
-request. See [Using the dispatcher without a console](dispatcher-only.md).
+request. See [Using the CQRS core without a console](dispatcher-only.md).
 
 ## Parsing and binding
 

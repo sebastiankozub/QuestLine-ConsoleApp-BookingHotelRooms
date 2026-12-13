@@ -17,6 +17,7 @@ State as of December 2026.
 |---|---|---|
 | Requests are typed messages, not strings | ✅ | `ICommand`, `ICommand<T>`, `IQuery<T>` in `QuickConsole.Abstractions/Messaging.cs` |
 | Commands and queries have separate handler contracts | ✅ | `ICommandHandler<,>`, `IQueryHandler<,>` |
+| Commands and queries have separate dispatch | ✅ | `ICommandDispatcher`, `IQueryDispatcher`; `IDispatcher` for generic callers; one instance (C0) |
 | One dispatcher, a DI scope per request | ✅ | `QuickConsole.Cqrs/Dispatcher.cs` |
 | Outcomes are values, not exceptions | ✅ | `Result`, `Result<T>`, `Error` |
 | Rules run before the handler | ✅ | `IValidator<T>`, run by the dispatcher |

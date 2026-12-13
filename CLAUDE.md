@@ -1,6 +1,8 @@
 # QuickConsole
 
-A .NET 8 framework that turns text commands into CQRS requests. The framework is `QuickConsole.Abstractions`,
+A .NET 8 framework giving text and attach access to CQRS handlers. It is not another mediator: its own
+CQRS core stays small and standard (separate command and query dispatch, behaviours, events, nothing
+more) and has no licence risk (design D1, D18). The framework is `QuickConsole.Abstractions`,
 `QuickConsole.Cqrs` and `QuickConsole`. `samples/BookingApp` is a sample only. `Eratostenes` is unrelated.
 
 ```powershell
