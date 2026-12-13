@@ -40,7 +40,8 @@ Key design ideas:
 * **Commands come from types.** Duplicate names, clashing aliases and parameters that cannot be bound
   fail at startup.
 * **Failures are values.** Expected failures are a failed `Result` with an `Error(Code, Message)`.
-  Unexpected exceptions become an `Unexpected` error, and the session goes on.
+  Faults simply throw: the dispatcher turns them into an `Unexpected` error, and the session goes on.
+  Handlers need no `try/catch`.
 
 ---
 
@@ -95,6 +96,10 @@ public class CancelOrderCommandHandler(IOrderService orders) : ICommandHandler<C
 Command parameters can be `string`, enums, any `IParsable<T>` type (`int`, `decimal`, `DateOnly`,
 `Guid`, `DateRange`, your own), their nullable forms, and may have default values.
 `[ConsoleCommand]` can set the name, aliases and usage text.
+
+A handler **returns** expected failures (`Error.NotFound`, `Error.Validation`, ...) and lets anything
+else **throw**; the dispatcher catches it and returns `Error.Unexpected`. Catch inside a handler only to
+turn one specific exception into a meaningful error.
 
 ### 2.3 Write the shell
 

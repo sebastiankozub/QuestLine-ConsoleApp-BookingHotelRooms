@@ -68,9 +68,24 @@ caller would need a follow-up query just to learn the id.
 
 ### 2.3 Outcomes as values
 
-Expected outcomes ("hotel not found", a rule violation) are a failed `Result` with an
-`Error(Code, Message)`. Exceptions are only for faults. The shell shows parse errors and handler errors
-the same way, and run modes will map error codes to exit codes.
+A failure takes one of two channels, depending on its kind:
+
+| Kind | Example | Handler | Reaches the app as |
+|---|---|---|---|
+| **Expected**, part of the business | hotel not found, room full, date in the past | **returns** a failed `Result`: `return Error.NotFound(...)` | that `Error` |
+| **Fault**, a bug or a broken environment | null reference, file locked, disk full | lets the exception **propagate** | `Error.Unexpected` |
+
+* **One catch for everyone.** The dispatcher (later `ExceptionBehavior`, C3) catches every exception
+  except cancellation and turns it into `Error.Unexpected`. `SendAsync` therefore always returns a
+  `Result`: the app needs no `try/catch` around it, and handlers need none inside.
+* **Catch in a handler only to translate a specific exception** into a meaningful error, for example
+  `IOException` on save into `Error.Conflict("bookings file is locked")`. Never a catch-all.
+* **Do not throw for expected cases.** If the user can cause it, return it. The signature then says how
+  a handler can fail, and no stack trace is built for an ordinary outcome.
+* **Cancellation passes through** today; C3 turns it into `Error.Cancelled`.
+
+The shell shows parse errors and handler errors the same way, and run modes will map error codes to
+exit codes.
 
 ---
 

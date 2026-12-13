@@ -176,6 +176,11 @@ public interface IDispatcher
 `Error` codes: `Parse`, `Validation`, `NotFound`, `Unexpected` today; `Conflict`, `Forbidden` and
 `Cancelled` to come.
 
+**Errors versus exceptions.** Handlers return expected failures as a failed `Result` and let faults
+throw. `ExceptionBehavior` is the single place that turns an exception into `Error.Unexpected`, so
+handlers have no `try/catch` unless they translate one specific exception into a meaningful error. See
+[quickconsole-cqrs.md § 2.3](quickconsole-cqrs.md#23-outcomes-as-values).
+
 ### 4.2 Dispatcher and pipeline (`QuickConsole.Cqrs`)
 
 * **Resolution:** a cached invoker per request type; the handler comes from a **new DI scope per
@@ -316,12 +321,13 @@ aliases, and basic line editing. Off when input is redirected.
 | D3 | Positional or named arguments | **Both** | Positional is fastest to type; named makes long commands readable. |
 | D4 | Commands return a value | **Allowed** (`ICommand<TResponse>`) | Strict void commands force a follow-up query to learn an id. |
 | D5 | Events | **In process, after the command succeeds** | Lets apps build projections and notifications; kept small. |
-| D11 | Persistence and saving | **Left to the app** | Stores differ too much; an app-level behaviour covers saving after commands. |
 | D6 | Where `Result` lives | **`QuickConsole.Abstractions`** | Services use it without referencing the console. |
 | D7 | Target frameworks | **net8.0 now; net10.0 when the repo moves** | Keeps CI green; nothing newer is needed. |
 | D8 | Who writes output | **The app's shell**; QuickConsole offers helpers | Apps differ most in what they show. |
 | D9 | Segment boundaries | **Namespaces first, packages when needed alone** | Avoids splitting before the boundaries settle. |
 | D10 | Startup arguments and command arguments | **One binder for both** | Same conversion rules and error messages everywhere. |
+| D11 | Persistence and saving | **Left to the app** | Stores differ too much; an app-level behaviour covers saving after commands. |
+| D12 | Handler failures | **`Result` for expected, exceptions for faults** | One catch in the pipeline; handlers stay free of `try/catch`, and signatures say how they fail. |
 
 ### Open questions for the owner
 
