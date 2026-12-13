@@ -1,0 +1,120 @@
+using BookingApp.Service;
+using BookingData;
+using ConsoleBookingApp;
+using ConsoleBookingApp.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using QuickConsole;
+using QuickConsole.Abstractions;
+
+namespace ConsoleBookingAppTest;
+
+/// <summary>The app as the user sees it: typed lines in, console text out.</summary>
+public class BookingShellTests
+{
+    private FakeDataContext _dataContext = null!;
+
+    [SetUp]
+    public void SetUp() => _dataContext = new FakeDataContext();
+
+    private async Task<string> Run(string typed, Result<IEnumerable<RoomAvaialabilityServiceResult>>? availability = null)
+    {
+        var app = QuickConsoleApp.CreateBuilder([]);
+        app.Input = new StringReader(typed);
+        app.Aliases["Availability"] = "Availa";
+
+        var output = new StringWriter();
+        app.Services
+            .AddSingleton<IDataContext>(_dataContext)
+            .AddSingleton<IRoomAvailabilityService>(new FakeAvailabilityService(
+                availability ?? Result.Success(Enumerable.Empty<RoomAvaialabilityServiceResult>())))
+            .AddSingleton(new UserInterfaceOptions { CommandPrompt = ">>" })
+            .AddSingleton<TextWriter>(output);
+
+        await app.RunAsync<BookingShell>();
+
+        return output.ToString();
+    }
+
+    private static string Lines(params string[] lines) => string.Concat(lines.Select(l => l + Environment.NewLine));
+
+    private static Result<IEnumerable<RoomAvaialabilityServiceResult>> Free(params RoomAvaialabilityServiceResult[] items)
+        => Result.Success<IEnumerable<RoomAvaialabilityServiceResult>>(items);
+
+    [Test]
+    public async Task Search_PrintsAggregatedPeriodsAndGaps()
+    {
+        var day = new DateOnly(2027, 1, 1);
+
+        var text = await Run("Search(H1, 5, SGL)", Free(
+            new RoomAvaialabilityServiceResult(day, 2, 3),                 // 2 days with 3 free
+            new RoomAvaialabilityServiceResult(day.AddDays(1), 2, 3),
+            new RoomAvaialabilityServiceResult(day.AddDays(2), 1, 0),      // sold out gap -> one blank line
+            new RoomAvaialabilityServiceResult(day.AddDays(3), 1, 0),
+            new RoomAvaialabilityServiceResult(day.AddDays(4), 1, 1)));    // single day
+
+        Assert.That(text, Does.Contain(Lines("(20270101 - 20270102,3),", "", "(20270105,1),")));
+    }
+
+    [Test]
+    public async Task AliasedAvailability_PrintsOneLinePerDay()
+    {
+        var day = new DateOnly(2027, 1, 15);
+
+        var text = await Run("Availa(H1, 20270115-20270116, DBL)", Free(
+            new RoomAvaialabilityServiceResult(day, 1, 2),
+            new RoomAvaialabilityServiceResult(day.AddDays(1), 1, 0)));
+
+        Assert.That(text, Does.Contain(Lines("20270115 - 2", "20270116 - 0")));
+    }
+
+    [Test]
+    public async Task Save_SavesAndPrintsSaved()
+    {
+        var text = await Run("Save()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(text, Does.Contain("Command result: " + Environment.NewLine + Environment.NewLine + "Saved"));
+            Assert.That(_dataContext.SaveCalls, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task Failure_IsPrintedWithItsCode_AndTheLoopGoesOn()
+    {
+        var text = await Run(Lines("Search(H1, 0, SGL)", "Save()"));
+
+        Assert.That(text, Does.Contain("Error message: [Validation]").And.Contain("Saved"));
+    }
+
+    [TestCase("Nope()", "Command ['Nope()'] not found. Try Help()")]
+    [TestCase("bad input", "Invalid command format.")]
+    public async Task LineThatIsNoCommand_PointsToHelp(string line, string expected)
+    {
+        var text = await Run(line);
+
+        Assert.That(text, Does.Contain(expected).And.Contain("Try Help() to check for existing commands."));
+    }
+
+    [Test]
+    public async Task Help_ListsCommands_BuiltInsLast()
+    {
+        var text = await Run("Help()");
+
+        Assert.That(text, Does.Contain(Lines("Available commands:", "Availability()", "QueryAutoAdded()", "Save()",
+            "Search()", "TestCommand()", "Help()", "Exit()")));
+    }
+
+    [TestCase("Exit()")]
+    [TestCase("")]
+    public async Task ExitOrBlankLine_LeavesWithoutReadingFurther(string line)
+    {
+        var text = await Run(Lines(line, "Save()"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(text, Does.Contain("Application is closing..."));
+            Assert.That(_dataContext.SaveCalls, Is.Zero);
+        });
+    }
+}

@@ -1,6 +1,3 @@
-﻿using Microsoft.Extensions.Options;
-using System.ComponentModel.DataAnnotations;
-
 namespace ConsoleBookingApp.Configuration;
 
 public class MyFirstClass
@@ -21,32 +18,10 @@ public class SecondOptions
 
 public class UserInterfaceOptions
 {
-    public const string UserInterfaceSegmentName = "UserInterface";
+    public const string SectionName = "UserInterface";
 
-    [Required]
-    [MinLength(1)]
-    public required string CommandPrompt { get; set; }
+    public string CommandPrompt { get; set; } = string.Empty;
 
-    [Required]
-    [ValidateObjectMembers]
-    public required UserInterfaceCommandsOptions CommandsAliases { get; set; }
+    /// <summary>Command name to alias, for example "Availability": "Availa".</summary>
+    public Dictionary<string, string> CommandsAliases { get; set; } = new();
 }
-
-public class UserInterfaceCommandsOptions
-{
-    public const string CommandsSegmentName = UserInterfaceOptions.UserInterfaceSegmentName + ":CommandsAliases";
-
-    [MinLength(3)]
-    public required string Help { get; set; }
-
-    [MinLength(3)]
-    public required string Exit { get; set; }
-
-    [MinLength(3)]
-    public required string Search { get; set; }
-
-    [Required]
-    [MinLength(3)]
-    public required string Availability { get; set; }
-}
-

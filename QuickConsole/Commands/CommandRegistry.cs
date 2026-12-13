@@ -1,5 +1,4 @@
 using System.Reflection;
-using Microsoft.Extensions.DependencyInjection;
 using QuickConsole.Abstractions;
 
 namespace QuickConsole.Commands;
@@ -9,7 +8,6 @@ internal sealed class CommandDescriptor
     public required string Name { get; init; }
     public required string Usage { get; init; }
     public required ConstructorInfo Constructor { get; init; }
-    public required CommandExecutor Executor { get; init; }
 }
 
 /// <summary>
@@ -80,14 +78,11 @@ internal sealed class CommandRegistry
             throw new InvalidOperationException(
                 $"Command '{name}': parameter '{unsupported.Name}' has type {unsupported.ParameterType.Name}, which is not IParsable<T>.");
 
-        var executorType = typeof(CommandExecutor<,>).MakeGenericType(type, RequestContract(type)!.GetGenericArguments()[0]);
-
         return new CommandDescriptor
         {
             Name = name,
             Usage = attribute?.Usage ?? $"{name}({string.Join(", ", parameters.Select(p => ArgumentBinder.DisplayName(p.Name!)))})",
             Constructor = constructors[0],
-            Executor = (CommandExecutor)Activator.CreateInstance(executorType)!,
         };
     }
 

@@ -68,6 +68,50 @@ public class DispatcherTests
             () => dispatcher.SendAsync(new Ping(1), new CancellationToken(canceled: true)));
     }
 
+    // ---- request type known only at run time ------------------------------------
+
+    [Test]
+    public async Task UntypedRequest_ReachesItsHandler()
+    {
+        using var services = Build();
+        object request = new Ping(1);
+
+        var result = await services.GetRequiredService<IDispatcher>().SendAsync(request);
+
+        Assert.That(result.Value, Is.InstanceOf<Guid>());
+    }
+
+    [Test]
+    public async Task UntypedRequest_StillRunsValidators()
+    {
+        using var services = Build();
+        object request = new Ping(0);
+
+        var result = await services.GetRequiredService<IDispatcher>().SendAsync(request);
+
+        Assert.That(result.Error.Code, Is.EqualTo(Error.ValidationCode));
+    }
+
+    [Test]
+    public async Task UntypedObjectThatIsNoRequest_Fails()
+    {
+        using var services = Build();
+
+        var result = await services.GetRequiredService<IDispatcher>().SendAsync(new object());
+
+        Assert.That(result.Error.Code, Is.EqualTo(Error.UnexpectedCode));
+    }
+
+    [Test]
+    public async Task MissingHandler_Fails()
+    {
+        using var services = Build();
+
+        var result = await services.GetRequiredService<IDispatcher>().SendAsync(new ListRoomsQuery());
+
+        Assert.That(result.Error.Message, Does.Contain(nameof(ListRoomsQuery)));
+    }
+
     // ---- registry --------------------------------------------------------------
 
     public record ListRoomsQuery : IQuery<int>;

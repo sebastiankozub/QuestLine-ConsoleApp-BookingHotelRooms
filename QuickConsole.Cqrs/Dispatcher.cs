@@ -10,30 +10,63 @@ namespace QuickConsole.Cqrs;
 /// </summary>
 public sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatcher
 {
-    private static readonly ConcurrentDictionary<(Type Request, Type Response), object> Invokers = new();
+    private static readonly ConcurrentDictionary<(Type Request, Type Response), Invoker> Invokers = new();
 
-    public async Task<Result<TResponse>> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
+    public Task<Result<TResponse>> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var invoker = (Invoker<TResponse>)Invokers.GetOrAdd(
-            (request.GetType(), typeof(TResponse)),
-            key => Activator.CreateInstance(typeof(Invoker<,>).MakeGenericType(key.Request, key.Response))!);
+        var invoker = (Invoker<TResponse>)GetInvoker(request.GetType(), typeof(TResponse));
 
+        return InScopeAsync(services => invoker.InvokeAsync(request, services, cancellationToken));
+    }
+
+    public Task<Result<object>> SendAsync(object request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var contract = request.GetType().GetInterfaces()
+            .FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequest<>));
+
+        if (contract is null)
+            return Task.FromResult(Result.Failure<object>(Error.Unexpected($"{request.GetType().Name} is not a request.")));
+
+        var invoker = GetInvoker(request.GetType(), contract.GetGenericArguments()[0]);
+
+        return InScopeAsync(services => invoker.InvokeUntypedAsync(request, services, cancellationToken));
+    }
+
+    private static Invoker GetInvoker(Type requestType, Type responseType) => Invokers.GetOrAdd(
+        (requestType, responseType),
+        key => (Invoker)Activator.CreateInstance(typeof(Invoker<,>).MakeGenericType(key.Request, key.Response))!);
+
+    private async Task<Result<T>> InScopeAsync<T>(Func<IServiceProvider, Task<Result<T>>> send)
+    {
         try
         {
             await using var scope = scopeFactory.CreateAsyncScope();
-            return await invoker.InvokeAsync(request, scope.ServiceProvider, cancellationToken);
+            return await send(scope.ServiceProvider);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return Result.Failure<TResponse>(Error.Unexpected(ex.Message));
+            return Result.Failure<T>(Error.Unexpected(ex.Message));
         }
     }
 
-    private abstract class Invoker<TResponse>
+    private abstract class Invoker
+    {
+        public abstract Task<Result<object>> InvokeUntypedAsync(object request, IServiceProvider services, CancellationToken cancellationToken);
+    }
+
+    private abstract class Invoker<TResponse> : Invoker
     {
         public abstract Task<Result<TResponse>> InvokeAsync(IRequest<TResponse> request, IServiceProvider services, CancellationToken cancellationToken);
+
+        public override async Task<Result<object>> InvokeUntypedAsync(object request, IServiceProvider services, CancellationToken cancellationToken)
+        {
+            var result = await InvokeAsync((IRequest<TResponse>)request, services, cancellationToken);
+            return result.Map<object>(value => value!);
+        }
     }
 
     private sealed class Invoker<TRequest, TResponse> : Invoker<TResponse> where TRequest : IRequest<TResponse>

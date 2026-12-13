@@ -1,11 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using ConsoleBookingApp.Configuration;
-using ConsoleBookingApp.Handlers;
 using BookingData;
 using BookingApp.Service;
 using QuickConsole;
-using QuickConsole.Configuration;
 
 namespace ConsoleBookingApp;
 
@@ -27,85 +25,48 @@ internal class ConsoleBookingAppEntry
 
     private static async Task RunAsync(string[] args)
     {
-        // ENVIRONMENT VARIABLES
-        var appEnvironment = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
+        var app = QuickConsoleApp.CreateBuilder(args);
+
+        // STARTUP ARGUMENTS
+        var hotelsFilename = app.RequiredArgument("hotels");
+        var bookingsFilename = app.RequiredArgument("bookings");
 
         // JSON CONFIG FILES
-        var configBuilder = new ConfigurationBuilder();
-        configBuilder
+        var appEnvironment = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
+        app.Configuration
             .SetBasePath(Directory.GetCurrentDirectory())
             .AddJsonFile("config.json", optional: false)
             .AddJsonFile($"config.{appEnvironment}.json", optional: false);
 
-        var configuration = configBuilder.Build();
-
-
-
-        // DEPENDENCY INJECTION 
-        var services = new ServiceCollection();
-
-
-
-
-        services
-            .AddSingleton<IConfigurationRoot>(configuration);
-
-
-
-
-
-
-
+        app.Services.AddSingleton<IConfigurationRoot>(app.Configuration);
 
         // OPTIONS PATTERN & CONFIGURATION POCOS
-        var myFirstClass = configuration.GetSection(MyFirstClass.MyFirstClassSegmentName).Get<MyFirstClass>();
+        var myFirstClass = app.Configuration.GetSection(MyFirstClass.MyFirstClassSegmentName).Get<MyFirstClass>();
         if (myFirstClass is not null)
-            services.AddSingleton<MyFirstClass>(myFirstClass);
+            app.Services.AddSingleton<MyFirstClass>(myFirstClass);
 
-        var mySecondClass = configuration.GetSection(SecondOptions.SecondSegmentName).Get<SecondOptions>();
+        var mySecondClass = app.Configuration.GetSection(SecondOptions.SecondSegmentName).Get<SecondOptions>();
         if (mySecondClass is not null)
-            services.AddSingleton<SecondOptions>(mySecondClass);
-
-
+            app.Services.AddSingleton<SecondOptions>(mySecondClass);
 
         // BOOKING APP DOMAIN
-        // DATALAYER
-        services
-            .AddSingleton<IDataContext>(sp => {
-                var consoleArgsParser = sp.GetRequiredService<ConsoleBookingAppArgsParser>(); // TODO change into QuickConsole/RunCommandArgsManager one 
-                var (hotelsFilename, bookingsFilname) = consoleArgsParser.Parse();
-                var dataContext = new DataContext(hotelsFilename, bookingsFilname);
-                return dataContext;
-            });
+        app.Services.AddSingleton<IDataContext>(_ => new DataContext(hotelsFilename, bookingsFilename));
+        app.Services.AddTransient<IRoomAvailabilityService, RoomAvailabilityService>();
 
-        // SERVICES
-        services.AddTransient<IRoomAvailabilityService, RoomAvailabilityService>();
+        // USER INTERFACE
+        var userInterface = app.Configuration.GetSection(UserInterfaceOptions.SectionName).Get<UserInterfaceOptions>();
+        if (string.IsNullOrEmpty(userInterface?.CommandPrompt))
+            throw new InvalidOperationException($"{UserInterfaceOptions.SectionName}:CommandPrompt is not configured.");
 
+        foreach (var (command, alias) in userInterface.CommandsAliases)
+            app.Aliases[command] = alias;
 
+        app.Services.AddSingleton(userInterface);
+        app.Services.AddSingleton<TextWriter>(Console.Out);
 
-
-        services
-            .AddQuickConsole(ExitApplication, args, new ConsoleConfiguration { UseRunCommandArgsManager = true })
-            .AddQuickOptions(configuration)
-            .AddQuickHandlers(typeof(ConsoleBookingAppEntry).Assembly)
-            .AddSuccessMessage<SaveCommand>("Saved")
-            .AddQuickRunCommandArgs(args);
-
-        // BUILD & RUN
-        var serviceProvider = services.BuildServiceProvider();
-
-        // DATA LAYER INITIALIZATION                     
-        var dataContext = serviceProvider.GetRequiredService<IDataContext>();  
         // TODO check NuGet/HostInitActions for asyncronous initialization
-        await dataContext.Initialization;
+        app.OnStart(services => services.GetRequiredService<IDataContext>().Initialization);
 
-        // Run QuickConsole
-        await serviceProvider.RunQuickConsole();
-    }
-
-
-    public static void ExitApplication(int code)
-    {
-        Environment.Exit(code);
+        await app.RunAsync<BookingShell>();
     }
 }

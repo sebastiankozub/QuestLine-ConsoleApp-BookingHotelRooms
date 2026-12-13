@@ -1,9 +1,9 @@
 # QuickConsole
 
-QuickConsole is a small framework for interactive (REPL-style) .NET console apps. You write a request record and a
-handler class; QuickConsole turns the record into a console command, binds a line like
-`Search(H1, 30, SGL)` to it, dispatches it through `Microsoft.Extensions.DependencyInjection` and
-prints the result.
+QuickConsole is a small framework for building interactive console apps on CQRS quickly. It reads the
+startup arguments and the command lines, turns `Search(H1, 30, SGL)` into a request object, and handles
+`Help` and `Exit`. **The application decides what happens with a request:** it calls `Send` and
+displays the outcome, in one class called the shell.
 
 `ConsoleBookingApp` is the reference consumer. Its booking logic is only sample content.
 
@@ -12,122 +12,70 @@ prints the result.
 ## 1. Approach
 
 ```
- Console.ReadLine()
-        │
-        ▼
- ConsoleAppInterface      REPL loop: prompt, read, print result
-        │
-        ▼
- CommandLineProcessor     built-ins (Help/Exit/blank line), then the command registry
-        │   ILineCommandParser  "Name(a, b, c)"  →  ("Name", ["a","b","c"])
-        │   CommandRegistry     name or alias    →  request type
-        │   ArgumentBinder      ["a","b","c"]    →  the request record
-        ▼
- IDispatcher (QuickConsole.Cqrs)   new DI scope per request
-        │   IValidator<TRequest>                 rules, optional
-        │   IRequestHandler<TRequest, TResponse> your logic  → Result<TResponse>
-        ▼
- IResultFormatter<TRequest, TResponse>           console text, optional
+ QuickConsole        startup arguments → services → prompt loop
+     │                 line  "Name(a, b, c)"  →  request record      (Help/Exit answered here)
+     ▼
+ your IConsoleShell  calls IDispatcher.SendAsync(request), shows the result or error
+     │
+     ▼
+ QuickConsole.Cqrs   new DI scope → IValidator<T> → your handler → Result
 ```
+
+QuickConsole has three segments that work together: **cqrs** (requests, handlers, dispatcher),
+**params** (text into typed values) and **app** (builder, prompt loop, shell contract). See
+[the design](../docs/quickconsole-framework-design.md#2-the-three-segments); the state of the cqrs
+segment is in [quickconsole-cqrs.md](../docs/quickconsole-cqrs.md).
+
+| Project | Segment | Contains |
+|---|---|---|
+| `QuickConsole.Abstractions` | shared | request and handler contracts, `IValidator<T>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
+| `QuickConsole.Cqrs` | cqrs | `Dispatcher` and handler registration; nothing about consoles |
+| `QuickConsole` | app, params | `QuickConsoleApp`, `IConsoleShell`, prompt loop; parser and argument binder (to move into `QuickConsole.Params`); never writes to the console |
 
 Key design ideas:
 
-* **Command/query split in the types.** A request is an `ICommand`, `ICommand<T>` or `IQuery<T>`, and
-  its handler is an `ICommandHandler` or `IQueryHandler`.
-* **Handlers contain only logic.** Parsing is done by the binder, rules by `IValidator<T>`, output by
-  `IResultFormatter<,>`. Each can be tested on its own.
-* **Commands come from types.** The registry is built at startup from the request types in the
-  assemblies you pass to `AddQuickHandlers`. Duplicate names, clashing aliases and parameters that
-  cannot be bound fail at startup.
-* **Failures are values.** Expected failures are a failed `Result` carrying an `Error(Code, Message)`.
-  The dispatcher turns unexpected exceptions into an `Unexpected` error, so a failing command never
-  crashes the REPL.
-* **Configuration through the options pattern.** The prompt and aliases come from the `UserInterface`
-  section.
+* **Command/query split in the types.** A request is an `ICommand`, `ICommand<T>` or `IQuery<T>`.
+* **Handlers contain only logic.** Parsing is the binder's job, rules belong to `IValidator<T>`,
+  display belongs to the shell.
+* **Commands come from types.** Duplicate names, clashing aliases and parameters that cannot be bound
+  fail at startup.
+* **Failures are values.** Expected failures are a failed `Result` with an `Error(Code, Message)`.
+  Unexpected exceptions become an `Unexpected` error, and the session goes on.
 
 ---
 
 ## 2. How to use it
 
-### 2.1 Reference the library
+### 2.1 Build the app
 
-```xml
-<ProjectReference Include="..\QuickConsole\QuickConsole.csproj" />
+```csharp
+var app = QuickConsoleApp.CreateBuilder(args);
+
+var file = app.RequiredArgument("orders");          // --orders <file>; throws when missing
+
+app.Services.AddSingleton<IOrderService>(_ => new OrderService(file));
+app.Aliases["ListOrders"] = "lo";                   // optional
+
+await app.RunAsync<OrderShell>();                   // requests and handlers come from its assembly
 ```
 
-A service or domain project only needs `QuickConsole.Abstractions`: the request and handler contracts,
-`Result`, `Error`, `Unit` and `DateRange`, with no console dependencies.
+`app.Configuration` takes the app's own settings files, and `app.OnStart(...)` runs work such as
+loading data before the first prompt.
 
-### 2.2 Configuration (`config.json`)
+### 2.2 Write a query and a command
 
-```json
+```csharp
+// ListOrders(customerId): the name is the type name without "Query" or "Command"
+public record ListOrdersQuery(string CustomerId) : IQuery<OrderList>;
+
+public class ListOrdersQueryHandler(IOrderService orders) : IQueryHandler<ListOrdersQuery, OrderList>
 {
-  "UserInterface": {
-    "CommandPrompt": ">>",
-    "CommandsAliases": {
-      "Help": "Help",
-      "Exit": "Exit",
-      "ListOrders": "lo"
-    }
-  }
+    public Task<Result<OrderList>> HandleAsync(ListOrdersQuery query, CancellationToken ct = default)
+        => orders.GetByCustomerAsync(query.CustomerId, ct);
 }
-```
 
-`CommandPrompt` is required. `Help` and `Exit` rename the built-in commands and are optional. Every
-other entry is `"command name": "alias"`; an alias for an unknown command stops the app at startup.
-
-### 2.3 Bootstrap (`Program.cs`)
-
-```csharp
-var configuration = new ConfigurationBuilder()
-    .SetBasePath(Directory.GetCurrentDirectory())
-    .AddJsonFile("config.json", optional: false)
-    .Build();
-
-var services = new ServiceCollection();
-
-// your own services, which handlers receive through constructor injection
-services.AddTransient<IOrderService, OrderService>();
-
-services
-    .AddQuickConsole(code => Environment.Exit(code), args)  // core + exit callback
-    .AddQuickOptions(configuration)                         // binds "UserInterface"
-    .AddQuickHandlers(typeof(Program).Assembly);            // requests, handlers, validators, formatters
-
-var provider = services.BuildServiceProvider();
-await provider.RunQuickConsole();                           // blocks in the REPL loop
-```
-
-### 2.4 Write a query
-
-```csharp
-// ListOrders(customerId): the name is the type name without "Query"
-public record ListOrdersQuery(string CustomerId) : IQuery<IReadOnlyList<Order>>;
-
-public class ListOrdersQueryHandler(IOrderService orders)
-    : IQueryHandler<ListOrdersQuery, IReadOnlyList<Order>>
-{
-    public Task<Result<IReadOnlyList<Order>>> HandleAsync(ListOrdersQuery query, CancellationToken ct = default)
-        => orders.GetByCustomerAsync(query.CustomerId, ct);   // the service returns a Result
-}
-```
-
-By default each item of a collection is printed on its own line with `ToString()`. For another layout,
-add a formatter:
-
-```csharp
-public class ListOrdersFormatter : IResultFormatter<ListOrdersQuery, IReadOnlyList<Order>>
-{
-    public string Format(ListOrdersQuery query, IReadOnlyList<Order> orders)
-        => string.Join(Environment.NewLine, orders.Select(o => $"{o.Id}  {o.Total:C}"));
-}
-```
-
-### 2.5 Write a command
-
-```csharp
 [ConsoleCommand(Aliases = ["cancel"])]
-public record CancelOrderCommand(int OrderId) : ICommand;      // nothing to return: prints OK
+public record CancelOrderCommand(int OrderId) : ICommand;
 
 public class CancelOrderValidator : IValidator<CancelOrderCommand>
 {
@@ -144,86 +92,86 @@ public class CancelOrderCommandHandler(IOrderService orders) : ICommandHandler<C
 }
 ```
 
-No registration is needed: the classes are picked up on the next start.
-
-To print your own text instead of `OK` when a command succeeds, register it where the app is set up:
-
-```csharp
-services.AddQuickHandlers(typeof(Program).Assembly)
-        .AddSuccessMessage<CancelOrderCommand>("Cancelled");
-```
-
-A failed command never shows the message. When the text depends on the input, write an
-`IResultFormatter<CancelOrderCommand, Unit>` instead.
-
 Command parameters can be `string`, enums, any `IParsable<T>` type (`int`, `decimal`, `DateOnly`,
 `Guid`, `DateRange`, your own), their nullable forms, and may have default values.
 `[ConsoleCommand]` can set the name, aliases and usage text.
 
-### 2.6 Using it at the prompt
+### 2.3 Write the shell
 
-| Input                      | Effect                                                  |
-|----------------------------|---------------------------------------------------------|
-| `ListOrders(C42)`          | runs the query; parameters are split on `,` and trimmed |
-| `CancelOrder( 7 )`         | spaces around the name and parameters are allowed       |
-| `Ping()`                   | parentheses are required even when there are no parameters |
-| `Help()`                   | lists all commands                                      |
-| `Exit()` or an empty line  | calls the exit callback                                 |
+```csharp
+class OrderShell(IDispatcher dispatcher) : IConsoleShell
+{
+    public async Task ExecuteAsync(string line, object request)
+    {
+        var result = await dispatcher.SendAsync(request);
 
-### 2.7 Testing
+        if (result.IsFailure) ShowError(line, result.Error);
+        else Console.WriteLine((request, result.Value) switch
+        {
+            (_, OrderList list)     => string.Join(Environment.NewLine, list.Orders),
+            (CancelOrderCommand, _) => "Cancelled",
+            _                       => result.Value.ToString()
+        });
+    }
 
-Handlers, validators and formatters are plain classes: create them with fakes and call
-`HandleAsync(new CancelOrderCommand(7))`. Assert on the returned `Result`; no console is involved.
+    public void ShowPrompt() => Console.Write("> ");
+    public void ShowError(string line, Error error) => Console.WriteLine(error);
+    public void ShowExit(string line) => Console.WriteLine("Bye");
+
+    public void ShowHelp(string line, IReadOnlyList<CommandInfo> commands)
+    {
+        foreach (var command in commands) Console.WriteLine(command.Usage);
+    }
+}
+```
+
+The shell is built by DI, so it can take any registered service. `ShowError` also receives lines that
+could not be parsed: `ConsoleCommands.InvalidFormatCode`, `ConsoleCommands.UnknownCommandCode` or
+`Error.ParseCode` (wrong arguments, with the usage line).
+
+**Adding a request** is a record and a handler, plus a line in the shell if the default text is not
+enough.
+
+### 2.4 At the prompt
+
+| Input | Meaning |
+|---|---|
+| `ListOrders(C42)` | parameters are split on `,` and trimmed |
+| `CancelOrder( 7 )` | spaces around the name and parameters are allowed |
+| `Ping()` | parentheses are required even without parameters |
+| `Help()` | calls `ShowHelp` |
+| `Exit()` or an empty line | ends the session |
+
+### 2.5 Testing
+
+Handlers and validators are plain classes. To test what the user sees, set `app.Input` to a
+`StringReader` and have the shell write to a `StringWriter`, as in
+`ConsoleBookingAppTest/BookingShellTests.cs`.
 
 ---
 
 ## 3. Current status (December 2026)
 
-Builds on .NET 8 and all tests pass. The REPL works end to end for the sample app.
+Builds on .NET 8 and all tests pass. The sample app works end to end.
 
 | Area | State |
-|------|-------|
-| Line parser `Name(a, b)` | ✅ works, unit-tested |
-| Typed requests, handlers, dispatcher, validators (`QuickConsole.Cqrs`) | ✅ all sample commands use them |
-| Command registry, argument binder, aliases | ✅ works; positional arguments only |
-| Output formatting | ⚠️ custom formatters work; no default table layout for records |
-| Run arguments (`--switch value`) | ❌ `RunCommandArgsParser.Parse()` parses hard-coded sample data; the other methods throw `NotImplementedException`; `QuickEntryPoint.Run()` is never called |
-| `AddQuickOptions(string)` / `AddQuickOptions(QuickConsoleConfiguration)` | ❌ empty stubs |
-| Pipeline behaviours, logging, cancellation, I/O abstraction | ❌ not started |
+|---|---|
+| Line parser `Name(a, b)` | ✅ positional arguments only; no quoted values |
+| Command registry, argument binder, aliases | ✅ works |
+| Requests, handlers, dispatcher, validators | ✅ works |
+| Pipeline behaviours, logging, cancellation | ❌ not started |
 
-### Fixed (December 2026)
+### Changed (December 2026)
 
-These are covered by `UserInterfaceTest/CommandLineProcessorTests.cs`:
-
-* An unknown command now returns *"Command [...] not found"* instead of a `KeyNotFoundException`.
-* A malformed line now returns *"Invalid command format"*.
-* When a handler throws, the result is a failure that carries the original exception message, instead
-  of "not found".
-* `Help()` lists every command.
-* The old handler models (`IOldCommandHandler`, then `QueryHandler<T>` / `CommandHandler<T>` with
-  `string[]` and dictionary parameters) are replaced by typed requests. The name map that resolved
-  every handler from the root provider went with them.
-* Errors are returned as `Result` values with a code and a real message (for example
-  `[Parse] ... Usage: Availability(hotelId, yyyyMMdd | yyyyMMdd-yyyyMMdd, roomType)`) instead of
-  exception type names.
-
-### Known issues
-
-* **`AddQuickRunCommandArgs` is registered twice** in the sample app: once inside `AddQuickConsole` with
-  `Environment.GetCommandLineArgs()`, and once explicitly with `args`. The last registration wins.
-
-### Booking-app code left inside the library
-
-These pieces stop QuickConsole from being generic:
-
-* `RunCommand/ConsoleBookingAppArgsParser.cs` (`--hotels`/`--bookings`)
-* the `"CONSOLE BOOKING APP"` banner in `ConsoleAppInterface`
-* `InternalsVisibleTo ConsoleBookingAppTest`
+* The app now has one presentation class (`IConsoleShell`) that calls `Send` and displays the outcome.
+  QuickConsole keeps the startup arguments, the prompt loop, `Help` and `Exit`, and writes nothing.
+* `QueryHandler<T>` / `CommandHandler<T>` with `string[]` parameters were replaced by typed requests.
+* No booking code is left in the library.
 
 ---
 
 ## 4. What comes next
 
-See [the implementation plan](../docs/quickconsole-implementation-plan.md). In short: named and quoted
-arguments, table formatting and `Help(Name)`; pipeline behaviours; Generic Host, `IConsoleIO` and
-moving the booking code out of the library; unit of work and events; a testing package and packaging.
+See [the implementation plan](../docs/quickconsole-implementation-plan.md). Next up are the cqrs pipeline
+behaviours, a separate params project with startup arguments bound to a record, then cancellation and
+single-command and script modes.
