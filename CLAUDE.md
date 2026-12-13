@@ -1,7 +1,7 @@
 # QuickConsole
 
 A .NET 8 framework giving text and attach access to CQRS handlers. The framework is `QuickConsole.Abstractions`,
-`QuickConsole.Cqrs` and `QuickConsole`. `samples/BookingApp` is a sample only. `Eratostenes` is unrelated.
+`QuickConsole.Cqrs` and `QuickConsole`. `samples/BookingApp` is a sample only.
 
 ```powershell
 dotnet build
