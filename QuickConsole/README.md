@@ -37,8 +37,9 @@ Key design ideas:
 * **Command/query split in the types.** A request is an `ICommand`, `ICommand<T>` or `IQuery<T>`.
 * **Handlers contain only logic.** Parsing is the binder's job, rules belong to `IValidator<T>`,
   display belongs to the shell.
-* **Commands come from types.** Duplicate names, clashing aliases, parameters that cannot be bound and
-  requests without a handler fail at startup.
+* **Commands come from types.** Names and aliases match ignoring case. Duplicate names, clashing
+  aliases (also when they differ only by case), parameters that cannot be bound and requests without a
+  handler fail at startup.
 * **Failures are values.** Expected failures are a failed `Result` with an `Error(Code, Message)`.
   Faults simply throw: the dispatcher turns them into an `Unexpected` error, and the session goes on.
   Handlers need no `try/catch`.
@@ -144,8 +145,10 @@ enough.
 | `ListOrders(C42)` | parameters are split on `,` and trimmed |
 | `CancelOrder( 7 )` | spaces around the name and parameters are allowed |
 | `Ping()` | parentheses are required even without parameters |
+| `listorders(C42)` | names and aliases match ignoring case |
 | `Help()` | calls `ShowHelp` |
-| `Exit()` or an empty line | ends the session |
+| `Exit()` or the end of input | ends the session |
+| an empty or blank line | shows the prompt again |
 
 ### 2.5 Testing
 
@@ -174,6 +177,10 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 * No booking code is left in the library.
 * `RunAsync` throws `InvalidOperationException` before startup work runs when a command has no handler,
   naming each command and the handler contract to implement. Handlers the app registers itself count.
+* Command names and aliases match ignoring case; names or aliases that differ only by case clash at
+  startup.
+* A blank line no longer ends the session: it shows the prompt again. `Exit()` or the end of input
+  leaves.
 
 ---
 

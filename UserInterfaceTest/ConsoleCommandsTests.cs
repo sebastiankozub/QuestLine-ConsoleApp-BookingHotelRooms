@@ -16,6 +16,22 @@ public class ConsoleCommandsTests
         public int Value { get; } = Value > 0 ? Value : throw new ArgumentOutOfRangeException(nameof(Value));
     }
 
+    // declarations that clash only by case
+    [ConsoleCommand("Search")]
+    private record SearchQuery : IQuery<string>;
+
+    [ConsoleCommand("search")]
+    private record LowerSearchQuery : IQuery<string>;
+
+    [ConsoleCommand(Aliases = ["ECHO"])]
+    private record ShoutCommand : ICommand;
+
+    [ConsoleCommand(Aliases = ["go"])]
+    private record StartCommand : ICommand;
+
+    [ConsoleCommand(Aliases = ["GO"])]
+    private record RunCommand : ICommand;
+
     private static readonly ConsoleCommands Commands = new(
         [typeof(EchoQuery), typeof(DoneCommand), typeof(PickyCommand)],
         new Dictionary<string, string> { ["Echo"] = "Say" });
@@ -24,9 +40,46 @@ public class ConsoleCommandsTests
     [TestCase("  Echo ( x )  ")]
     [TestCase("Say(x)")]
     [TestCase("Repeat(x)")]
+    [TestCase("echo(x)")]
+    [TestCase("ECHO(x)")]
+    [TestCase("say(x)")]
+    [TestCase("REPEAT(x)")]
     public void Line_OrAlias_BecomesTheRequest(string line)
     {
         Assert.That(Commands.Parse(line).Value, Is.EqualTo(new EchoQuery("x")));
+    }
+
+    [Test]
+    public void NamesDifferingOnlyByCase_Clash()
+    {
+        var clash = Assert.Throws<InvalidOperationException>(() => new ConsoleCommands([typeof(SearchQuery), typeof(LowerSearchQuery)]));
+
+        Assert.That(clash!.Message, Is.EqualTo("Two commands are named 'search'."));
+    }
+
+    [TestCase(typeof(ShoutCommand), typeof(EchoQuery), "Alias 'ECHO' is also the name of a command.")]
+    [TestCase(typeof(StartCommand), typeof(RunCommand), "Alias 'GO' is used by two commands.")]
+    public void AliasesDifferingOnlyByCase_Clash(Type first, Type second, string message)
+    {
+        var clash = Assert.Throws<InvalidOperationException>(() => new ConsoleCommands([first, second]));
+
+        Assert.That(clash!.Message, Is.EqualTo(message));
+    }
+
+    [Test]
+    public void ConfiguredAlias_FindsTheCommandIgnoringCase()
+    {
+        var commands = new ConsoleCommands([typeof(EchoQuery)], new Dictionary<string, string> { ["echo"] = "Say" });
+
+        Assert.That(commands.Parse("say(x)").Value, Is.EqualTo(new EchoQuery("x")));
+    }
+
+    [Test]
+    public void AliasSameAsItsNameIgnoringCase_IsIgnored()
+    {
+        var commands = new ConsoleCommands([typeof(EchoQuery)], new Dictionary<string, string> { ["Echo"] = "ECHO" });
+
+        Assert.That(commands.Parse("ECHO(x)").Value, Is.EqualTo(new EchoQuery("x")));
     }
 
     [TestCase("bad input")]

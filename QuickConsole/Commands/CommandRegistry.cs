@@ -21,8 +21,8 @@ internal sealed class CommandDescriptor
 /// </summary>
 internal sealed class CommandRegistry
 {
-    private readonly Dictionary<string, CommandDescriptor> _commands = new();
-    private readonly Dictionary<string, CommandDescriptor> _aliases = new();
+    private readonly Dictionary<string, CommandDescriptor> _commands = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, CommandDescriptor> _aliases = new(StringComparer.OrdinalIgnoreCase);
 
     public CommandRegistry(IEnumerable<Type> types, IReadOnlyDictionary<string, string>? configuredAliases = null)
     {
@@ -43,7 +43,7 @@ internal sealed class CommandRegistry
             if (!_commands.TryGetValue(name, out var command))
                 throw new InvalidOperationException($"Alias '{alias}' is configured for an unknown command '{name}'.");
 
-            if (alias != name)
+            if (!string.Equals(alias, name, StringComparison.OrdinalIgnoreCase))
                 AddAlias(alias, command);
         }
 

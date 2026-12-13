@@ -36,6 +36,8 @@ framework in use but is not part of it.
 | params | line parser, command registry with names and aliases, positional binder with `IParsable<T>`, enums, nullable and optional parameters, `RequiredArgument` |
 | app | `QuickConsoleApp`, `IConsoleShell`, prompt loop, `Help`, `Exit`, `OnStart`; the booking app's `BookingShell` sends requests and writes all output |
 | app (F1) | `RunAsync` fails at startup when a command has no handler, scanned or registered by the app; one message lists every missing handler with the contract to implement |
+| params (F3) | command names and aliases match ignoring case; names or aliases differing only by case clash at startup |
+| app (F4) | a blank or whitespace line shows the prompt again; only `Exit()` and end of input leave |
 
 ---
 
@@ -134,7 +136,7 @@ the app.
 The order puts first what makes every new app or command quicker to write; later groups can run in
 parallel by track.
 
-1. **Review fixes:** F1, F2, F3, F4, then F5, F6, F7. Small, independent, and they remove surprises
+1. **Review fixes:** F1, F2, F3, F4, then F5, F6, F7. F1, F3 and F4 are done; F2 was postponed. Small, independent, and they remove surprises
    before anything is built on top.
 2. **Default shell:** A7. The largest saving per new app: no shell class needed.
 3. **Pipeline:** C1, C2, C3, C4, C5.
@@ -180,8 +182,8 @@ sample                                                        S1─S2 S3
 
 - [x] F1 handler check at startup
 - [ ] F2 configuration in DI
-- [ ] F3 case-insensitive names
-- [ ] F4 blank line does not exit
+- [x] F3 case-insensitive names
+- [x] F4 blank line does not exit
 - [ ] F5 struct requests
 - [ ] F6 constructor rejection is validation
 - [ ] F7 "did you mean"

@@ -31,8 +31,9 @@ public class QuickConsoleAppTests
         public List<string> Calls { get; } = [];
         public List<object> Requests { get; } = [];
         public bool ThrowOnExecute { get; set; }
+        public int Prompts { get; private set; }
 
-        public void ShowPrompt() { }
+        public void ShowPrompt() => Prompts++;
 
         public Task ExecuteAsync(string line, object request)
         {
@@ -167,6 +168,19 @@ public class QuickConsoleAppTests
     }
 
     [Test]
+    public async Task BlankLines_ShowThePromptAgain()
+    {
+        var shell = await Run(["", "   ", "Note(x)"]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(shell.Requests, Is.EqualTo(new object[] { new NoteCommand("x") }));
+            Assert.That(shell.Prompts, Is.EqualTo(4));
+            Assert.That(shell.Calls, Is.EqualTo(new[] { "exit []" }));
+        });
+    }
+
+    [Test]
     public async Task LineThatIsNoCommand_IsShownAsError()
     {
         var shell = await Run(["Nope()"]);
@@ -190,6 +204,20 @@ public class QuickConsoleAppTests
         var shell = await Run(["h()"], app => app.Aliases["Help"] = "h");
 
         Assert.That(shell.Calls[0], Does.StartWith("help ").And.Contain("Note").And.EndWith(",Help,Exit"));
+    }
+
+    [Test]
+    public async Task BuiltIns_MatchIgnoringCase()
+    {
+        var shell = await Run(["help()", "exit()", "Note(x)"]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(shell.Calls, Has.Count.EqualTo(2));
+            Assert.That(shell.Calls[0], Does.StartWith("help "));
+            Assert.That(shell.Calls[1], Is.EqualTo("exit [exit()]"));
+            Assert.That(shell.Requests, Is.Empty);
+        });
     }
 
     [Test]

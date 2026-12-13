@@ -105,16 +105,24 @@ public class BookingShellTests
             "Search()", "TestCommand()", "Help()", "Exit()")));
     }
 
-    [TestCase("Exit()")]
-    [TestCase("")]
-    public async Task ExitOrBlankLine_LeavesWithoutReadingFurther(string line)
+    [Test]
+    public async Task Exit_LeavesWithoutReadingFurther()
     {
-        var text = await Run(Lines(line, "Save()"));
+        var text = await Run(Lines("Exit()", "Save()"));
 
         Assert.Multiple(() =>
         {
             Assert.That(text, Does.Contain("Application is closing..."));
             Assert.That(_dataContext.SaveCalls, Is.Zero);
         });
+    }
+
+    [TestCase("")]
+    [TestCase("   ")]
+    public async Task BlankLine_KeepsTheSession(string line)
+    {
+        await Run(Lines(line, "Save()"));
+
+        Assert.That(_dataContext.SaveCalls, Is.EqualTo(1));
     }
 }
