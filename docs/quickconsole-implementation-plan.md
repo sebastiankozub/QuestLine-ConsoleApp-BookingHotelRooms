@@ -3,8 +3,10 @@
 Plan for building the framework described in [quickconsole-framework-design.md](quickconsole-framework-design.md).
 The work is split into a track of fixes from the December 2026 review (closed), one track per segment
 (**cqrs**, **params**, split into startup arguments and command parameters, **app**), a **hosts** track that makes the app segment work with any front end (console,
-terminal window, a WinForms form), a cross-cutting track, and a sample track for the booking app, which
-shows the framework in use but is not part of it.
+terminal window, a WinForms form), an **inspection** track that lets an existing app such as an ASP.NET
+app be questioned from a shell, a cross-cutting track, and a sample track for the booking app, which
+shows the framework in use but is not part of it. Tracks say *what* a slice belongs to; the milestones in
+section 4 say *when*, each ending in something a user can do that they could not do before.
 
 ## 1. How the work is organised
 
@@ -36,13 +38,9 @@ shows the framework in use but is not part of it.
 | cqrs | `QuickConsole.Cqrs`: dispatcher with a DI scope per request, cached invokers, validators, `SendAsync(object)`, handler scanning |
 | params | line parser, command registry with names and aliases, positional binder with `IParsable<T>`, enums, nullable and optional parameters, `RequiredArgument` |
 | app | `QuickConsoleApp`, `IConsoleShell`, prompt loop, `Help`, `Exit`, `OnStart`; the booking app's `BookingShell` sends requests and writes all output |
-| app (F1) | `RunAsync` fails at startup when a command has no handler, scanned or registered by the app; one message lists every missing handler with the contract to implement |
-| params (F3) | command names and aliases match ignoring case; names or aliases differing only by case clash at startup |
-| app (F4) | a blank or whitespace line shows the prompt again; only `Exit()` and end of input leave |
-| params (F5) | public structs implementing `IRequest<T>` are commands; a struct without a declared constructor is a command without arguments |
-| params (F6) | an `ArgumentException` from a request's constructor is `Error.Validation` naming the parameter and the usage |
-| params (F7) | an unknown command is reported by name with "Did you mean ...?" and the usage for a likely typo of a name or alias |
-| sample (F5) | `Hotels()`, `RoomTypes(hotelId)`, `Bookings(hotelId, roomType?)` and `AddRoom(hotelId, roomId, roomType)`, all record structs, on the in-memory data |
+| sample | `Hotels()`, `RoomTypes(hotelId)`, `Bookings(hotelId, roomType?)` and `AddRoom(hotelId, roomId, roomType)`, all record structs, on the in-memory data |
+
+Plus the review fixes F1 and F3–F7 (3.0), and the session API (H1, in progress).
 
 ---
 
@@ -122,42 +120,58 @@ the app.
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
-| A1 `Help(Name)` | Built-in `Help(name)` renders a `HelpOutput` for one command with its parameters. The booking renderer prints them. | S | P7, H2 | tests; unknown name gives `UnknownCommand`. |
-| A2 Cancellation | The session's `ExecuteAsync` takes a `CancellationToken`. The console host cancels it on Ctrl+C and returns to the prompt; a second Ctrl+C at the prompt exits. Other hosts pass their own token. | S | C3, H1 | test with a cancelled token; manual check. |
-| A3 Run modes | Console host: `run "<command>"` and `script <file> [--continue]`; exit codes 0, 1, 2, 70 from each `SessionOutcome`. Shorter form `app Search H1 30 SGL` for one command. | M | A2 | tests per mode and exit code; shell examples in the README. |
-| A4 Console text sink | How the console host shows output items: aligned columns for `TableOutput`, key/value lines for `RecordOutput`, coloured lines (off when redirected), progress indicator. | M | H2 | snapshot tests per item. |
+| A1 `Help(Name)` | Built-in `Help(name)`: the outcome's value is the `CommandInfo` of one command with its parameters. The booking formatter prints them. | S | P7, H2 | tests; unknown name gives `UnknownCommand`. |
+| A2 Cancellation | The session's `ExecuteAsync` takes a `CancellationToken`. The console host cancels it on Ctrl+C and returns to the prompt; a second Ctrl+C at the prompt exits. A cancelled command is shown as cancelled, not as `Unexpected` (the session already lets `OperationCanceledException` through; the host shows it as `Unexpected` until then). Other hosts pass their own token. | S | C3, H1 | test with a cancelled token; manual check. |
+| A3 Run modes | Console host: `run "<command>"` and `script <file> [--continue]`; exit codes 0, 1, 2, 70 from each `SessionOutcome`. Shorter form `app Search H1 30 SGL` for one command. The runner (lines in, outcomes to the sinks, exit code out) is shared with inspection (I1). Ctrl+C in these modes comes with A2. | M | H2 | tests per mode and exit code; shell examples in the README. |
+| A4 Coloured console output | For apps that chose plain text (A7): coloured success and error lines (off when redirected), a progress indicator for long commands. | M | A7 | snapshot tests per outcome kind. |
 | A5 Logging setup | `app.Logging` to configure `ILogger` providers; defaults to none. | S | C5 | logging behaviour writes through it in the sample. |
 | A6 Line editing | Console host only: history with arrow keys, Tab completion of names, aliases and enum values, basic editing; only when the console is interactive. | L | H1 | tests for the editing logic against a fake key source; manual check on Windows Terminal. |
-| A7 Default renderers | Renderers for every result shape: a collection becomes `TableOutput`, an object `RecordOutput`, `Unit` `SuccessOutput`, a scalar `TextOutput`, an error `ErrorOutput`. `app.RunAsync()` needs no presentation code; the booking renderers stay as the custom example. | M | H2 | a new app needs no shell or renderer; tests per value shape, in the console host and with a recording sink. |
-| A8 Inline handlers | `app.Command("Ping", (int n) => ...)` and `app.Query("Hotels", (IHotelStore s) => ...)`: lambda parameters that are `IParsable<T>` become command arguments, the rest come from DI. Each becomes a generated request and handler, so pipeline, help and the startup handler check (F1) work the same. | M | A7 | tests: binding, DI parameters, help, duplicate names. |
-| A9 JSON output | A JSON sink: one JSON object per outcome. `--output json` makes the console host use it; any host may register it. | S | A3, A7 | snapshot tests. |
+| A7 Plain-text formatter (opt-in) | A built-in human-readable alternative to the JSON default, chosen with `app.AddTextOutput(Console.Out, new PlainTextFormatter())`: a collection of records as aligned columns (from public properties), one object as key/value lines, `Unit` as "OK", a scalar as itself, an error with code, message and field details. An app changes one type with `IValueFormatter<T>` in DI, without writing a whole formatter. The booking formatter stays the example of a fully custom one. | M | H2 | tests per value shape. |
+| A8 Inline handlers | `app.Command("Ping", (int n) => ...)` and `app.Query("Hotels", (IHotelStore s) => ...)`: lambda parameters that are `IParsable<T>` become command arguments, the rest come from DI. Each becomes a generated request and handler, so pipeline, help and the startup handler check (F1) work the same. | M | H2 | tests: binding, DI parameters, help, duplicate names. |
+| A9 `--output json` | The console host switch: `--output json` replaces the app's own console text output (such as the booking formatter) with the JSON default, so any app can be scripted. | S | A3 | tests: the switch, exit codes unchanged. |
 | A10 Prompt for missing arguments | When required arguments are missing in interactive use, the session asks for each one (name, type, enum choices) through an `IArgumentPrompter` the host provides; the console host reads the next lines. Off in run and script modes and in hosts without a prompter. | M | P7, H1 | tests against a fake prompter; console host test with fake input. |
 
 ### 3.3a Hosts track
 
-**Goal:** the same app runs in any front end. A host-neutral session turns a line into an outcome and
-output items; hosts own input and show output through sinks. The console loop becomes one host. See design
-6.1 and 6.10.
+**Goal:** the same app runs in any front end. A host-neutral session turns a line into a typed outcome;
+hosts own input, and output goes to every attached sink, which decides the format. The console loop
+becomes one host. See design 6.1 and 6.9.
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
 | H1 Session API | Extract `ICommandSession` from `ConsoleLoop`: `ExecuteAsync(line, ct)` returns a `SessionOutcome` (line, request, `Result`, kind: result, help, exit, blank, parse error); `Commands`; `IsClosed`. The loop becomes the console host on top of it; `IConsoleShell` still works through it. | M | – | tests drive the session without any console; the loop tests pass through the console host; smoke script unchanged. |
-| H2 Output items, renderers, sinks | `OutputItem` records (text, table, record, success, error, help, exit), `IResultRenderer<T>`, `IOutputSink`; the session renders every outcome and passes the items to the sinks; a plain console text sink. `IConsoleShell` is deleted: the booking shell's formats become renderers, its header and prompt become console-host options. | M | H1 | renderer and sink tests; booking output unchanged in the smoke script. |
-| H3 Embedding | `app.BuildSessionAsync()` (services and `OnStart`, no console), `app.AddEventOutput()` raising `Written`; sinks are called on the caller's context; one command at a time per session. | S | H2 | tests: a test `SynchronizationContext` sees every sink call; two overlapping `ExecuteAsync` calls run in order. |
+| H2 Output sinks and formatters | The end of the flow stays the C# object: the session passes each `SessionOutcome` (line, kind, request, `Result<object>` with the handler's value) to every attached `IOutputSink`, in the order attached. Text is one choice: `TextSink(TextWriter, IOutputFormatter)` writes what a formatter makes of the outcome; built in is `JsonFormatter` (`System.Text.Json`, one JSON object per line: line, kind, request, value or error with details). `app.AddOutput(sink)`, `app.AddTextOutput(writer, formatter)`, `app.AddJsonOutput(writer)`; several at once. **JSON is the default:** with no output attached the console host writes JSON to the console. Human-readable text is the app's choice: it injects its own formatter (or, from A7, the built-in plain-text one). Help's value is the command list; `CloseAsync()` sends the exit outcome at end of input. A throwing sink gets an `Unexpected` outcome for that line; the other sinks and the session go on. `IConsoleShell` is deleted: the booking shell becomes the sample's own `BookingTextFormatter`, injected with `app.AddTextOutput`, its header and prompt a console-host option (`app.Console.Prompt`). | M | H1, C1 | tests: an app with no output attached writes JSON per kind to the console; two sinks see the same outcomes in order; a throwing sink; booking output unchanged in the smoke script. |
+| H3 Embedding | `services.AddQuickConsole(assemblies)` registers the command registry, dispatcher and session factory in any container, and `QuickConsoleApp` uses the same registration, so every host has one setup; a session can be built from any `IServiceProvider`. On top of it `app.BuildSessionAsync()` (services and `OnStart`, no console) and `app.AddEventOutput()` raising `Written`; sinks are called on the caller's context; one command at a time per session. | M | H2 | tests: a session from a plain `ServiceCollection`; a test `SynchronizationContext` sees every sink call; two overlapping `ExecuteAsync` calls run in order; the console app's tests pass unchanged. |
 | H4 WinForms sample | `samples/BookingWinForms` (net8.0-windows) on the booking handlers: a text box as input, output in a second form subscribed to the event sink, the command list from `Commands`; a Cancel button once A2 is done. Built on Windows only, not in the Linux CI. | M | H3 | manual check on Windows; the session behaviour it relies on is covered by H3's tests. |
 | H5 Terminal window host (optional) | `QuickConsole.Terminal` add-on: the session in a full-screen terminal UI with an output pane, an input line with history and completion from `Commands`, and a status line. | L | H2, design open question 7 | manual check; the booking app can start in it with a switch. |
+
+### 3.3b Inspection track
+
+**Goal:** an existing app whose main flow is not QuickConsole (an ASP.NET app, a worker) can be
+questioned from a shell with a few investigation queries that use its real services. `-r` connects to the
+running instance and sees its memory; `-p` starts a new process when the app is not running. The app's own
+flow, handlers and mediator stay untouched. One-line runs use the same runner and exit codes as the
+console host's run modes (A3). See design 6.10.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| I1 New process (`-p`) | `QuickConsole.Hosting` package (adds only `Microsoft.Extensions.Hosting`): `services.AddQuickInspection(assemblies)` scans only the named assemblies, with a dispatcher of its own; `app.RunOrInspectAsync(args)`: `-p "line"` (repeatable, in order) runs in this process with the app's DI and configuration, without starting the host (no Kestrel, no hosted services), writes JSON to stdout and exits with the outcome's code (A3's runner); without `-p` it is `app.RunAsync()`. Queries only; commands are refused unless `AllowCommands`. `-p` and `-r` do not disturb the host's own command-line configuration. | M | H3, A3 | tests on a generic host: a query runs, a command is refused, no hosted service starts, exit codes; the app's own arguments still bind. |
+| I2 Running instance (`-r`) | The app hosts a pipe server (a hosted service) on a local named pipe (a Unix domain socket on Linux) named after the app and its process id, created `CurrentUserOnly`, only when `QuickConsole:Inspection:Enabled` is true. Each request gets its own DI scope from the dispatcher, as everywhere; one JSON line back per line; every received line logged through `ILogger`. Client: `QuickInspect.TryRunClientAsync(args)` called before the host is built, so `-r "line"` connects, prints the reply and exits without building ASP.NET or DI; finds the instance by app name, or `--pid` when several run; a clear error when none is listening. | M | I1 | tests: client and server in one test process over a real pipe; disabled means no pipe; a command is refused; two instances need `--pid`; the client never builds the host. |
+| I3 Interactive inspection | `-r` or `-p` without a line opens the prompt: over the pipe against the running instance, or locally in the new process. JSON by default, like any console host. | S | I2 | tests with fake input over a pipe; manual check. |
+| I4 ASP.NET sample | `samples/BookingWeb`: a minimal API on the booking services with a few investigation queries (configuration section, loaded hotels, in-memory counters) that show the difference between `-r` and `-p`. | S | I2 | manual check: `-r` sees a counter changed by an HTTP call, `-p` does not; smoke lines in its README. |
+| I5 Connect tool (optional) | `dotnet quickconsole connect <app> "line"` (the X6 dotnet tool) does what `-r` does without the app's binaries. | S | I2, X6 | tests against a test pipe server. |
 
 ### 3.4 Cross-cutting track
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
-| X1 Testing package | `QuickConsole.Testing`: run lines through the real session with test services and a recording sink; returns outcomes, output items and the text transcript, which can be compared with a stored snapshot file. Port the booking shell tests. | M | H2 | a command test is 5 lines or fewer. |
+| X1 Testing package | `QuickConsole.Testing`: run lines through the real session with test services and a recording sink; returns the outcomes and the text transcript, which can be compared with a stored snapshot file. Port the booking shell tests. | M | H2 | a command test is 5 lines or fewer. |
 | X2 Sample | `samples/HelloQuickConsole`: one query, one command, one test, about 30 lines. | S | X1 | runs in CI. |
 | X3 Template | `dotnet new quickconsole` from the sample. | S | X2 | creates a building, passing solution. |
-| X4 Packaging | NuGet metadata for Abstractions, Cqrs, Params, QuickConsole, Testing; CI packs; versioning rule. | S | P1 | packages install into a fresh project. |
+| X4 Packaging | NuGet metadata for Abstractions, Cqrs, Params, QuickConsole, Testing, Hosting; CI packs; versioning rule. | S | P1, I1 | packages install into a fresh project. |
 | X5 Analyzers, generator (optional) | Build-time checks; generated registry and invokers. | L | X4 | metadata equality tests against the reflection version. |
 | X6 Scaffolding | `dotnet quickconsole add query ListOrders` (a dotnet tool) writes the request, handler and test files in the project's style. | M | X3 | creates files that build and pass. |
-| X7 Add-on packages (optional) | Outside the core: `QuickConsole.Storage.Json` (JSON file store plus a save-after-command behaviour) and `QuickConsole.Spectre` (a console sink on Spectre.Console). Apps take them only if they want them. The terminal window host is H5. | L | X4, A7, C2 | each has its own sample and tests. |
+| X7 Spectre add-on (optional) | Outside the core: `QuickConsole.Spectre`, a console sink and formatter on Spectre.Console (tables, colours). Apps take it only if they want it. The terminal window host is H5; saving stays the app's business (D11, sample S3). | M | X4, A7 | each has its own sample and tests. |
 
 ### 3.5 Sample track (booking app)
 
@@ -171,33 +185,29 @@ output items; hosts own input and show output through sinks. The console loop be
 
 ---
 
-## 4. Suggested order
+## 4. Milestones
 
-The order puts first what makes every new app or command quicker to write; later groups can run in
-parallel by track.
+Each milestone has a direction: what someone can do at its end that they could not do before. Slices run
+in the order given; a milestone is done when every slice in it is and its check passes. Optional slices
+are collected in M9 and can be picked up at any time once their dependencies are met.
 
-1. **Review fixes:** done. F1 and F3–F7 closed the review's gaps; F2 moved to the params track as P8.
-2. **Session and output:** H1, H2, A7, then H3. The base for every front end: a host-neutral session,
-   output as data, and default renderers, so a new app needs no presentation code in any host.
-3. **Desktop front end:** H4, the WinForms sample. Proves early that the session works outside a console.
-4. **Pipeline:** C1, C2, C3, C4, C5.
-5. **Session control:** A2, A3, then A9.
-6. **Startup arguments:** P1, P2, P8, then P9 once C4 is done.
-7. **Command parameters and help:** P3, P4, P7, A1, A10, then P5, P6.
-8. **Testing and getting started:** X1, X2, X3, X4, then A8 and X6.
-9. **Events and the sample's write and read sides:** C6, S1, S2, S3.
-10. **Polish:** A4, A5, A6, C7, X5, X7, and H5 (terminal window host).
+| # | Milestone | Direction: at the end you can… | Slices, in order | Check |
+|---|---|---|---|---|
+| M0 | Review fixes (done) | rely on what exists: handler check, case-insensitive names, structs, "did you mean" | F1, F3–F7 | closed 2026-12-13 |
+| M1 | Output as data | get every result as the handler's C# object in any number of sinks; JSON by default; errors with per-field details; the booking app keeps its text through its own formatter | C1, H1, H2 | smoke script unchanged; an app with no output attached prints JSON |
+| M2 | Any front end | run the same handlers inside a desktop form, with one DI setup for every host | H3, H4 | the WinForms sample books and searches like the console |
+| M3 | A dependable pipeline | trust every request to be validated, logged, cancellable and safe from exceptions, written once | C2, C3, C4, C5, A2, A5 | booking validators on FluentValidation; Ctrl+C cancels a long command; a log line per request |
+| M4 | Scripts and inspection | script any QuickConsole app with exit codes, and question a running ASP.NET app from a shell | A3, A9, I1, I2, I4, I3 | `run`/`script` exit codes; in the ASP.NET sample `-r` sees live memory, `-p` works with the app down |
+| M5 | Startup configuration | declare startup arguments and options as records, validated before the app starts | P1, P2, P8, P9 | the booking app starts from `BookingArgs`; bad arguments list every problem with the usage |
+| M6 | Comfortable commands | type quoted, named and rest arguments, read per-command help, be asked for what is missing | P3, P4, P7, A1, A10, P5, P6 | `Help(Search)` shows described parameters; `Search()` prompts for its arguments |
+| M7 | A new app in minutes | start from `dotnet new`, test a command in five lines, read results as plain text without a formatter, install from NuGet | X1, A7, X2, X3, X4, A8, X6, I5 | a fresh template app with one query and one test builds and passes in CI |
+| M8 | Full CQRS sample | see a write side with events and a read model kept current by them | C6, S1, S2, S3 | book a room, then `Availability` shows one less, from the read model |
+| M9 | Optional polish | – | A4, A6, C7, X5, X7, H5 | per slice |
 
-```
-fixes   F1 F3 F4 F5 F6 F7 (closed)
-hosts                      H1─H2─A7─H3─H4 ··················································· H5
-cqrs                                      C1─C2─C3─C4─C5 ············ C6
-args                                                     P1─P2─P8─P9
-params                                                   P1 ······· P3─P4─P7 ─ P5─P6
-app                                                   A2─A3─A9 ─ A1 A10 ── A8 ····· A4 A5 A6
-cross                                                         X1─X2─X3─X4 ── X6 ··· X5 X7
-sample                                                                     S1─S2 S3
-```
+Why this order: M1 changes the public shape of output, so it goes before anything else builds on it; M2
+proves early that the session works outside a console; M3 hardens what M4 exposes to scripts and to live
+apps; params work (M5, M6) is independent and can also run in parallel with M3 and M4; M7 needs a stable
+surface to package and template.
 
 ---
 
@@ -215,15 +225,21 @@ sample                                                                     S1─
 |---|---|---|
 | Reflection invoker bugs | handlers not found or called wrongly | thorough dispatcher tests; the generator (X5) reuses them |
 | FluentValidation changes its API or licence | validators need edits | validators are plain app classes behind one behaviour (C4); only the behaviour talks to the library |
-| Replacing `IConsoleShell` with renderers and sinks (H2) breaks apps | every app's shell needs moving | done before X4 (no compatibility promise yet); the booking app is the check; its formats become renderers one for one |
-| Default renderers do not suit an app | apps write many renderers | renderers per type (A7); a host can show items its own way |
+| Replacing `IConsoleShell` with sinks and formatters (H2) breaks apps | every app's shell needs moving | done before X4 (no compatibility promise yet); the booking app is the check; its shell becomes a text formatter one for one |
+| JSON by default is not friendly at an interactive prompt | new apps look raw until they add a formatter | the opt-in plain-text formatter with `IValueFormatter<T>` per type (A7); the booking app shows a full custom formatter |
 | Desktop hosts call into the session from the UI thread | frozen UI or cross-thread exceptions | sinks run on the caller's context and one command runs at a time (H3 tests); long work stays async |
 | Terminal UI library changes or is dropped | the terminal window host breaks | kept in an optional add-on (H5); the core has no third-party UI dependency |
 | Inline handlers (A8) grow into a second programming model | two ways to do everything | lambdas become ordinary requests and handlers; docs show moving to classes |
 | Line editing differs between terminals | broken input on some consoles | only when interactive; fall back to `ReadLine` (A6) |
+| An inspection pipe opens a way into a production process | someone runs queries, or commands, against live state | off unless configured; `CurrentUserOnly`, so only the app's own account on that machine; queries only unless the app allows commands; every line logged (I2) |
+| `-p` runs the app's startup code without the host | services that expect a started host fail, or startup work is missing | the host's services are built but not started; the app registers the startup work inspection needs; `-r` is the main mode (I1) |
 | Projection drift on files or external stores | stale reads | idempotent projections, rebuild at startup (S2) |
 
 ## 7. Tracking checklist
+
+By milestone, in order.
+
+M0 Review fixes (closed)
 
 - [x] F1 handler check at startup
 - [x] F3 case-insensitive names
@@ -231,47 +247,79 @@ sample                                                                     S1─
 - [x] F5 struct requests
 - [x] F6 constructor rejection is validation
 - [x] F7 "did you mean"
-- [ ] H1 session API
-- [ ] H2 output items, renderers, sinks
-- [ ] H3 embedding
-- [ ] H4 WinForms sample
-- [ ] H5 terminal window host (optional)
+
+M1 Output as data
+
 - [ ] C1 error codes and details
+- [ ] H1 session API
+- [ ] H2 output sinks and formatters
+
+M2 Any front end
+
+- [ ] H3 embedding and DI-first registration
+- [ ] H4 WinForms sample
+
+M3 A dependable pipeline
+
 - [ ] C2 behaviour infrastructure
 - [ ] C3 exception behaviour
 - [ ] C4 validation behaviour (FluentValidation)
 - [ ] C5 logging behaviour
-- [ ] C6 events
-- [ ] C7 timing (optional)
+- [ ] A2 cancellation
+- [ ] A5 logging setup
+
+M4 Scripts and inspection
+
+- [ ] A3 run modes
+- [ ] A9 `--output json`
+- [ ] I1 new process (`-p`)
+- [ ] I2 running instance (`-r`)
+- [ ] I4 ASP.NET sample
+- [ ] I3 interactive inspection
+
+M5 Startup configuration
+
 - [ ] P1 params project
 - [ ] P2 startup-argument records
-- [ ] P3 quoted values
-- [ ] P4 named arguments
-- [ ] P5 rest parameters
-- [ ] P6 converters
-- [ ] P7 descriptions
 - [ ] P8 configuration in DI (was F2)
 - [ ] P9 startup-argument validation
+
+M6 Comfortable commands
+
+- [ ] P3 quoted values
+- [ ] P4 named arguments
+- [ ] P7 descriptions
 - [ ] A1 `Help(Name)`
-- [ ] A2 cancellation
-- [ ] A3 run modes
-- [ ] A4 console text sink
-- [ ] A5 logging setup
-- [ ] A6 line editing
-- [ ] A7 default renderers
-- [ ] A8 inline handlers
-- [ ] A9 JSON output
 - [ ] A10 prompt for missing arguments
+- [ ] P5 rest parameters
+- [ ] P6 converters
+
+M7 A new app in minutes
+
 - [ ] X1 testing package
+- [ ] A7 plain-text formatter (opt-in)
 - [ ] X2 sample
 - [ ] X3 template
 - [ ] X4 packaging
-- [ ] X5 analyzers, generator (optional)
+- [ ] A8 inline handlers
 - [ ] X6 scaffolding
-- [ ] X7 add-on packages (optional)
+- [ ] I5 connect tool (optional)
+
+M8 Full CQRS sample
+
+- [ ] C6 events
 - [ ] S1 `BookRoom` (sample)
 - [ ] S2 read model (sample)
 - [ ] S3 save after commands (sample, optional)
+
+M9 Optional polish
+
+- [ ] A4 coloured console output
+- [ ] A6 line editing
+- [ ] C7 timing (optional)
+- [ ] X5 analyzers, generator (optional)
+- [ ] X7 Spectre add-on (optional)
+- [ ] H5 terminal window host (optional)
 
 ## 8. Smoke script for the sample app
 

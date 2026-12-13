@@ -200,8 +200,8 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 ## 4. What comes next
 
 See [the implementation plan](../docs/quickconsole-implementation-plan.md). The review fixes are done
-(configuration in DI moved to the params track). The host-neutral session is in place; next, output becomes data (output items shaped by renderers and delivered by
-sinks), so the same app runs in the console, inside a desktop app such as a WinForms form, or in a
+(configuration in DI moved to the params track). The host-neutral session is in place; next, output stays data (the typed outcome goes to every attached
+sink, and text or JSON is a formatter's choice), so the same app runs in the console, inside a desktop app such as a WinForms form, or in a
 terminal window. `IConsoleShell` is replaced along the way. Then the cqrs pipeline behaviours,
 cancellation and run modes, and a separate params project. Validation moves to FluentValidation
 (`AbstractValidator<T>` with `RuleFor(...)`), and every failure comes back in one error with a detail per
