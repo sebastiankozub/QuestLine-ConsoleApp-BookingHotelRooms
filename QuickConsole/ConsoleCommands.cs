@@ -29,6 +29,9 @@ public sealed class ConsoleCommands
     /// <summary>The commands, ordered by name.</summary>
     public IReadOnlyList<CommandInfo> All { get; }
 
+    /// <summary>The commands with their request types, for the app's checks at startup.</summary>
+    internal IEnumerable<CommandDescriptor> Descriptors => _registry.Commands;
+
     public Result<object> Parse(string line)
     {
         var (name, arguments) = _lineParser.Parse(line);

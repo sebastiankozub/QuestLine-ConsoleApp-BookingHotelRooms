@@ -357,7 +357,7 @@ usage line.
 |---|---|---|
 | cqrs | contracts, dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` | behaviours, extra error codes, events |
 | params | line parser, registry, positional binder, aliases, `DateRange`, `RequiredArgument` | case-insensitive names, struct requests, "did you mean", own project, startup-argument records, quoted/named/rest, converters, descriptions |
-| app | `QuickConsoleApp`, `IConsoleShell`, loop, `Help`, `Exit`, `OnStart` | handler check at startup, configuration in DI, blank line keeps the session, default shell, inline handlers, `Help(Name)`, cancellation, run modes, JSON output, prompting, output helpers, line editing |
+| app | `QuickConsoleApp`, `IConsoleShell`, loop, `Help`, `Exit`, `OnStart`, handler check at startup | configuration in DI, blank line keeps the session, default shell, inline handlers, `Help(Name)`, cancellation, run modes, JSON output, prompting, output helpers, line editing |
 | cross-cutting | tests for each segment | testing package with snapshots, sample, template, scaffolding, packaging, add-ons |
 
 The review of December 2026 found the gaps listed first in each "Open" cell; they are the fixes track

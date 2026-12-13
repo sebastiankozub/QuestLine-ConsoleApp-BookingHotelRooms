@@ -8,6 +8,24 @@ public class QuickConsoleAppTests
 {
     public record NoteCommand(string Text) : ICommand;
 
+    private sealed class NoteCommandHandler : ICommandHandler<NoteCommand>
+    {
+        public Task<Result<Unit>> HandleAsync(NoteCommand request, CancellationToken cancellationToken) =>
+            Task.FromResult(Result.Success(Unit.Value));
+    }
+
+    // Commands with no handler class. Run registers a handler for each unless a test leaves it out.
+    public record OrphanCommand : ICommand;
+
+    public record OrphanReplyCommand : ICommand<int>;
+
+    public record OrphanLookupQuery : IQuery<string>;
+
+    public record OrphanListQuery : IQuery<Dictionary<string, int[]>>;
+
+    private static readonly Type[] Orphans =
+        [typeof(OrphanCommand), typeof(OrphanReplyCommand), typeof(OrphanLookupQuery), typeof(OrphanListQuery)];
+
     private sealed class RecordingShell : IConsoleShell
     {
         public List<string> Calls { get; } = [];
@@ -35,11 +53,15 @@ public class QuickConsoleAppTests
 
     private RecordingShell _shell = null!;
 
-    private async Task<RecordingShell> Run(string[] lines, Action<QuickConsoleApp>? configure = null)
+    private async Task<RecordingShell> Run(string[] lines, Action<QuickConsoleApp>? configure = null, params Type[] withoutHandler)
     {
         var app = QuickConsoleApp.CreateBuilder([]);
         app.Input = new StringReader(string.Join(Environment.NewLine, lines));
         app.Services.AddSingleton(_shell);
+
+        foreach (var orphan in Orphans.Except(withoutHandler))
+            RegisterHandlerFactory(app.Services, orphan);
+
         configure?.Invoke(app);
 
         await app.RunAsync<RecordingShell>(typeof(QuickConsoleAppTests).Assembly);
@@ -47,8 +69,82 @@ public class QuickConsoleAppTests
         return _shell;
     }
 
+    // the app registers the handler itself, as a factory: there is no handler class to scan
+    private static void RegisterHandlerFactory(IServiceCollection services, Type request)
+    {
+        var response = request.GetInterfaces()
+            .Single(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequest<>))
+            .GetGenericArguments()[0];
+
+        services.AddTransient(
+            typeof(IRequestHandler<,>).MakeGenericType(request, response),
+            _ => throw new NotSupportedException("never sent in these tests"));
+    }
+
     [SetUp]
     public void SetUp() => _shell = new RecordingShell();
+
+    [Test]
+    public void RequestWithoutHandler_StopsRunAsync()
+    {
+        var failure = Assert.ThrowsAsync<InvalidOperationException>(() => Run(["Exit()"], withoutHandler: typeof(OrphanCommand)));
+
+        Assert.That(failure!.Message,
+            Is.EqualTo("Command 'Orphan' has no handler: add a class implementing ICommandHandler<OrphanCommand>."));
+    }
+
+    [Test]
+    public void RequestWithoutHandler_FailsBeforeStartupWork()
+    {
+        var startupRan = false;
+
+        Assert.ThrowsAsync<InvalidOperationException>(() => Run(["Note(x)", "Exit()"],
+            app => app.OnStart(_ =>
+            {
+                startupRan = true;
+                return Task.CompletedTask;
+            }),
+            typeof(OrphanCommand)));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(startupRan, Is.False);
+            Assert.That(_shell.Calls, Is.Empty);
+            Assert.That(_shell.Requests, Is.Empty);
+        });
+    }
+
+    [TestCase(typeof(OrphanReplyCommand), "Command 'OrphanReply' has no handler: add a class implementing ICommandHandler<OrphanReplyCommand, Int32>.")]
+    [TestCase(typeof(OrphanLookupQuery), "Command 'OrphanLookup' has no handler: add a class implementing IQueryHandler<OrphanLookupQuery, String>.")]
+    [TestCase(typeof(OrphanListQuery), "Command 'OrphanList' has no handler: add a class implementing IQueryHandler<OrphanListQuery, Dictionary<String, Int32[]>>.")]
+    public void MissingHandler_MessageNamesTheHandlerToWrite(Type request, string message)
+    {
+        var failure = Assert.ThrowsAsync<InvalidOperationException>(() => Run(["Exit()"], withoutHandler: request));
+
+        Assert.That(failure!.Message, Is.EqualTo(message));
+    }
+
+    [Test]
+    public void RequestsWithoutHandlers_AreAllNamed()
+    {
+        var failure = Assert.ThrowsAsync<InvalidOperationException>(
+            () => Run(["Exit()"], withoutHandler: [typeof(OrphanLookupQuery), typeof(OrphanCommand)]));
+
+        Assert.That(failure!.Message.Split(Environment.NewLine), Is.EqualTo(new[]
+        {
+            "Command 'Orphan' has no handler: add a class implementing ICommandHandler<OrphanCommand>.",
+            "Command 'OrphanLookup' has no handler: add a class implementing IQueryHandler<OrphanLookupQuery, String>.",
+        }));
+    }
+
+    [Test]
+    public async Task HandlerRegisteredByTheApp_Counts()
+    {
+        // Run registers the orphans' handlers as factories, the way an app can do it itself
+        var shell = await Run(["Exit()"]);
+
+        Assert.That(shell.Calls, Is.EqualTo(new[] { "exit [Exit()]" }));
+    }
 
     [Test]
     public async Task TypedRequests_AreHandedToTheShell_UntilExit()

@@ -8,6 +8,11 @@ internal sealed class CommandDescriptor
     public required string Name { get; init; }
     public required string Usage { get; init; }
     public required ConstructorInfo Constructor { get; init; }
+
+    public Type RequestType => Constructor.DeclaringType!;
+
+    /// <summary><c>TResponse</c> of the <see cref="IRequest{TResponse}"/> the request implements.</summary>
+    public required Type ResponseType { get; init; }
 }
 
 /// <summary>
@@ -49,6 +54,8 @@ internal sealed class CommandRegistry
 
     public IEnumerable<string> Names => _commands.Keys;
 
+    public IEnumerable<CommandDescriptor> Commands => _commands.Values;
+
     public CommandDescriptor? Find(string nameOrAlias) =>
         _commands.GetValueOrDefault(nameOrAlias) ?? _aliases.GetValueOrDefault(nameOrAlias);
 
@@ -83,6 +90,7 @@ internal sealed class CommandRegistry
             Name = name,
             Usage = attribute?.Usage ?? $"{name}({string.Join(", ", parameters.Select(p => ArgumentBinder.DisplayName(p.Name!)))})",
             Constructor = constructors[0],
+            ResponseType = RequestContract(type)!.GetGenericArguments()[0],
         };
     }
 

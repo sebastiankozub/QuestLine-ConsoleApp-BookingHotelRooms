@@ -7,11 +7,11 @@ namespace UserInterfaceTest;
 public class ConsoleCommandsTests
 {
     [ConsoleCommand(Aliases = ["Repeat"])]
-    public record EchoQuery(string Value) : IQuery<string>;
+    private record EchoQuery(string Value) : IQuery<string>;
 
-    public record DoneCommand : ICommand;
+    private record DoneCommand : ICommand;
 
-    public record PickyCommand(int Value) : ICommand
+    private record PickyCommand(int Value) : ICommand
     {
         public int Value { get; } = Value > 0 ? Value : throw new ArgumentOutOfRangeException(nameof(Value));
     }

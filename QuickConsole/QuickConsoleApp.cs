@@ -2,6 +2,8 @@ using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using QuickConsole.Abstractions;
+using QuickConsole.Commands;
 using QuickConsole.Core;
 using QuickConsole.Cqrs;
 
@@ -59,16 +61,60 @@ public sealed class QuickConsoleApp
             .Append(typeof(ExitCommand));
 
         // built now, so that bad command declarations stop the app before it starts
-        Services.AddSingleton(new ConsoleCommands(types, new Dictionary<string, string>(Aliases)));
+        var commands = new ConsoleCommands(types, new Dictionary<string, string>(Aliases));
+        Services.AddSingleton(commands);
         Services.AddQuickCqrs(assemblies);
         Services.TryAddSingleton<TShell>();      // the app may have registered its own instance
+
+        EnsureEveryCommandHasAHandler(commands);
 
         await using var provider = Services.BuildServiceProvider();
 
         foreach (var action in _startup)
             await action(provider);
 
-        var loop = new ConsoleLoop(Input, provider.GetRequiredService<ConsoleCommands>(), provider.GetRequiredService<TShell>());
+        var loop = new ConsoleLoop(Input, commands, provider.GetRequiredService<TShell>());
         await loop.RunAsync();
     }
+
+    // Scanned handlers and the ones the app registered itself both count. Help and Exit are answered by the loop.
+    private void EnsureEveryCommandHasAHandler(ConsoleCommands commands)
+    {
+        var missing = commands.Descriptors
+            .Where(command => command.RequestType != typeof(HelpCommand) && command.RequestType != typeof(ExitCommand))
+            .Where(command => !Services.Any(service => service.ServiceType == HandlerContract(command)))
+            .OrderBy(command => command.Name, StringComparer.Ordinal)
+            .Select(command => $"Command '{command.Name}' has no handler: add a class implementing {HandlerToWrite(command)}.")
+            .ToList();
+
+        if (missing.Count > 0)
+            throw new InvalidOperationException(string.Join(Environment.NewLine, missing));
+    }
+
+    private static Type HandlerContract(CommandDescriptor command) =>
+        typeof(IRequestHandler<,>).MakeGenericType(command.RequestType, command.ResponseType);
+
+    // the contract the developer would write, by the request's kind
+    private static string HandlerToWrite(CommandDescriptor command)
+    {
+        var (request, response) = (command.RequestType, command.ResponseType);
+
+        if (typeof(ICommand).IsAssignableFrom(request))
+            return $"ICommandHandler<{DisplayName(request)}>";
+
+        var kind = Implements(request, typeof(ICommand<>)) ? "ICommandHandler"
+            : Implements(request, typeof(IQuery<>)) ? "IQueryHandler"
+            : "IRequestHandler";
+
+        return $"{kind}<{DisplayName(request)}, {DisplayName(response)}>";
+    }
+
+    // List<int> instead of List`1
+    private static string DisplayName(Type type) =>
+        type.IsGenericType
+            ? $"{type.Name[..type.Name.IndexOf('`')]}<{string.Join(", ", type.GetGenericArguments().Select(DisplayName))}>"
+            : type.Name;
+
+    private static bool Implements(Type type, Type genericInterface) =>
+        type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == genericInterface);
 }

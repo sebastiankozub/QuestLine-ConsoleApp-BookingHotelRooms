@@ -11,7 +11,7 @@ framework in use but is not part of it.
 * **Slices** are small vertical pieces. Each slice:
   * is deliverable on its own branch or commit,
   * leaves `dotnet build` and `dotnet test` green,
-  * keeps the booking sample (`samples/BookingApp`) runnable (checked with the smoke script in section 7),
+  * keeps the booking sample (`samples/BookingApp`) runnable (checked with the smoke script in section 8),
   * names what it deletes, so no old and new approaches live side by side for long.
 * **Sizes** are relative effort for one developer: **S** ≈ half a day, **M** ≈ 1–2 days,
   **L** ≈ 3–5 days. They are for ordering and spotting oversized slices, not commitments.
@@ -21,7 +21,7 @@ framework in use but is not part of it.
 1. Tests for new behaviour, including failure paths, and every new test seen failing against the old
    behaviour where that makes sense.
 2. `dotnet build` has 0 warnings in the touched projects. `dotnet test` is green.
-3. The sample app smoke script (section 7) gives the expected output.
+3. The sample app smoke script (section 8) gives the expected output.
 4. `QuickConsole/README.md` and the design doc are updated if behaviour or public API changed.
 5. One commit (or a small series) with a message that says what and why.
 
@@ -35,6 +35,7 @@ framework in use but is not part of it.
 | cqrs | `QuickConsole.Cqrs`: dispatcher with a DI scope per request, cached invokers, validators, `SendAsync(object)`, handler scanning |
 | params | line parser, command registry with names and aliases, positional binder with `IParsable<T>`, enums, nullable and optional parameters, `RequiredArgument` |
 | app | `QuickConsoleApp`, `IConsoleShell`, prompt loop, `Help`, `Exit`, `OnStart`; the booking app's `BookingShell` sends requests and writes all output |
+| app (F1) | `RunAsync` fails at startup when a command has no handler, scanned or registered by the app; one message lists every missing handler with the contract to implement |
 
 ---
 
@@ -100,7 +101,7 @@ the app.
 | A5 Logging setup | `app.Logging` to configure `ILogger` providers; defaults to none. | S | C5 | logging behaviour writes through it in the sample. |
 | A6 Line editing | History with arrow keys, Tab completion of names, aliases and enum values, basic editing; only when the console is interactive. | L | – | tests for the editing logic against a fake key source; manual check on Windows Terminal. |
 | A7 Default shell | Optional `DefaultShell`: renders any result without app code. A collection of records becomes a table, an object becomes key/value lines, `Unit` becomes "OK", errors are coloured. Per type, the app registers an `IResultRenderer<T>`. `app.RunAsync()` without a shell type uses it. | M | – | a new app needs no shell class; snapshot tests per value shape; the booking shell stays as the custom example. |
-| A8 Inline handlers | `app.Command("Ping", (int n) => ...)` and `app.Query("Hotels", (IHotelStore s) => ...)`: lambda parameters that are `IParsable<T>` become command arguments, the rest come from DI. Each becomes a generated request and handler, so pipeline and help work the same. | M | A7 | tests: binding, DI parameters, help, duplicate names. |
+| A8 Inline handlers | `app.Command("Ping", (int n) => ...)` and `app.Query("Hotels", (IHotelStore s) => ...)`: lambda parameters that are `IParsable<T>` become command arguments, the rest come from DI. Each becomes a generated request and handler, so pipeline, help and the startup handler check (F1) work the same. | M | A7 | tests: binding, DI parameters, help, duplicate names. |
 | A9 JSON output | `--output json` writes every result and error as one JSON object per command, for scripts. Works with the default shell; custom shells may opt in. | S | A3, A7 | snapshot tests. |
 | A10 Prompt for missing arguments | When required arguments are missing in interactive mode, ask for each one with its name, type and enum choices instead of failing. | M | P7 | tests against a fake input; off in run and script modes. |
 
@@ -177,7 +178,7 @@ sample                                                        S1─S2 S3
 
 ## 7. Tracking checklist
 
-- [ ] F1 handler check at startup
+- [x] F1 handler check at startup
 - [ ] F2 configuration in DI
 - [ ] F3 case-insensitive names
 - [ ] F4 blank line does not exit
