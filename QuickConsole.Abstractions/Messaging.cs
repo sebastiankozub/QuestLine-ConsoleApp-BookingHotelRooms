@@ -39,4 +39,10 @@ public interface IValidator<in TRequest>
 public interface IDispatcher
 {
     Task<Result<TResponse>> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// For callers that learn the request type only at run time, such as one that read it from a command
+    /// line. <paramref name="request"/> must implement <see cref="IRequest{TResponse}"/>.
+    /// </summary>
+    Task<Result<object>> SendAsync(object request, CancellationToken cancellationToken = default);
 }

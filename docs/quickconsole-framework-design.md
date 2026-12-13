@@ -1,5 +1,9 @@
 # QuickConsole: target design
 
+> **Direction (December 2026):** QuickConsole is a framework for building console apps quickly. It owns
+> the input side (startup arguments, prompt loop, parsing, `Help`, `Exit`); the app's shell calls `Send`
+> and owns everything the user sees.
+
 This is the design for the finished framework. The step-by-step plan to get there is in
 [quickconsole-implementation-plan.md](quickconsole-implementation-plan.md). The earlier, shorter sketch is
 [quickconsole-cqrs.md](quickconsole-cqrs.md), and the current state is described in
@@ -14,19 +18,20 @@ A developer who has a use case should write:
 
 1. a `record` describing the input,
 2. a handler class containing only the logic,
-3. optionally a formatter, if the default output isn't good enough.
+3. a line in the app's shell, if the default text isn't good enough.
 
-Everything else is the framework's job: finding the handler, parsing and converting the typed
-arguments, validation, error reporting, help text, logging, output, saving, exit codes and testing.
+The framework does the rest of the input path: reading, parsing and converting the typed arguments,
+finding the handler, validation and error reporting as values. Calling `Send` and writing the output
+stay in the app.
 
 ### Principles
 
 | Principle | What it means in practice |
 |---|---|
-| **Convention over registration** | Handlers are found by scanning; names, help text and usage come from the types. |
+| **Convention over registration** | Handlers are found by scanning; command names and usage come from the types. |
 | **One concept, one place** | Parsing, validation, logic and formatting are separate and each lives in exactly one place. |
 | **Failures are values** | Expected failures are returned as `Result`; only bugs throw. (Already implemented.) |
-| **Console is an adapter** | Handlers know nothing about the console, so they are reusable and trivially testable. |
+| **The app owns the output** | The framework reads but never writes. Handlers are reusable and trivially testable. |
 | **Persistence is the app's business** | The framework never references a database, ORM or file layout. |
 | **Small surface** | Few public types, each with one job. No dependency on third-party mediator libraries. |
 
@@ -35,94 +40,49 @@ arguments, validation, error reporting, help text, logging, output, saving, exit
 * Not a general command-line parser for one-shot tools with many flags (use `System.CommandLine`
   for that). QuickConsole is built for interactive and scripted *sessions* of typed commands.
 * Not event sourcing, not a distributed system, no message broker. Everything runs in one process.
-* Not a UI framework. Output is text; colour and tables are an optional formatter concern.
+* Not a UI framework. Everything the user sees is the app's.
 
 ---
 
 ## 2. What an application looks like
 
-### 2.1 Program.cs
+### 2.1 Startup
 
 ```csharp
-var builder = QuickConsoleApp.CreateBuilder(args);          // wraps Generic Host
-
-builder.Services.AddSingleton<IBookingStore, JsonBookingStore>();   // your own services
-builder.Services.AddTransient<IRoomAvailabilityService, RoomAvailabilityService>();
-
-builder.AddQuickConsole(o => o.Title = "Booking console");  // scans the entry assembly for handlers
-
-await builder.Build().RunAsync();                           // REPL, script file or single command
+var app = QuickConsoleApp.CreateBuilder(args);
+var hotels = app.RequiredArgument("hotels");
+app.Services.AddSingleton<IDataContext>(_ => new DataContext(hotels));
+await app.RunAsync<BookingShell>();
 ```
 
-### 2.2 A query: 10 lines of your own code
+### 2.2 A query and a command
 
 ```csharp
-[ConsoleCommand(Description = "Free rooms per day", Aliases = ["Availa"])]   // name defaults to "Availability"
-public record AvailabilityQuery(
-    [Description("Hotel id")]  string HotelId,
-    [Description("yyyyMMdd or yyyyMMdd-yyyyMMdd")] DateRange Period,
-    [Description("Room type")] string RoomType) : IQuery<IReadOnlyList<DayAvailability>>;
+public record AvailabilityQuery(string HotelId, DateRange Period, string RoomType)
+    : IQuery<AvailabilityResponse>;
 
 public class AvailabilityHandler(IRoomAvailabilityService rooms)
-    : IQueryHandler<AvailabilityQuery, IReadOnlyList<DayAvailability>>
+    : IQueryHandler<AvailabilityQuery, AvailabilityResponse>
 {
-    public Task<Result<IReadOnlyList<DayAvailability>>> HandleAsync(AvailabilityQuery q, CancellationToken ct)
+    public Task<Result<AvailabilityResponse>> HandleAsync(AvailabilityQuery q, CancellationToken ct)
         => rooms.GetAsync(q.HotelId, q.Period, q.RoomType, ct);
 }
 
-public record DayAvailability(DateOnly Day, int FreeRooms);      // default table formatter prints this
+public record SaveCommand : ICommand;       // success or failure, no value
 ```
 
-### 2.3 A command
+### 2.3 The app's shell
 
 ```csharp
-[ConsoleCommand(Description = "Book a room")]
-public record BookRoom(string HotelId, DateRange Stay, string RoomType) : ICommand<BookingId>;
-
-public class BookRoomHandler(IBookingStore store, IRoomAvailabilityService rooms)
-    : ICommandHandler<BookRoom, BookingId>
+public async Task ExecuteAsync(string line, object request)
 {
-    public async Task<Result<BookingId>> HandleAsync(BookRoom c, CancellationToken ct)
-    {
-        var free = await rooms.GetAsync(c.HotelId, c.Stay, c.RoomType, ct);
-        if (free.IsFailure) return free.Error;
-        if (free.Value.Any(d => d.FreeRooms == 0)) return Error.Conflict("No room free for the whole stay.");
-
-        return await store.AddAsync(Booking.From(c), ct);        // implicit Result<BookingId> from value
-    }
+    var result = await dispatcher.SendAsync(request);
+    // display the result or the error
 }
 ```
 
-### 2.4 At the prompt
-
-```
->> Availability(H1, 20270101-20270105, DBL)
-Day         FreeRooms
-2027-01-01  3
-...
->> Availability(H1, 2027, DBL)
-Failed [Parse]: '2027' is not a valid date range. Usage: Availability(hotelId, dateRange, roomType)
->> Help(Availability)
-Availability(hotelId, period, roomType)   Free rooms per day   (alias: Availa)
-  hotelId   string      Hotel id
-  period    DateRange   yyyyMMdd or yyyyMMdd-yyyyMMdd
-  roomType  string      Room type
-```
-
-### 2.5 A test, without a console
-
-```csharp
-var app = new QuickConsoleTestHost(services => services.AddSingleton(fakeStore));   // QuickConsole.Testing
-
-var result = await app.RunAsync("BookRoom(H1, 20270101-20270103, SGL)");
-
-Assert.That(result.IsSuccess);
-Assert.That(app.Output, Does.Contain("BookingId"));
-```
-
-**Compared with today:** a booking command currently needs about 40 lines in a handler class, a static
-validator class, custom exception classes and output formatting inside the handler, and the user sees
-exception type names when it fails.
+`IConsoleShell` also shows the prompt, parse errors, help and the goodbye. The same `IDispatcher` serves
+any other front end without going through text at all.
 
 ---
 
@@ -131,29 +91,19 @@ exception type names when it fails.
 ### 3.1 Projects
 
 ```
-QuickConsole.Abstractions   contracts only; no dependencies           (exists: Result, Error, Unit)
-QuickConsole.Cqrs           dispatcher, pipeline, events, registration; depends on Abstractions + DI
-QuickConsole                console adapter: binding, REPL, help, formatting, hosting; depends on Cqrs
-QuickConsole.Testing        test host, fake console, assertions       (optional package)
-templates/                  `dotnet new quickconsole`
+QuickConsole.Abstractions   contracts, Result, Error, Unit, DateRange; no dependencies
+QuickConsole.Cqrs           dispatcher, pipeline, events, registration
+QuickConsole                app builder, prompt loop, parser, registry, binder; uses Cqrs
 ```
 
-Your domain and service layers reference only `QuickConsole.Abstractions` (for `Result` and the
-message contracts). Only the app's entry project references `QuickConsole`.
+Domain and service layers reference only `QuickConsole.Abstractions`. The app references `QuickConsole`.
 
 ```
- ┌──────────────────────── console adapter (QuickConsole) ───────────────────────┐
- │ IConsoleIO ─▶ line parser ─▶ command registry ─▶ argument binder ─▶ request   │
- │      ▲                        (names/aliases/help)                    │       │
- │      │                                                                ▼       │
- │ result renderer ◀── formatters ◀──────────────────────────────  IDispatcher   │
- └──────────────────────────────────────────────────────────────────────┬────────┘
-                                                                         │
- ┌──────────────────────────── CQRS core (QuickConsole.Cqrs) ────────────▼────────┐
- │ scope per request ─▶ behaviours ─▶ handler ─▶ [commands] unit of work ─▶ events │
- │   logging · validation · exception→Result · timing · (your own)                  │
- └──────────────────────────────────────────────────────────────────────────────────┘
-        write side: your ports (repositories)     read side: your ports (readers)
+ QuickConsole:  arguments → services → loop → line → request
+                                                      │
+ application:                        IConsoleShell ◀──┘ calls SendAsync, displays
+                                           │
+ QuickConsole.Cqrs:        scope → behaviours → handler
 ```
 
 ### 3.2 Messages and handlers (`QuickConsole.Abstractions`)
@@ -216,76 +166,35 @@ public interface IDispatcher
   system there is no atomic commit across the write and the projection, so projections must be
   idempotent. This is documented, not hidden.
 
-### 3.5 Console adapter (`QuickConsole`)
+### 3.5 Console side (`QuickConsole`)
 
-**Command registry.** Built once at startup from types, with no handler instantiation:
+`QuickConsoleApp` builds and runs the app; `IConsoleShell` is what the app implements. `Help` and `Exit`
+are built-in requests, so they are parsed and aliased like the app's own.
 
-| Metadata | Source | Default |
-|---|---|---|
-| Name | `[ConsoleCommand("Name")]` | request type name minus `Query`/`Command` suffix |
-| Aliases | `[ConsoleCommand(Aliases = [...])]` plus a configuration dictionary | none |
-| Description | `[ConsoleCommand(Description = ...)]` or XML-doc-free `[Description]` | empty |
-| Parameters | the record's primary constructor | – |
-| Parameter help | `[Description]` on parameters | empty |
+**Command registry.** Built once at startup from types, with no handler instantiation. The name is the
+type name without `Query`/`Command`, or `[ConsoleCommand("Name")]`; aliases come from the attribute and
+from a dictionary the app passes in. Name and alias clashes fail at startup.
 
-Name and alias clashes are detected at startup and fail fast with a clear message.
+**Argument binder.** Binds `Name(a, b, c)` positionally to the record's constructor, using
+`IParsable<T>`, enums, nullable and optional parameters. Errors name the parameter and show the usage
+line. Still to come: named arguments (`Search(hotelId=H1, days=30, roomType=SGL)`), quoted values with
+commas, `T[]` rest parameters, and parameter descriptions for the app's help.
 
-**Argument binder.** Binds `Name(a, b, c)` positionally to the constructor parameters:
+### 3.6 Hosting and run modes
 
-* converts each token with `IParsable<T>` (all primitives, `DateOnly`, `Guid`, enums), or a
-  registered `ICommandArgumentConverter<T>` (for example `DateRange` from `yyyyMMdd` or
-  `yyyyMMdd-yyyyMMdd`);
-* supports optional parameters (`int Days = 30`), nullable types and `T[]` (rest parameter);
-* supports named arguments as well: `Search(hotelId=H1, days=30, roomType=SGL)`;
-* supports quoted values containing commas: `AddGuest("Doe, John", 2)`;
-* returns `Error.Parse` with the parameter name, the offending text and the usage line:
-  `'abc' is not a valid Int32 for 'days'. Usage: Search(hotelId, days, roomType)`.
+`QuickConsoleApp` uses a plain `ServiceCollection`. Later it could sit on the Generic Host for logging
+and graceful shutdown, and add single-command and script modes, without changing the shell contract.
 
-**Output.**
+### 3.7 Testing
 
-* `IResultFormatter<T>` is optional. The default formatter prints scalars with `ToString()`, a
-  collection of records as an aligned table (columns from the public properties), and a single record
-  as `name: value` lines. A command with no value prints `OK`.
-* A failed `Result` prints `Failed [Code]: message`. Everything goes through `IConsoleIO`, so colour
-  and layout can be swapped (a Spectre.Console implementation could be a separate package).
-
-**Built-in commands:** `Help()` lists commands with descriptions; `Help(Name)` shows usage and
-parameter help; `Exit()`. Their names are configurable. Aliases for built-ins are configuration too.
-
-**Modes:**
-
-| Mode | Invocation | Behaviour |
-|---|---|---|
-| Interactive | `app` | prompt loop. Ctrl+C cancels the running command, not the app. |
-| Single command | `app run "Search(H1, 30, SGL)"` | runs one command and exits with a status code (0 success, 1 failed result, 2 parse error, 70 unexpected). |
-| Script | `app script commands.txt` | runs lines in order, stops at the first failure unless `--continue`. |
-
-### 3.6 Hosting
-
-* Built on `Microsoft.Extensions.Hosting`: configuration layering (`appsettings.json`, environment,
-  command line), logging, options with validation on start, graceful shutdown, async startup (so apps
-  no longer hand-write `await dataContext.Initialization`).
-* The REPL runs as a hosted service. `QuickConsoleApp.CreateBuilder` is a thin convenience wrapper over
-  `Host.CreateApplicationBuilder`.
-* Application-specific startup arguments (like `--hotels`, `--bookings`) are plain configuration keys
-  read by the app's own services. QuickConsole does not parse them.
-
-### 3.7 Testing (`QuickConsole.Testing`)
-
-* `QuickConsoleTestHost`: builds the real DI container with test overrides, runs command lines, and
-  exposes `Result`, text output and the exit code.
-* `FakeConsoleIO`: scripted input, captured output.
-* Handlers are plain classes, so unit tests call `HandleAsync` directly. `Result` makes the assertions
-  one-liners.
+Handlers and validators are plain classes. What the user sees is tested by setting `app.Input` and
+letting the shell write to a `StringWriter`. No testing package is needed.
 
 ### 3.8 Developer tooling (later)
 
-* `dotnet new quickconsole`: solution with sample query, command, test and CI file.
-* Analyzers: handler without a request type, duplicate command names, record parameter type without a
-  converter. These errors surface at build time instead of at startup.
-* Optional source generator that emits the registry and invokers, replacing reflection with
-  compile-time code (also enables trimming and AOT). The reflection version is built first, and the
-  generator must produce identical metadata.
+* `dotnet new quickconsole`: solution with a sample loop, query, command and test.
+* Analyzers for duplicate command names and unbindable parameters.
+* Optional source generator replacing reflection (enables trimming and AOT).
 
 ---
 
@@ -293,18 +202,10 @@ parameter help; `Exit()`. Their names are configurable. Aliases for built-ins ar
 
 | Today | Target |
 |---|---|
-| `QueryHandler<T>` / `CommandHandler<T>` base classes taking `string[]` and returning `Dictionary<string, IEnumerable<object>>` | typed request records plus `IQueryHandler` / `ICommandHandler`; the binder replaces `BuildParametersForHandleInternal` |
-| `BuildResultFrom` inside every handler | optional `IResultFormatter<T>` with sensible defaults |
-| handler name as a constructor string; name map built by instantiating every handler | `[ConsoleCommand]` metadata and a registry built from types |
-| `CommandLineProcessor.IsAlias` hard-coded for two commands | aliases in the registry and in configuration |
-| static `*Validator` classes returning `Result` | `ValidationBehavior` with DataAnnotations or `IValidator<T>` |
-| `Save()` typed by the user | `UnitOfWorkBehavior` commits after every successful command |
-| manual `ServiceCollection` and `Environment.Exit` | Generic Host and `IHostApplicationLifetime` |
-| booking code in `QuickConsole` (`ConsoleBookingAppArgsParser`, banner, `Search`/`Availability` options) | none; moves to the app or to configuration |
-| `Console.*` calls in `ConsoleAppInterface` | `IConsoleIO` |
-
-Already done and kept: `QuickConsole.Abstractions` (`Result`, `Result<T>`, `Error`, `Unit`), the line
-parser, dispatcher fixes, keyed DI discovery idea (replaced by the registry), and the tests around them.
+| exceptions and validation handled inside `Dispatcher` | pipeline behaviours (3.3) |
+| positional arguments only | named, quoted and rest arguments |
+| `Save()` typed by the user | unit of work after every successful command |
+| no events | in-process events after commit |
 
 ---
 
@@ -325,7 +226,4 @@ parser, dispatcher fixes, keyed DI discovery idea (replaced by the registry), an
 
 1. Should named arguments use `key=value` or `--key value`? (Recommendation: `key=value`, because it
    stays inside the `Name(...)` syntax.)
-2. Is a non-interactive mode (single command and script) wanted in the first release?
-3. Is a separate Spectre.Console formatter package worth planning for?
-4. Should command history and line editing (arrow keys) be part of the framework or left to the
-   terminal or `rlwrap`?
+2. Are single-command and script modes wanted?
