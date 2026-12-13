@@ -13,8 +13,8 @@ public interface IDataContext
 
 public class DataContext : IDataContext
 {
-    // when JsonFileDataStorage will be added List<> will be changed into generic repository
-    // to handle save to underlying storage or save on the fly when entity added
+    // Plain in-memory lists for now. Persistence stays the app's business: plan slices S1 and S2 put a write
+    // port (IBookingStore) and a read model in front of them, not a generic repository.
     public IList<Hotel> Hotels { get; private set; } = [];  
     public IList<Booking> Bookings { get; private set; } = [];
     
@@ -28,7 +28,8 @@ public class DataContext : IDataContext
 
     public Task Initialization { get; private set; }
 
-    public async Task SaveAsync() // unit of work pattern so common Save method for consistency and future functionalities
+    // Writes both lists next to the files they were loaded from (*.saved); the Save() command calls it.
+    public async Task SaveAsync()
     {
         await Task.WhenAll(
             SaveHotelsToJsonAsync(),
@@ -66,7 +67,7 @@ public class DataContext : IDataContext
     }
 
 
-    private async Task SaveHotelsToJsonAsync()  // looks like the methods  can be done as a generic methods
+    private async Task SaveHotelsToJsonAsync()
     {
         using var hotelsWriter = new StreamWriter(_hotelRepositoryFilename + ".saved");
         await hotelsWriter.WriteAsync(JsonSerializer.Serialize(Hotels, JsonDataFileSerializerOptions()));

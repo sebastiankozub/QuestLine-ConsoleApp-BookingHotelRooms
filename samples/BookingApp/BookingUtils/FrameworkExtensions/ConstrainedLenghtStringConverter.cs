@@ -13,7 +13,7 @@ public class ConstrainedLenghtStringConverter(uint min, uint max) : JsonConverte
         if (reader.TokenType != JsonTokenType.String)
             throw new JsonException("Expected string value.");
 
-        string value = reader.GetString() ?? throw new JsonException("String cannot be empty.");  // null strictly not accepted atm
+        string value = reader.GetString() ?? throw new JsonException("String cannot be empty.");  // null is never a valid identifier
 
         if (_minimumLenght != 0)
         {
@@ -34,36 +34,7 @@ public class ConstrainedLenghtStringConverter(uint min, uint max) : JsonConverte
 
     public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
     {
-        // TODO validate save also when start using to not to save data that will excpetion app loading then
+        // not checked on write: a value outside the limits is saved and then rejected on the next load
         writer.WriteStringValue(value);
     }
 }
-
-
-
-
-
-
-    //public class ConstrainedStringConverterFactory : JsonConverterFactory
-    //{
-    //    private readonly uint _maximumLength = 0;
-    //    private readonly uint _minimumLenght = 0;
-
-    //    public ConstrainedStringConverterFactory(uint minLenght, uint maxLength)
-    //    {
-    //        _maximumLength = maxLength;
-    //        _minimumLenght = minLenght;
-    //    }
-
-    //    public override bool CanConvert(Type typeToConvert)
-    //    {
-    //        return typeToConvert == typeof(string);
-    //    }
-
-    //    public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options)
-    //    {
-    //        return new ConstrainedLenghtStringConverter(_minimumLenght, _maximumLength);
-    //    }
-    //}
-
-

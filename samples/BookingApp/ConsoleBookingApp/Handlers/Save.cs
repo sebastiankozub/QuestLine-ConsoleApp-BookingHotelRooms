@@ -3,7 +3,7 @@ using QuickConsole.Abstractions;
 
 namespace ConsoleBookingApp.Handlers;
 
-/// <summary>Save(): writes the bookings back to their file.</summary>
+/// <summary>Save(): writes hotels and bookings to <c>*.saved</c> files next to the loaded ones.</summary>
 public record SaveCommand : ICommand;
 
 public class SaveCommandHandler(IDataContext dataContext) : ICommandHandler<SaveCommand>

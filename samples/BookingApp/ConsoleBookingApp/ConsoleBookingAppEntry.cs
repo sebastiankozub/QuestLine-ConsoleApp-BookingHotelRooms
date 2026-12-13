@@ -64,7 +64,7 @@ internal class ConsoleBookingAppEntry
         app.Services.AddSingleton(userInterface);
         app.Services.AddSingleton<TextWriter>(Console.Out);
 
-        // TODO check NuGet/HostInitActions for asyncronous initialization
+        // loading finishes before the first prompt
         app.OnStart(services => services.GetRequiredService<IDataContext>().Initialization);
 
         await app.RunAsync<BookingShell>();

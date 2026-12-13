@@ -102,33 +102,4 @@ public struct RoomAvaialabilityServiceResult(DateOnly day, uint sameCountPeriod,
     public DateOnly Day = day;
     public uint SameCountPeriod = sameCountPeriod;
     public int RoomAvailabilityCount = roomAvailabilityCount;
-    //public long RoomAvaialabilityUniqueCode = (new Random()).NextInt64();
 }
-
-//public class RoomAvaialabilityServiceResult : IEquatable<RoomAvaialabilityServiceResult>
-//{
-//    public DateOnly Day { get; set; }
-//    public uint SameCountPeriod { get; set; }
-//    public int RoomAvailabilityCount { get; set; }
-//    public long RoomUniqueCode = (new Random()).NextInt64();
-
-//    public bool Equals(RoomAvaialabilityServiceResult? other)
-//    {
-//        if (other == null) 
-//            return false;
-
-//        return Day == other.Day 
-//            && SameCountPeriod == other.SameCountPeriod 
-//            && RoomAvailabilityCount == other.RoomAvailabilityCount;
-//    }
-
-//    public override bool Equals(object? obj)
-//    {
-//        return Equals(obj as RoomAvaialabilityServiceResult);
-//    }
-
-//    public override int GetHashCode()
-//    {
-//        return HashCode.Combine<DateOnly, uint, int, long>(Day, SameCountPeriod, RoomAvailabilityCount, RoomUniqueCode);
-//    }
-//}
