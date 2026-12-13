@@ -183,6 +183,7 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 | Requests, handlers, dispatcher, validators | ✅ works; a command without a handler stops `RunAsync` at startup |
 | Command and query dispatch | ✅ `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher`, one instance |
 | API docs | ✅ XML docs on every public member, generated with the build |
+| Package graph | ✅ projects named after their packages; `Commandeer.Architecture.Tests` checks that each assembly references only those below it (design 2.2) |
 | Pipeline behaviours, logging | ❌ not started |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
