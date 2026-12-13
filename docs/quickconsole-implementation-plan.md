@@ -11,8 +11,9 @@ formatter makes text of it: JSON is the built-in standard, and apps inject their
 The work is split into a track of fixes from the December 2026 review (closed), one track per segment
 (**cqrs**, **params**, split into startup arguments and command parameters, **app**), a **hosts** track
 that puts the session inside any app, an **attach** track that drives a running app from another window
-and covers ASP.NET, a cross-cutting track, and a sample track for the booking app, which shows the
-framework in use but is not part of it. Tracks say *what* a slice belongs to; the milestones in section 4
+and covers ASP.NET, a cross-cutting track, and a sample track with three sample apps (the booking
+console, a weather WinForms app with a chart, and a weather ASP.NET app), which show the framework in use
+but are not part of it. Tracks say *what* a slice belongs to; the milestones in section 4
 say *when*, each ending in something a user can do that they could not do before.
 
 ## 1. How the work is organised
@@ -22,6 +23,7 @@ say *when*, each ending in something a user can do that they could not do before
   * is deliverable on its own branch or commit,
   * leaves `dotnet build` and `dotnet test` green,
   * keeps the booking sample (`samples/BookingApp`) runnable (checked with the smoke script in section 8),
+    and the other samples building,
   * names what it deletes, so no old and new approaches live side by side for long.
 * **Sizes** are relative effort for one developer: **S** ≈ half a day, **M** ≈ 1–2 days,
   **L** ≈ 3–5 days. They are for ordering and spotting oversized slices, not commitments.
@@ -150,7 +152,7 @@ becomes one host. See design 6.1 and 6.9.
 | H1 Session API | Extract `ICommandSession` from `ConsoleLoop`: `ExecuteAsync(line, ct)` returns a `SessionOutcome` (line, request, `Result`, kind: result, help, exit, blank, parse error); `Commands`; `IsClosed`. The loop becomes the console host on top of it; `IConsoleShell` still works through it. | M | – | tests drive the session without any console; the loop tests pass through the console host; smoke script unchanged. |
 | H2 Output sinks and formatters | The end of the flow stays the C# object: the session passes each `SessionOutcome` (line, kind, request, `Result<object>` with the handler's value) to every attached `IOutputSink`, in the order attached. Text is one choice: `TextSink(TextWriter, IOutputFormatter)` writes what a formatter makes of the outcome; built in is `JsonFormatter` (`System.Text.Json`, one JSON object per line: line, kind, request, value or error with details). `app.AddOutput(sink)`, `app.AddTextOutput(writer, formatter)`, `app.AddJsonOutput(writer)`; several at once. **JSON is the default:** with no output attached the console host writes JSON to the console. Human-readable text is the app's choice: it injects its own formatter (or, from A7, the built-in plain-text one). Help's value is the command list; `CloseAsync()` sends the exit outcome at end of input. A throwing sink gets an `Unexpected` outcome for that line; the other sinks and the session go on. `IConsoleShell` is deleted: the booking shell becomes the sample's own `BookingTextFormatter`, injected with `app.AddTextOutput`, its header and prompt a console-host option (`app.Console.Prompt`). | M | H1, C1 | tests: an app with no output attached writes JSON per kind to the console; two sinks see the same outcomes in order; a throwing sink; booking output unchanged in the smoke script. |
 | H3 Embedding | `services.AddQuickConsole(assemblies)` registers the command registry, dispatcher and session factory in any container, and `QuickConsoleApp` uses the same registration, so every host has one setup; a session can be built from any `IServiceProvider`. On top of it `app.BuildSessionAsync()` (services and `OnStart`, no console) and `app.AddEventOutput()` raising `Written`; sinks are called on the caller's context; one command at a time per session. The design's embedding example keeps the session in a field and checks `IsClosed` before each line (`ExecuteAsync` throws once the session is closed). | M | H2 | tests: a session from a plain `ServiceCollection`; a test `SynchronizationContext` sees every sink call; two overlapping `ExecuteAsync` calls run in order; the console app's tests pass unchanged. |
-| H4 WinForms sample | `samples/BookingWinForms` (net8.0-windows) on the booking handlers: a text box as input, output in a second form subscribed to the event sink, the command list from `Commands`; a Cancel button once A2 is done. Built on Windows only, not in the Linux CI. | M | H3 | manual check on Windows; the session behaviour it relies on is covered by H3's tests. |
+| H4 WinForms sample | Moved to the sample track as the weather desktop app, D1–D3 (3.5.2): a query typed in a text box draws a chart in another control. | – | – | – |
 | H5 Terminal window host (optional) | `QuickConsole.Terminal` add-on: the session in a full-screen terminal UI with an output pane, an input line with history and completion from `Commands`, and a status line. | L | H2, design open question 7 | manual check; the booking app can start in it with a switch. |
 
 ### 3.3b Attach track (from another window, and ASP.NET)
@@ -165,10 +167,10 @@ QuickConsole next to their own pipeline without starting a second web server. Se
 |---|---|---|---|---|
 | R1 Attach pipe in any host | The session behind a local named pipe (a Unix domain socket on Linux), named after the app and its process id, created `CurrentUserOnly`, only when the app turns it on (`app.EnableAttach()` or `QuickConsole:Attach:Enabled`). Queries only unless the app allows all commands. Each line runs like a typed one (one command at a time per session, H3); one JSON line goes back, and the app's own sinks see the outcome too. Every line received is logged through `ILogger`. Works in the console host while its prompt is open and in an embedded session. | M | H3 | tests: client and server over a real pipe in one test process; off means no pipe; a command refused by default; the outcome reaches both the client and the app's sink. |
 | R2 `-r` client | `app -r "line"` (repeatable), `app -r --script <file> [--continue]`: the arguments are checked before anything is built (`QuickConsoleApp.CreateBuilder`, or `QuickAttach.TryRunClientAsync(args)` in other apps), so the client connects, prints the JSON reply and exits with A3's codes without starting a second copy of the app. Finds the instance by app name, or `--pid` when several run; a clear error when none listens. | M | R1, A3 | tests: the client never builds the app; `--pid` needed with two instances; no instance gives a clear error and exit code 70. |
-| R3 Interactive attach | `app -r` without a line opens a prompt in this window that drives the running app; Help lists the commands reachable over the pipe. | S | R2 | tests with fake input over a pipe; manual: the booking console in one window driven from another, and the WinForms sample (H4) driven from a terminal. |
+| R3 Interactive attach | `app -r` without a line opens a prompt in this window that drives the running app; Help lists the commands reachable over the pipe. | S | R2 | tests with fake input over a pipe; manual: the booking console in one window driven from another (S6), and the weather desktop app driven from a terminal (D4). |
 | R0 ASP.NET spike | Answers the open points in [quickconsole-aspnet.md](quickconsole-aspnet.md) section 4 (argument parsing, IIS identity, containers, App Service, shutdown, startup order) with small tests or manual runs, and records them there. | S | R1 | each open point has an answer in the doc; R4 and R5 adjusted to them. |
 | R4 Generic host package | `QuickConsole.Hosting` (adds only `Microsoft.Extensions.Hosting`): `services.AddQuickConsole(assemblies).AddAttach()` in a host app, scanning only the named assemblies with QuickConsole's own dispatcher; the pipe server as a hosted service that listens after `ApplicationStarted` and stops with the host; `QuickAttach.WithoutOwnArguments(args)`; `app.RunOrProcessAsync(args)`: `-p` runs with the app's DI and configuration without starting the host (no Kestrel, no hosted services), otherwise `app.RunAsync()`. | M | R0, R2 | tests on a generic host: `-p` runs a query and no hosted service starts; exit codes; the app's own arguments still bind; `-r` reaches the hosted pipe. |
-| R5 ASP.NET sample | `samples/BookingWeb`: a minimal API on the booking sample's services with a few investigation queries (configuration section, loaded hotels, an in-memory request counter). A sample only. | S | R4 | manual: `-r` sees the counter changed by an HTTP call, `-p` does not; the commands in its README. |
+| R5 ASP.NET sample | Moved to the sample track as the weather web app, W1–W3 (3.5.3): QuickConsole added to an existing DI stack, `-r` and `-p` tested, and a chart page. | – | – | – |
 | R6 Connect tool (optional) | `dotnet quickconsole connect <app> "line"` (the X6 dotnet tool) does what `-r` does without the app's binaries. | S | R2, X6 | tests against a test pipe server. |
 
 ### 3.4 Cross-cutting track
@@ -183,17 +185,58 @@ QuickConsole next to their own pipeline without starting a second web server. Se
 | X6 Scaffolding | `dotnet quickconsole add query ListOrders` (a dotnet tool) writes the request, handler and test files in the project's style. | M | X3 | creates files that build and pass. |
 | X7 Spectre add-on (optional) | Outside the core: `QuickConsole.Spectre`, a console sink and formatter on Spectre.Console (tables, colours). Apps take it only if they want it. The terminal window host is H5; saving stays the app's business (D11, sample S3). | M | X4, A7 | each has its own sample and tests. |
 
-### 3.5 Sample track (booking app)
+### 3.5 Sample track
 
-**Goal:** show real write and read sides built on the framework. The booking app is a sample and the
-regression check (smoke script, section 8); nothing here goes into the framework, and no framework slice
-may depend on its types.
+**Goal:** three sample apps, one per kind of host, each showing what the framework gives at that point in
+the plan. Samples are not part of the framework: nothing here goes into it, and no framework slice may
+depend on sample types. Chart and UI libraries are allowed in samples only.
+
+| Sample | Folder | Host | Shows |
+|---|---|---|---|
+| Booking console | `samples/BookingApp` | console host | a polished custom console: the app's own text, prompt, scripts, a full CQRS write and read side |
+| Weather desktop | `samples/Weather/WeatherDesktop` | embedded session in WinForms | a query typed in a text box, the result drawn as a chart in another control |
+| Weather web | `samples/Weather/WeatherWeb` | ASP.NET | QuickConsole added to an existing DI stack, questioned with `-r` and `-p`, a chart page fed by the same handlers |
+
+The two weather apps share one library of requests and handlers (D1), so the same `Forecast(...)` query
+runs in a text box, a terminal and a web page.
+
+#### 3.5.1 Booking console
+
+**Goal:** the booking console as the example of a polished, app-specific console, and of real write and
+read sides. It is also the regression check (smoke script, section 8).
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
 | S1 `BookRoom` | Write port `IBookingStore`; availability check, `Error.Conflict` when full, raises `RoomBooked`. Remove the placeholder `TestCommand` and `QueryAutoAdded`. | M | C6 | book a room, then `Availability` shows one less. |
 | S2 Read model | `IAvailabilityReader` built at startup and updated by `RoomBooked`; `Search` and `Availability` read from it, and query handlers no longer take `IDataContext`. | M | S1 | same results as the calculation for the sample data; replaying an event changes nothing. |
 | S3 Save after commands (optional) | The sample's own `SaveAfterCommandBehavior`, as an example of an app-level behaviour. | S | C2 | saves only after successful commands; `Save()` still works. |
+| S4 Polished console output | `BookingTextFormatter` (from H2) gets one consistent layout: the banner once at startup instead of before every prompt, one success and one failure layout, aligned columns for `Hotels`, `RoomTypes` and `Bookings`, help with usage and aliases. Fix the spelling in messages and type names (`succesfully`, `RoomAvaialabilityServiceResult`, `BookingAppIdentifierLenght`, `ConstrainedLenghtStringConverter`). | M | H2 | formatter tests per value shape; the smoke script's expected output is updated in the same commit. |
+| S5 Console comfort | The booking console turns on what the console host offers: Ctrl+C cancels a long command (A2), coloured success and error lines (A4), history and Tab completion of names, aliases and enum values (A6). The prompt text and colours come from `config.json`. | S | A2, A4, A6, S4 | manual check on Windows Terminal; configuration tests. |
+| S6 Scripts and a second window | The smoke script becomes `samples/BookingApp/scripts/smoke.qc`, run with `-p --script` and checked by exit code and output in a test, replacing the manual list in section 8. The README shows driving a running booking console from a second terminal with `-r`. | S | A3, R3, S4 | the smoke script test runs in CI; manual `-r` check. |
+| S7 Walkthrough | The sample README becomes a tour: commands and aliases, configuration, the custom formatter, scripts, `-r`, and where each lives in the code. | S | S5, S6 | a reader can run every step as written. |
+
+#### 3.5.2 Weather desktop (WinForms)
+
+**Goal:** the session inside a desktop app. The user types a query in a text box, and the typed result
+(the handler's C# object, not text) is drawn as a chart in another control.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| D1 Weather sample library | `samples/Weather/WeatherSample` (net8.0 class library) and `WeatherSampleTest`. Queries `Forecast(city, days)` → `WeatherForecast(City, Hours)`, where each hour is `HourlyWeather(Time, TemperatureC, RainMm, CloudCoverPercent)`, and `Cities()`. Command `AddReading(city, time, temperatureC, rainMm, cloudCoverPercent)`. A validator keeps `days` within 1–14. Data comes from an in-memory `IWeatherStore` with a deterministic generator seeded per city, with no network, so tests and CI are stable. Shared by D2–D4 and W1–W3. | M | – | handler and validator tests; the same city and day always give the same forecast. |
+| D2 Desktop shell | `samples/Weather/WeatherDesktop` (net8.0-windows): a text box with Enter and a Run button, the session from `app.BuildSessionAsync()`, a log list of outcomes with errors shown inline, and auto-complete from `Commands`. Built on Windows only, not in the Linux CI. | M | H3, D1 | manual check on Windows; the session behaviour it relies on is covered by H3's tests. |
+| D3 Weather chart | A chart control subscribed to the event sink. When an outcome's value is a `WeatherForecast`, it draws temperature as a line (°C, left axis), rain as bars (mm, right axis) and cloud cover as a shaded area (%); other values go to the log. The series are built by a plain `ForecastChartModel`, so they can be tested without UI. The chart library (ScottPlot.WinForms, MIT, or GDI+ drawing) is chosen in the slice. | M | D2 | `ForecastChartModel` tests; manual: `Forecast(Oslo, 3)` draws three days, and an unknown city shows the error without clearing the chart. |
+| D4 Driven from a terminal | The desktop app turns on attach with `AddReading` allowed. `WeatherDesktop.exe -r "Forecast(Bergen, 5)"` redraws the running app's chart, and `-r "AddReading(...)"` changes the next forecast. | S | D3, R3 | manual check with two windows, written down in the sample README. |
+
+#### 3.5.3 Weather web (ASP.NET)
+
+**Goal:** QuickConsole added to an ASP.NET app that already has its own DI stack, without replacing any of
+it. The app is questioned from a terminal with `-r` and `-p`, and a chart page uses the same handlers.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| W1 Existing DI stack first | `samples/Weather/WeatherWeb` is a minimal API written first as an ordinary app: its own `IWeatherStore` singleton, options, logging, a health check and `GET /api/cities`. Then `builder.Services.AddQuickConsole(typeof(ForecastQuery).Assembly).AddAttach()` is added in a few lines. Handlers get the app's own registrations, so the endpoints and the commands see the same store. | M | R4, D1 | `WebApplicationFactory` tests: the endpoint and `IDispatcher` resolve the same store instance; the app's own registrations (options, logging, store) are unchanged after `AddQuickConsole`. |
+| W2 Chart page | `GET /api/forecast?city=&days=` sends `ForecastQuery` through `IDispatcher`: the same handler as the desktop app, with a failed `Result` mapped to a problem response. `/` is a static page using Chart.js (vendored in `wwwroot`, no CDN) that draws temperature, rain and cloud cover like D3, and refreshes every few seconds so changes made with `-r` appear. | M | W1 | endpoint tests for success, validation failure and an unknown city; manual chart check. |
+| W3 `-r` and `-p` tests | Integration tests start the web app on a free port and drive it from outside. `-r "AddReading(Oslo, ...)"` followed by `GET /api/forecast` shows the reading. `-r "Requests()"` sees an in-memory counter that the HTTP calls changed. `-p "Cities()"` works with the app down and starts no web server, so the port stays free. Exit codes follow A3. The README shows the two-window commands. | M | W2, R2 | the integration tests pass on Windows and Linux; manual check with the README's commands. |
 
 ---
 
@@ -201,25 +244,28 @@ may depend on its types.
 
 Each milestone has a direction: what someone can do at its end that they could not do before. Slices run
 in the order given; a milestone is done when every slice in it is and its check passes. Optional slices
-are collected in M9 and can be picked up at any time once their dependencies are met.
+are collected in M11 and can be picked up at any time once their dependencies are met.
 
 | # | Milestone | Direction: at the end you can… | Slices, in order | Check |
 |---|---|---|---|---|
 | M0 | Review fixes (done) | rely on what exists: handler check, case-insensitive names, structs, "did you mean" | F1, F3–F7 | closed 2026-12-13 |
-| M1 | Output as data | get every result as the handler's C# object in any number of outputs, as the JSON standard by default or through the app's own formatter; errors with per-field details | H1 (done), C1, H2 | the booking sample prints its own text through its formatter; an app with no output attached prints JSON |
-| M2 | Inside other apps | host the session inside another app, such as a WinForms form, with one DI setup for every host | H3, H4 | the WinForms sample runs the booking sample's commands |
-| M3 | From another window | run lines and scripts with `-p` and exit codes, and drive any running app (a console app with its prompt open, the WinForms sample) from a second terminal with `-r` | A3, A9, R1, R2, R3 | a script returns the right exit codes; the WinForms sample shows a line typed in another window |
-| M4 | ASP.NET | add QuickConsole to an ASP.NET app and question it with `-r` and `-p` without starting a second web server | R0, R4, R5 | the spike's answers are in the ASP.NET doc; in the web sample `-r` sees live memory and `-p` works with the app down |
+| M1 | Output as data | get every result as the handler's C# object in any number of outputs, as the JSON standard by default or through the app's own formatter; errors with per-field details | H1 (done), C1, H2, S4 | the booking sample prints its own polished text through its formatter; an app with no output attached prints JSON |
+| M2 | Inside other apps | host the session inside a desktop app and show a typed result as a chart, with one DI setup for every host | H3, D1, D2, D3 | in the weather desktop app, `Forecast(Oslo, 3)` typed in the text box draws temperature, rain and cloud cover |
+| M3 | From another window | run lines and scripts with `-p` and exit codes, and drive any running app (a console app with its prompt open, the weather desktop app) from a second terminal with `-r` | A3, A9, R1, R2, R3, S6, D4 | the booking smoke script runs as a `-p` script in CI; the desktop chart redraws for a line typed in another window |
+| M4 | ASP.NET | add QuickConsole to an existing ASP.NET app's DI stack and question it with `-r` and `-p` without starting a second web server | R0, R4, W1, W2, W3 | the spike's answers are in the ASP.NET doc; in the weather web app, a reading added with `-r` shows on the chart page, and `-p` works with the app down |
 | M5 | A dependable pipeline | trust every request to be validated, logged, cancellable and safe from exceptions, written once | C2, C3, C4, C5, A2, A5 | the booking sample's validators on FluentValidation; Ctrl+C cancels a long command; a log line per request |
 | M6 | Startup configuration | declare startup arguments and options as records, validated before the app starts | P1, P2, P8, P9 | the booking sample starts from `BookingArgs`; bad arguments list every problem with the usage |
 | M7 | Comfortable commands | type quoted, named and rest arguments, read per-command help, be asked for what is missing | P3, P4, P7, A1, A10, P5, P6 | `Help(Name)` shows described parameters; a command with missing arguments prompts for them |
 | M8 | A new app in minutes | start from `dotnet new`, test a command in five lines, read results as plain text without a formatter, install from NuGet | X1, A7, X2, X3, X4, A8, X6, R6 | a fresh template app with one query and one test builds and passes in CI |
 | M9 | Full CQRS sample | see, in the booking sample, a write side with events and a read model kept current by them | C6, S1, S2, S3 | book a room, then `Availability` shows one less, from the read model |
-| M10 | Optional polish | – | A4, A6, C7, X5, X7, H5 | per slice |
+| M10 | Polished booking console | use the booking console as a showcase: Ctrl+C, colours, history and completion, and a walkthrough | A4, A6, S5, S7 | the walkthrough's steps run as written |
+| M11 | Optional polish | – | C7, X5, X7, H5 | per slice |
 
 Why this order: the four directions come first. M1 fixes the public shape of output (objects, JSON,
 own formatters) before anything builds on it; M2 puts the session inside other apps; M3 drives them from
-another window; M4 brings in ASP.NET. M5 then hardens what M3 and M4 expose; params work (M6, M7) is
+another window; M4 brings in ASP.NET. Each of these four ends in a sample a user can run: the polished
+booking console's output (M1), the weather desktop chart (M2), both driven from a terminal (M3) and the
+weather web app (M4). M5 then hardens what M3 and M4 expose; params work (M6, M7) is
 independent and can run in parallel with M3 to M5; M8 needs a stable surface to package and template.
 
 ---
@@ -246,6 +292,8 @@ independent and can run in parallel with M3 to M5; M8 needs a stable surface to 
 | Line editing differs between terminals | broken input on some consoles | only when interactive; fall back to `ReadLine` (A6) |
 | The attach pipe opens a way into a running, possibly production, process | someone runs queries, or commands, against live state | off unless the app turns it on; `CurrentUserOnly`, so only the app's own account on that machine; queries only unless the app allows commands; every line logged (R1); IIS identities checked in the spike (R0) |
 | `-p` runs the app's startup code without the host | services that expect a started host fail, or code in `Program.cs` (migrations) runs | the host's services are built but not started; the app registers the startup work its commands need; `-r` is the main mode (R4, ASP.NET doc section 3) |
+| Samples need chart and UI libraries (ScottPlot, Chart.js) | a library change breaks a sample, or one creeps into the framework | only sample projects reference them; Chart.js is vendored in `wwwroot`; the chart series are built by plain, tested classes (D3) |
+| The WinForms sample builds only on Windows | the Linux CI cannot check it | excluded from the Linux CI; what it relies on is tested in H3 and D1 |
 | The booking sample leaks into the framework | the framework fits one business | no framework slice depends on sample types; framework docs use a neutral example (design D17) |
 | Projection drift on files or external stores | stale reads | idempotent projections, rebuild at startup (S2) |
 
@@ -267,11 +315,14 @@ M1 Output as data
 - [x] H1 Session API
 - [ ] C1 Error codes and details
 - [ ] H2 Output sinks and formatters
+- [ ] S4 Polished console output
 
 M2 Inside other apps
 
 - [ ] H3 Embedding
-- [ ] H4 WinForms sample
+- [ ] D1 Weather sample library
+- [ ] D2 Desktop shell
+- [ ] D3 Weather chart
 
 M3 From another window
 
@@ -280,12 +331,16 @@ M3 From another window
 - [ ] R1 Attach pipe in any host
 - [ ] R2 `-r` client
 - [ ] R3 Interactive attach
+- [ ] S6 Scripts and a second window
+- [ ] D4 Driven from a terminal
 
 M4 ASP.NET
 
 - [ ] R0 ASP.NET spike
 - [ ] R4 Generic host package
-- [ ] R5 ASP.NET sample
+- [ ] W1 Existing DI stack first
+- [ ] W2 Chart page
+- [ ] W3 `-r` and `-p` tests
 
 M5 A dependable pipeline
 
@@ -331,10 +386,15 @@ M9 Full CQRS sample
 - [ ] S2 Read model
 - [ ] S3 Save after commands (optional)
 
-M10 Optional polish
+M10 Polished booking console
 
 - [ ] A4 Coloured console output
 - [ ] A6 Line editing
+- [ ] S5 Console comfort
+- [ ] S7 Walkthrough
+
+M11 Optional polish
+
 - [ ] C7 Timing (optional)
 - [ ] X5 Analyzers, generator (optional)
 - [ ] X7 Spectre add-on (optional)
@@ -342,7 +402,8 @@ M10 Optional polish
 
 ## 8. Smoke script for the sample app
 
-Run after every slice. Expected output is unchanged unless the slice says otherwise.
+Run after every slice. Expected output is unchanged unless the slice says otherwise. From S6 on, the
+commands below are `samples/BookingApp/scripts/smoke.qc` and a test runs them with `-p --script`.
 
 ```powershell
 cd E:\repos\Guestline
