@@ -357,6 +357,29 @@ handlers have no `try/catch` unless they translate one specific exception into a
 
 ---
 
+### 4.4 Chaining requests in code
+
+There are two ways to chain, and the core stays small with both (D20):
+
+* **Compose at the call site (first choice).** Whoever starts the work (an endpoint, a service, a form)
+  sends each step and chains the results. The first failure stops the chain:
+
+  ```csharp
+  Result<BookingDetails> details = await commands.SendAsync(new BookRoomCommand(hotel, stay, type))
+      .BindAsync(id => queries.QueryAsync(new BookingQuery(id)));
+  ```
+
+* **Nested dispatch (when a handler really needs another request).** A handler can depend on
+  `ICommandDispatcher` or `IQueryDispatcher`. A request sent from inside a handler runs in **the caller's
+  DI scope**, so both see the same scoped services (a `DbContext`, a unit of work the app keeps). Behaviours
+  and validators run for it as for any request. A nested command's events are published together with the
+  outer command's, only after the outer one succeeds. A depth limit turns runaway recursion into an
+  `Unexpected` failure.
+
+Shared logic belongs in domain services that both handlers use, and reactions ("after X, do Y") belong
+in event handlers (4.3). A chain of handlers calling handlers is the last resort, not the pattern.
+Plan slice C8.
+
 ## 5. Segment: params
 
 ### 5.1 Command lines
@@ -607,6 +630,28 @@ works for worker services and any generic-host app. The options considered, the 
 (argument parsing, IIS and containers, hosted services under `-p`) and the recommendation are in
 [quickconsole-aspnet.md](quickconsole-aspnet.md).
 
+### 6.12 Session variables
+
+On the command line, values pass between lines through session variables. This works at the prompt, in
+`-p` scripts and over `-r` (plan slice A11):
+
+```
+$b = Book(H1, 20270115-20270117, SGL)        # keeps the value: the booking id
+Bookings(H1)
+Cancel($b)                                    # the value, as text, bound like any typed argument
+Forecast(Oslo, 3)
+Plot($_.Hours)                                # $_ is the previous line's value; .Property reads into it
+```
+
+* A value is passed by turning it back into text and binding it the normal way, so parameter types,
+  validation and error messages are unchanged.
+* Assigning a failed result is a failure: a script stops there unless it runs with `--continue`.
+* Variables belong to one session. Each `-r` client has its own, so two terminals never see each
+  other's. `Vars()` lists them; JSON output carries the variable a line assigned.
+* There are no pipes, loops or conditions: the shell around `-p` and `-r` already has them. With
+  `--output json` a shell can also chain across processes:
+  `$id = (app -p "Book(...)" --output json | ConvertFrom-Json).value`.
+
 ---
 
 ## 7. Cross-cutting
@@ -660,6 +705,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D16 | Command-line vocabulary | **One for every app: `-p` and `-r`, each with a line, `--script` or nothing (prompt)** | Console apps and host apps are used the same way from a terminal; one runner serves both. |
 | D18 | Positioning and the size of the CQRS core | **The value is in the layers above the core** (structured console tools, automation and CI, inspecting live apps), each usable on its own and sharing the text-into-handlers and output components; **the own CQRS core is the default, small and standard**: separate `ICommandDispatcher` and `IQueryDispatcher`, behaviours (C2–C5), in-process events (C6), and no more | Competing as one more mediator adds little; reaching handlers as text, from scripts and from another window, is what no mediator offers. The core is what makes that possible (one shape for every operation), and a small standard core stays quick, fits the layers and is easy to adapt later. |
 | D19 | Packages | **`Quick.Cqrs.Abstractions` and `Quick.Cqrs` at the base, then `Quick.App` → `Quick.Console` → `Quick.Cmd` → `Quick.Asp`, one version for all** (2.2; prefix decided 2026-12-13, question 10) | Follows the order a user adopts the framework in: each package adds one capability and pulls in only what is below it, so an app that only needs startup arguments, or only the CQRS core, takes no console, pipe or hosting code. |
+| D20 | Chaining requests | **Both ways, small:** in code, composition at the call site (`BindAsync`) and nested dispatch in the caller's scope (4.4); on the command line, session variables (6.12). No pipeline or saga engine, and no pipes or loops in the command language | Scripts and CI need "create, then use its id", and handlers sometimes need another request in the same unit of work. Each need gets the smallest mechanism, and the rest stays with tools that already do it (C#, the shell). |
 | D17 | Samples | **The booking app is a sample only**; framework docs use a neutral example | Keeps the framework free of one business, and shows that an app's text is its own formatter. |
 
 ### Open questions for the owner
