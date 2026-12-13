@@ -29,6 +29,14 @@ public class DispatcherTests
             request.Value > 0 ? Result.Success() : Error.Validation("Value must be positive.");
     }
 
+    private readonly record struct DoubleQuery(int Value) : IQuery<int>;
+
+    private sealed class DoubleHandler : IQueryHandler<DoubleQuery, int>
+    {
+        public Task<Result<int>> HandleAsync(DoubleQuery query, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result.Success(query.Value * 2));
+    }
+
     private static ServiceProvider Build() => new ServiceCollection()
         .AddSingleton<IDispatcher, Dispatcher>()
         .AddScoped<ScopeMarker>()
@@ -46,6 +54,25 @@ public class DispatcherTests
         var second = await dispatcher.SendAsync(new Ping(1));
 
         Assert.That(first.Value, Is.Not.EqualTo(second.Value));
+    }
+
+    [Test]
+    public async Task StructRequest_ReachesItsHandler()
+    {
+        using var services = new ServiceCollection()
+            .AddSingleton<IDispatcher, Dispatcher>()
+            .AddTransient<IRequestHandler<DoubleQuery, int>, DoubleHandler>()
+            .BuildServiceProvider();
+        var dispatcher = services.GetRequiredService<IDispatcher>();
+
+        var typed = await dispatcher.SendAsync(new DoubleQuery(2));
+        var untyped = await dispatcher.SendAsync((object)new DoubleQuery(3));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(typed.Value, Is.EqualTo(4));
+            Assert.That(untyped.Value, Is.EqualTo(6));
+        });
     }
 
     [Test]

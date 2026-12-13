@@ -14,6 +14,14 @@ public class QuickConsoleAppTests
             Task.FromResult(Result.Success(Unit.Value));
     }
 
+    public readonly record struct StampCommand(string Text) : ICommand;
+
+    private sealed class StampCommandHandler : ICommandHandler<StampCommand>
+    {
+        public Task<Result<Unit>> HandleAsync(StampCommand request, CancellationToken cancellationToken) =>
+            Task.FromResult(Result.Success(Unit.Value));
+    }
+
     // Commands with no handler class. Run registers a handler for each unless a test leaves it out.
     public record OrphanCommand : ICommand;
 
@@ -23,8 +31,10 @@ public class QuickConsoleAppTests
 
     public record OrphanListQuery : IQuery<Dictionary<string, int[]>>;
 
+    public record struct OrphanStructCommand : ICommand;
+
     private static readonly Type[] Orphans =
-        [typeof(OrphanCommand), typeof(OrphanReplyCommand), typeof(OrphanLookupQuery), typeof(OrphanListQuery)];
+        [typeof(OrphanCommand), typeof(OrphanReplyCommand), typeof(OrphanLookupQuery), typeof(OrphanListQuery), typeof(OrphanStructCommand)];
 
     private sealed class RecordingShell : IConsoleShell
     {
@@ -117,6 +127,7 @@ public class QuickConsoleAppTests
 
     [TestCase(typeof(OrphanReplyCommand), "Command 'OrphanReply' has no handler: add a class implementing ICommandHandler<OrphanReplyCommand, Int32>.")]
     [TestCase(typeof(OrphanLookupQuery), "Command 'OrphanLookup' has no handler: add a class implementing IQueryHandler<OrphanLookupQuery, String>.")]
+    [TestCase(typeof(OrphanStructCommand), "Command 'OrphanStruct' has no handler: add a class implementing ICommandHandler<OrphanStructCommand>.")]
     [TestCase(typeof(OrphanListQuery), "Command 'OrphanList' has no handler: add a class implementing IQueryHandler<OrphanListQuery, Dictionary<String, Int32[]>>.")]
     public void MissingHandler_MessageNamesTheHandlerToWrite(Type request, string message)
     {
@@ -204,6 +215,14 @@ public class QuickConsoleAppTests
         var shell = await Run(["h()"], app => app.Aliases["Help"] = "h");
 
         Assert.That(shell.Calls[0], Does.StartWith("help ").And.Contain("Note").And.EndWith(",Help,Exit"));
+    }
+
+    [Test]
+    public async Task StructCommand_IsHandedToTheShell()
+    {
+        var shell = await Run(["Stamp(x)"]);
+
+        Assert.That(shell.Requests, Is.EqualTo(new object[] { new StampCommand("x") }));
     }
 
     [Test]

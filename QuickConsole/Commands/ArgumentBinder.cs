@@ -28,7 +28,7 @@ internal static class ArgumentBinder
         // "Name()" is parsed as a single empty argument
         arguments = arguments is [""] ? [] : arguments.Select(a => a.Trim()).ToArray();
 
-        var parameters = command.Constructor.GetParameters();
+        var parameters = command.Parameters;
         var required = parameters.Count(p => !p.HasDefaultValue);
 
         if (arguments.Length < required || arguments.Length > parameters.Length || arguments.Any(string.IsNullOrEmpty))
@@ -51,7 +51,7 @@ internal static class ArgumentBinder
                     $"'{arguments[i]}' is not a valid {TypeName(type)} for '{DisplayName(parameters[i].Name!)}'. Usage: {command.Usage}");
         }
 
-        return command.Constructor.Invoke(values);
+        return command.Create(values);
     }
 
     private static string WrongArgumentsMessage(CommandDescriptor command, int required, int total)

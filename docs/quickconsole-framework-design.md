@@ -356,7 +356,7 @@ usage line.
 | Segment | Done | Open |
 |---|---|---|
 | cqrs | contracts, dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` | behaviours, extra error codes, events |
-| params | line parser, registry, positional binder, aliases, case-insensitive names, `DateRange`, `RequiredArgument` | struct requests, "did you mean", own project, startup-argument records, quoted/named/rest, converters, descriptions |
+| params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, `DateRange`, `RequiredArgument` | "did you mean", own project, startup-argument records, quoted/named/rest, converters, descriptions |
 | app | `QuickConsoleApp`, `IConsoleShell`, loop, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session | configuration in DI, default shell, inline handlers, `Help(Name)`, cancellation, run modes, JSON output, prompting, output helpers, line editing |
 | cross-cutting | tests for each segment | testing package with snapshots, sample, template, scaffolding, packaging, add-ons |
 

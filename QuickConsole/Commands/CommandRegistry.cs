@@ -7,12 +7,16 @@ internal sealed class CommandDescriptor
 {
     public required string Name { get; init; }
     public required string Usage { get; init; }
-    public required ConstructorInfo Constructor { get; init; }
-
-    public Type RequestType => Constructor.DeclaringType!;
+    public required Type RequestType { get; init; }
 
     /// <summary><c>TResponse</c> of the <see cref="IRequest{TResponse}"/> the request implements.</summary>
     public required Type ResponseType { get; init; }
+
+    /// <summary>The constructor's parameters, bound from the command line in order.</summary>
+    public required ParameterInfo[] Parameters { get; init; }
+
+    /// <summary>Builds the request from values for <see cref="Parameters"/>.</summary>
+    public required Func<object?[], object> Create { get; init; }
 }
 
 /// <summary>
@@ -66,7 +70,8 @@ internal sealed class CommandRegistry
     }
 
     private static bool IsRequest(Type type) =>
-        type is { IsClass: true, IsAbstract: false, ContainsGenericParameters: false } && RequestContract(type) is not null;
+        (type.IsClass || type.IsValueType) && type is { IsAbstract: false, ContainsGenericParameters: false }
+        && RequestContract(type) is not null;
 
     private static Type? RequestContract(Type type) =>
         type.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequest<>));
@@ -76,10 +81,13 @@ internal sealed class CommandRegistry
         var name = attribute?.Name ?? DefaultName(type);
 
         var constructors = type.GetConstructors();
-        if (constructors.Length != 1)
+
+        // a struct declared without parentheses has no constructor to reflect: it is created with its default value
+        var isDefaultStruct = type.IsValueType && constructors.Length == 0;
+        if (!isDefaultStruct && constructors.Length != 1)
             throw new InvalidOperationException($"Command '{name}': {type.Name} needs exactly one public constructor.");
 
-        var parameters = constructors[0].GetParameters();
+        var parameters = isDefaultStruct ? [] : constructors[0].GetParameters();
         var unsupported = parameters.FirstOrDefault(p => !ArgumentBinder.CanBind(p.ParameterType));
         if (unsupported is not null)
             throw new InvalidOperationException(
@@ -89,8 +97,10 @@ internal sealed class CommandRegistry
         {
             Name = name,
             Usage = attribute?.Usage ?? $"{name}({string.Join(", ", parameters.Select(p => ArgumentBinder.DisplayName(p.Name!)))})",
-            Constructor = constructors[0],
+            RequestType = type,
             ResponseType = RequestContract(type)!.GetGenericArguments()[0],
+            Parameters = parameters,
+            Create = isDefaultStruct ? _ => Activator.CreateInstance(type)! : constructors[0].Invoke,
         };
     }
 

@@ -7,7 +7,23 @@ namespace ConsoleBookingAppTest;
 /// <summary>What the booking commands accept on the command line.</summary>
 public class CommandBindingTests
 {
-    private static readonly ConsoleCommands Commands = new([typeof(SearchQuery), typeof(AvailabilityQuery), typeof(SaveCommand)]);
+    private static readonly ConsoleCommands Commands = new([typeof(SearchQuery), typeof(AvailabilityQuery), typeof(SaveCommand),
+        typeof(HotelsQuery), typeof(RoomTypesQuery), typeof(BookingsQuery), typeof(AddRoomCommand)]);
+
+    private static IEnumerable<TestCaseData> StructRequests()
+    {
+        yield return new TestCaseData("Hotels()", new HotelsQuery());
+        yield return new TestCaseData("RoomTypes(H1)", new RoomTypesQuery("H1"));
+        yield return new TestCaseData("Bookings(H1)", new BookingsQuery("H1"));
+        yield return new TestCaseData("Bookings(H1, DBL)", new BookingsQuery("H1", "DBL"));
+        yield return new TestCaseData("AddRoom(H1, 103, SGL)", new AddRoomCommand("H1", "103", "SGL"));
+    }
+
+    [TestCaseSource(nameof(StructRequests))]
+    public void StructRequests_Bind(string line, object expected)
+    {
+        Assert.That(Commands.Parse(line).Value, Is.EqualTo(expected));
+    }
 
     private static Result<object> Bind(string command, params string[] arguments) =>
         Commands.Parse($"{command}({string.Join(", ", arguments)})");

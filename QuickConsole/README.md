@@ -135,8 +135,8 @@ The shell is built by DI, so it can take any registered service. `ShowError` als
 could not be parsed: `ConsoleCommands.InvalidFormatCode`, `ConsoleCommands.UnknownCommandCode` or
 `Error.ParseCode` (wrong arguments, with the usage line).
 
-**Adding a request** is a record and a handler, plus a line in the shell if the default text is not
-enough.
+**Adding a request** is a record (a `record` class or a `record struct`) and a handler, plus a line
+in the shell if the default text is not enough.
 
 ### 2.4 At the prompt
 
@@ -179,6 +179,8 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
   naming each command and the handler contract to implement. Handlers the app registers itself count.
 * Command names and aliases match ignoring case; names or aliases that differ only by case clash at
   startup.
+* A request may be a `record struct` as well as a class; one declared without parentheses is a command
+  without arguments.
 * A blank line no longer ends the session: it shows the prompt again. `Exit()` or the end of input
   leaves.
 

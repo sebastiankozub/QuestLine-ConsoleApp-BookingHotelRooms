@@ -32,8 +32,18 @@ public class ConsoleCommandsTests
     [ConsoleCommand(Aliases = ["GO"])]
     private record RunCommand : ICommand;
 
+    // structs are requests too
+    private readonly record struct WhisperQuery(string Value) : IQuery<string>;
+
+    private record struct TickCommand : ICommand;
+
+    private record struct PairCommand(int Left) : ICommand
+    {
+        public PairCommand(string text) : this(text.Length) { }
+    }
+
     private static readonly ConsoleCommands Commands = new(
-        [typeof(EchoQuery), typeof(DoneCommand), typeof(PickyCommand)],
+        [typeof(EchoQuery), typeof(DoneCommand), typeof(PickyCommand), typeof(WhisperQuery), typeof(TickCommand)],
         new Dictionary<string, string> { ["Echo"] = "Say" });
 
     [TestCase("Echo(x)")]
@@ -47,6 +57,34 @@ public class ConsoleCommandsTests
     public void Line_OrAlias_BecomesTheRequest(string line)
     {
         Assert.That(Commands.Parse(line).Value, Is.EqualTo(new EchoQuery("x")));
+    }
+
+    [Test]
+    public void StructRequest_BecomesTheRequest()
+    {
+        var commands = new ConsoleCommands([typeof(WhisperQuery)]);
+
+        Assert.That(commands.Parse("Whisper(x)").Value, Is.EqualTo(new WhisperQuery("x")));
+    }
+
+    [Test]
+    public void StructWithoutConstructor_TakesNoArguments()
+    {
+        var commands = new ConsoleCommands([typeof(TickCommand)]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(commands.Parse("Tick()").Value, Is.EqualTo(default(TickCommand)));
+            Assert.That(commands.Parse("Tick(1)").Error.Message, Does.Contain("Usage: Tick()"));
+        });
+    }
+
+    [Test]
+    public void StructWithTwoConstructors_FailsAtStartup()
+    {
+        var failure = Assert.Throws<InvalidOperationException>(() => new ConsoleCommands([typeof(PairCommand)]));
+
+        Assert.That(failure!.Message, Is.EqualTo("Command 'Pair': PairCommand needs exactly one public constructor."));
     }
 
     [Test]
@@ -129,6 +167,8 @@ public class ConsoleCommandsTests
             new CommandInfo("Done", "Done()"),
             new CommandInfo("Echo", "Echo(value)"),
             new CommandInfo("Picky", "Picky(value)"),
+            new CommandInfo("Tick", "Tick()"),
+            new CommandInfo("Whisper", "Whisper(value)"),
         }));
     }
 }
