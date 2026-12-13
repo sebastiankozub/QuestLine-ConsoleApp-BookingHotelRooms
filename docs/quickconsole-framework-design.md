@@ -549,6 +549,13 @@ through `docker exec`.
 that machine connects. What is reachable is the app's choice: queries only by default, all commands when
 it says so. Every line received is logged through `ILogger`. There is no network endpoint.
 
+**Watching events.** `orders -r --watch [EventType ...]` keeps the pipe open and prints each domain event
+the running app publishes (4.3) as a JSON line while it happens, for example the `OrderPlaced` events of a
+live web app. The core publishes events as usual; watching is one more subscriber, after publication.
+Because events can carry data that the app's queries would not show, watching is a separate opt-in on
+top of attach (`app.EnableAttach(watchEvents: true)`), and every watch is logged. A slow watcher drops
+events with a notice; it never slows the app (plan R7).
+
 ### 6.11 ASP.NET and other generic-host apps
 
 An ASP.NET app keeps its own endpoints, handlers and mediator. It adds a few QuickConsole requests (often

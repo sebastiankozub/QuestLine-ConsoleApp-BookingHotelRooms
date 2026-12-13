@@ -177,6 +177,7 @@ QuickConsole next to their own pipeline without starting a second web server. Se
 | R4 Generic host package | Built in the Asp package (N4; adds only `Microsoft.Extensions.Hosting`): `services.AddQuickConsole(assemblies).AddAttach()` in a host app, scanning only the named assemblies with QuickConsole's own dispatcher; the pipe server as a hosted service that listens after `ApplicationStarted` and stops with the host; `QuickAttach.WithoutOwnArguments(args)`; `app.RunOrProcessAsync(args)`: `-p` runs with the app's DI and configuration without starting the host (no Kestrel, no hosted services), otherwise `app.RunAsync()`. | M | R0, R2 | tests on a generic host: `-p` runs a query and no hosted service starts; exit codes; the app's own arguments still bind; `-r` reaches the hosted pipe. |
 | R5 ASP.NET sample | Moved to the sample track as the weather web app, W1–W3 (3.5.3): QuickConsole added to an existing DI stack, `-r` and `-p` tested, and a chart page. | – | – | – |
 | R6 Connect tool (optional) | `dotnet quickconsole connect <app> "line"` (the X6 dotnet tool) does what `-r` does without the app's binaries. | S | R2, X6 | tests against a test pipe server. |
+| R7 Watch events | `app -r --watch [EventType ...]` keeps the pipe open and prints each domain event the running app publishes (C6) as one JSON line (event type, time, the event as data) until Ctrl+C or the app stops. Optional filtering by event type name. Events also reach the app's own sinks, so a form or a log sees them like results. Watching is off unless the app turns it on separately from attach (`app.EnableAttach(watchEvents: true)` or `QuickConsole:Attach:WatchEvents`); the pipe stays `CurrentUserOnly`, and every watch is logged with its filter. Several watchers at once; a slow watcher drops events with a notice rather than slowing the app. The CQRS core is unchanged: watching subscribes to events after publication like any event handler. | M | C6, R2 | tests over a real pipe: a watcher sees events raised by a command sent from another client, in order; the filter; watching off by default; a stopped watcher leaves the app running; a slow watcher gets a drop notice. Manual: in the weather samples, `AddReading(...)` raises `ReadingAdded` and a watching terminal shows it. |
 
 ### 3.4 Cross-cutting track
 
@@ -296,7 +297,7 @@ are collected in M11 and can be picked up at any time once their dependencies ar
 | M6 | Startup configuration | declare startup arguments and options as records, validated before the app starts | N2, P2, P8, P9 | the booking sample starts from `BookingArgs`; bad arguments list every problem with the usage |
 | M7 | Comfortable commands | type quoted, named and rest arguments, read per-command help, be asked for what is missing | P3, P4, P7, A1, A10, P5, P6 | `Help(Name)` shows described parameters; a command with missing arguments prompts for them |
 | M8 | A new app in minutes | start from `dotnet new`, test a command in five lines, read results as plain text without a formatter, install from NuGet | X1, A7, X2, X3, N5, N6, A8, X6, R6 | a fresh template app with one query and one test builds and passes in CI; each of the four packages installs from nuget.org into a fresh project |
-| M9 | Full CQRS sample | see, in the booking sample, a write side with events and a read model kept current by them | C6, S1, S2, S3 | book a room, then `Availability` shows one less, from the read model |
+| M9 | Full CQRS sample | see, in the booking sample, a write side with events and a read model kept current by them | C6, S1, S2, R7, S3 | book a room, then `Availability` shows one less, from the read model, and a terminal running `-r --watch` shows the `RoomBooked` event |
 | M10 | Polished booking console | use the booking console as a showcase: Ctrl+C, colours, history and completion, and a walkthrough | A4, A6, S5, S7 | the walkthrough's steps run as written |
 | M11 | Optional polish | – | C7, X5, X7, H5 | per slice |
 
@@ -330,7 +331,7 @@ independent and can run in parallel with M3 to M5; M8 needs a stable surface to 
 | Terminal UI library changes or is dropped | the terminal window host breaks | kept in an optional add-on (H5); the core has no third-party UI dependency |
 | Inline handlers (A8) grow into a second programming model | two ways to do everything | lambdas become ordinary requests and handlers; docs show moving to classes |
 | Line editing differs between terminals | broken input on some consoles | only when interactive; fall back to `ReadLine` (A6) |
-| The attach pipe opens a way into a running, possibly production, process | someone runs queries, or commands, against live state | off unless the app turns it on; `CurrentUserOnly`, so only the app's own account on that machine; queries only unless the app allows commands; every line logged (R1); IIS identities checked in the spike (R0) |
+| The attach pipe opens a way into a running, possibly production, process | someone runs queries, or commands, against live state | off unless the app turns it on; `CurrentUserOnly`, so only the app's own account on that machine; queries only unless the app allows commands; every line logged (R1); IIS identities checked in the spike (R0); watching events is a separate opt-in, because events can carry data that queries would not show (R7) |
 | `-p` runs the app's startup code without the host | services that expect a started host fail, or code in `Program.cs` (migrations) runs | the host's services are built but not started; the app registers the startup work its commands need; `-r` is the main mode (R4, ASP.NET doc section 3) |
 | Samples need chart and UI libraries (ScottPlot, Chart.js) | a library change breaks a sample, or one creeps into the framework | only sample projects reference them; Chart.js is vendored in `wwwroot`; the chart series are built by plain, tested classes (D3) |
 | The WinForms sample builds only on Windows | the Linux CI cannot check it | excluded from the Linux CI; what it relies on is tested in H3 and D1 |
@@ -429,6 +430,7 @@ M9 Full CQRS sample
 - [ ] C6 Events
 - [ ] S1 `BookRoom`
 - [ ] S2 Read model
+- [ ] R7 Watch events
 - [ ] S3 Save after commands (optional)
 
 M10 Polished booking console
