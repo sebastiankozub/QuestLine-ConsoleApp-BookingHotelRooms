@@ -12,6 +12,13 @@ namespace QuickConsole;
 /// <summary>
 /// Builds and runs a console app: startup arguments, services, CQRS handlers and the prompt loop.
 /// </summary>
+/// <remarks>
+/// Typical use: <c>var app = QuickConsoleApp.CreateBuilder(args);</c>, register services in
+/// <see cref="Services"/>, add work with <see cref="OnStart"/>, then <c>await app.RunAsync&lt;MyShell&gt;();</c>.
+/// Requests, handlers and validators are found by scanning, as by
+/// <see cref="Cqrs.CqrsServiceCollectionExtensions.AddQuickCqrs"/>; output goes through the app's
+/// <see cref="IConsoleShell"/>.
+/// </remarks>
 public sealed class QuickConsoleApp
 {
     private readonly IConfiguration _arguments;
@@ -19,36 +26,65 @@ public sealed class QuickConsoleApp
 
     private QuickConsoleApp(string[] args) => _arguments = new ConfigurationBuilder().AddCommandLine(args).Build();
 
+    /// <summary>
+    /// Starts building an app. <paramref name="args"/> are read as <c>--name value</c> pairs, available through
+    /// <see cref="RequiredArgument"/>.
+    /// </summary>
+    /// <param name="args">The process's command-line arguments.</param>
+    /// <returns>A builder to configure and then <see cref="RunAsync{TShell}"/>.</returns>
     public static QuickConsoleApp CreateBuilder(string[] args) => new(args);
 
+    /// <summary>
+    /// The app's own services. Handlers and validators are added by <see cref="RunAsync{TShell}"/>; a handler
+    /// registered here by hand counts too, but a second one for the same request is an error.
+    /// </summary>
     public IServiceCollection Services { get; } = new ServiceCollection();
 
-    /// <summary>For the app's own settings files.</summary>
+    /// <summary>For the app's own settings files, such as <c>config.json</c>; QuickConsole itself reads nothing from it.</summary>
     public ConfigurationManager Configuration { get; } = new();
 
-    /// <summary>Command name to alias. <c>Help</c> and <c>Exit</c> can be aliased too.</summary>
+    /// <summary>
+    /// Command name to alias. <c>Help</c> and <c>Exit</c> can be aliased too. Adds to the aliases declared with
+    /// <see cref="Commands.ConsoleCommandAttribute.Aliases"/>.
+    /// </summary>
     public IDictionary<string, string> Aliases { get; } = new Dictionary<string, string>();
 
-    /// <summary>Where command lines are read from.</summary>
+    /// <summary>Where command lines are read from; <see cref="Console.In"/> by default. Set it to script the app in tests.</summary>
     public TextReader Input { get; set; } = Console.In;
 
     /// <summary>The value of <c>--name value</c> on the command line; throws when it is missing.</summary>
+    /// <param name="name">The argument's name without the leading dashes.</param>
+    /// <returns>The non-empty value.</returns>
+    /// <exception cref="ArgumentException">The argument is missing or empty.</exception>
     public string RequiredArgument(string name) =>
         _arguments[name] is { Length: > 0 } value
             ? value
             : throw new ArgumentException($"Missing required argument --{name} <value>.");
 
-    /// <summary>Work to finish before the first prompt, such as loading data.</summary>
+    /// <summary>
+    /// Work to finish before the first prompt, such as loading data. Actions run in the order added, after the
+    /// service provider is built.
+    /// </summary>
+    /// <param name="action">Called with the app's root <see cref="IServiceProvider"/>.</param>
+    /// <returns>This builder, for chaining.</returns>
     public QuickConsoleApp OnStart(Func<IServiceProvider, Task> action)
     {
         _startup.Add(action);
         return this;
     }
 
-    /// <summary>Runs until the user leaves.</summary>
+    /// <summary>
+    /// Registers commands, handlers and the shell, checks that every command has a handler, runs the
+    /// <see cref="OnStart"/> actions and then reads lines from <see cref="Input"/> until the user leaves.
+    /// </summary>
+    /// <typeparam name="TShell">The app's <see cref="IConsoleShell"/>; registered as a singleton unless already in <see cref="Services"/>.</typeparam>
     /// <param name="assemblies">
     /// Where requests, handlers and validators are. Public request types become commands. Defaults to the assembly of <typeparamref name="TShell"/>.
     /// </param>
+    /// <returns>A task that completes after <c>Exit()</c> or the end of input.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// A command is declared badly, has no handler, or has two handlers; nothing has run yet.
+    /// </exception>
     public async Task RunAsync<TShell>(params Assembly[] assemblies) where TShell : class, IConsoleShell
     {
         if (assemblies.Length == 0)

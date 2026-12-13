@@ -2,16 +2,25 @@ using QuickConsole.Abstractions;
 
 namespace QuickConsole.Core;
 
-/// <summary>Turns lines into outcomes: parses them, answers Help and Exit, sends the rest.</summary>
+/// <summary>
+/// The <see cref="ICommandSession"/> used by <see cref="QuickConsoleApp"/>: parses lines with
+/// <see cref="ConsoleCommands"/>, answers <see cref="HelpCommand"/> and <see cref="ExitCommand"/>, and sends the
+/// rest through <see cref="IDispatcher"/>.
+/// </summary>
+/// <param name="commands">Parses lines into requests; must include the built-in commands.</param>
+/// <param name="dispatcher">Sends every request other than Help and Exit.</param>
 internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispatcher) : ICommandSession
 {
     private static readonly Result<object> Done = Result.Success<object>(Unit.Value);
 
+    /// <inheritdoc />
     public IReadOnlyList<CommandInfo> Commands { get; } =
         commands.All.OrderBy(c => c.Name is "Help" ? 1 : c.Name is "Exit" ? 2 : 0).ToList().AsReadOnly();
 
+    /// <inheritdoc />
     public bool IsClosed { get; private set; }
 
+    /// <inheritdoc />
     public async Task<SessionOutcome> ExecuteAsync(string line, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(line);

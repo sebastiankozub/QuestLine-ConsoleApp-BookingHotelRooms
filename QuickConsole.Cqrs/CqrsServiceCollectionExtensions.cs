@@ -4,15 +4,32 @@ using QuickConsole.Abstractions;
 
 namespace QuickConsole.Cqrs;
 
+/// <summary>
+/// Registers the CQRS pipeline of <c>QuickConsole.Abstractions</c> in an <see cref="IServiceCollection"/>, so
+/// any host (the console app, ASP.NET, a test) can send requests through <see cref="IDispatcher"/>.
+/// </summary>
 public static class CqrsServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the dispatcher and every handler and validator found in <paramref name="assemblies"/>.
     /// A request may have one handler only.
     /// </summary>
+    /// <remarks>
+    /// One singleton dispatcher is registered behind <see cref="ICommandDispatcher"/>,
+    /// <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; each concrete, non-generic implementation of
+    /// <see cref="IRequestHandler{TRequest, TResponse}"/> or <see cref="IValidator{TRequest}"/> is registered as
+    /// transient. Handlers registered before this call count against the one-handler rule.
+    /// </remarks>
+    /// <param name="services">The collection to add to.</param>
+    /// <param name="assemblies">Where to look for handlers and validators; duplicates are ignored.</param>
+    /// <returns><paramref name="services"/>, for chaining.</returns>
+    /// <exception cref="InvalidOperationException">Two handlers answer the same request type.</exception>
     public static IServiceCollection AddQuickCqrs(this IServiceCollection services, params Assembly[] assemblies)
     {
-        services.AddSingleton<IDispatcher, Dispatcher>();
+        services.AddSingleton<Dispatcher>();
+        services.AddSingleton<IDispatcher>(provider => provider.GetRequiredService<Dispatcher>());
+        services.AddSingleton<ICommandDispatcher>(provider => provider.GetRequiredService<Dispatcher>());
+        services.AddSingleton<IQueryDispatcher>(provider => provider.GetRequiredService<Dispatcher>());
 
         var types = assemblies
             .Distinct()

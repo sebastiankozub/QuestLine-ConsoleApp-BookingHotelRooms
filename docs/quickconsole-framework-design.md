@@ -1,10 +1,48 @@
 # QuickConsole: target design
 
-QuickConsole is a framework for triggering CQRS handlers with text commands: typed commands in, typed
-results out. It is made of three segments that work together: **cqrs**, **params** and **app**.
+QuickConsole gives **text and attach access to your CQRS handlers**: typed commands in, typed results out,
+from a prompt, a script, a text box, or a terminal attached to a running app. It is made of three segments
+that work together: **cqrs**, **params** and **app**.
+
+### Positioning: where the value is
+
+**The CQRS core makes things easier; the value is in the layers above it.** The core (`Quick.Cqrs.Abstractions`,
+`Quick.Cqrs`) is what the layers rely on, and it is not where QuickConsole competes. It gives every
+operation one shape: a typed request record, one dispatcher for every handler, failures as `Result` values
+with stable codes, validators before the handler, a DI scope per request, and events after a command. It
+stays small and standard, and has no licence risk (D1, D18).
+
+The layers above turn that shape into things no mediator offers. Each is usable on its own, without the
+layers above it:
+
+| Layer (packages) | What it gives | For whom |
+|---|---|---|
+| Structured console tools (`Quick.App`, `Quick.Console`) | a console app or internal tool with typed startup arguments and typed commands, validation, help and tests, as quickly as a script | developers writing admin consoles, data fixers, internal tools |
+| Automation and CI (`Quick.Cmd`) | `-p "line"` and `-p --script` run the app's own handlers with exit codes and JSON output, without its UI or web server | CI pipelines, deploy checks, scheduled jobs, seeding and reports that use the app's real code |
+| Inspecting and operating live apps (`Quick.Cmd`, `Quick.Asp`) | `-r` runs a line inside a running console, desktop, worker or ASP.NET app and sees its memory; `-r --watch` shows its events as they happen | developers, support and operations |
+
+Possibly later: AI agents that discover the typed commands and call them through `-p` or `-r`.
+
+**The layers share a few components instead of each doing it its own way:**
+
+* **Text into handlers:** one parser for lines, one binder for values (startup arguments and command
+  arguments, D10), one session that sends through the dispatcher. A line behaves the same at the prompt,
+  in a text box, in a `-p` script and over `-r`.
+* **Outputs:** every outcome reaches every attached sink as the typed C# object (6.1): the console's JSON,
+  the app's own formatter, a form or chart, a log, the `-r` client, a watcher (R7).
+
+An app that already uses another mediator may later reach the layers through an adapter; that is not
+planned until someone needs it.
+
+The three demo apps show one layer each, as they will look when the MVP is done:
+[quickconsole-mvp-samples.md](quickconsole-mvp-samples.md).
 
 ### Direction
 
+0. **The value is in the layers above the CQRS core** (Positioning, above). QuickConsole does not compete
+   as one more mediator. Its own CQRS core is the default and usable on its own, but stays **small and
+   close to standard CQRS**: separate command and query dispatch, pipeline behaviours and in-process
+   events, and nothing beyond (D1, D18).
 1. **A framework, not an app.** QuickConsole knows nothing about any business. The hotel-booking app in
    `samples/BookingApp` is only a sample that shows the framework in use.
 2. **Text commands into handlers, wherever the app runs.** A console app is built on it directly. Any
@@ -55,6 +93,8 @@ choice, and it may attach several.
 
 ### Non-goals
 
+* Not a general mediator library: no request/response streaming, no out-of-process messaging, no
+  plugin model for dispatch. The CQRS core stays small (Direction 0); behaviours and events are its limit.
 * Not a general command-line parser for one-shot tools with many flags (use `System.CommandLine`
   for that). QuickConsole is built for interactive and scripted *sessions* of typed commands.
 * Not event sourcing, not a distributed system, no message broker. Commands run in the process that owns
@@ -95,23 +135,47 @@ choice, and it may attach several.
 * **params → app:** command names, usage and parameter descriptions feed `Help` and `Help(Name)`.
 * **cqrs and params share one error model:** both return `Result` with an `Error(Code, Message)`, so sinks and
   formatters show parse errors and handler errors the same way, and `-p`/`-r` runs map codes to exit codes.
-* **params and cqrs never reference each other.** Both depend only on `QuickConsole.Abstractions`.
+* **params and cqrs never reference each other.** Both depend only on the contracts; as packages, App
+  (binder, startup arguments) and Cqrs meet only in Console (2.2).
 
-### 2.2 Projects
+### 2.2 Packages
 
-| Project | Segment | Depends on |
-|---|---|---|
-| `QuickConsole.Abstractions` | shared: request and handler contracts, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` | nothing |
-| `QuickConsole.Cqrs` | cqrs | Abstractions, FluentValidation |
-| `QuickConsole.Params` | params | Abstractions |
-| `QuickConsole` | app | Cqrs, Params |
-| `QuickConsole.Testing` | test helpers | QuickConsole |
-| `QuickConsole.Hosting` | QuickConsole inside a generic-host app (ASP.NET, workers): `-p` without starting the host, the attach pipe as a hosted service, 6.11 | QuickConsole, Microsoft.Extensions.Hosting |
+The framework ships as packages layered in the order a user adopts them: read startup arguments, add text
+commands, reach the app from a terminal, then reach an ASP.NET app. Each package depends only on packages
+below it. The `Quick.*` prefix was decided on 2026-12-13 (question 10).
 
-Domain and service projects reference only `QuickConsole.Abstractions`. The app references `QuickConsole`.
-Today params lives inside the `QuickConsole` project as a namespace; it becomes its own project once its
-boundary is clean (plan slice P1). New areas start as namespaces and become packages only when someone
-needs them on their own.
+| # | Package | Role | Contains | Depends on |
+|---|---|---|---|---|
+| 0 | `Quick.Cqrs.Abstractions` | contracts | requests, handler contracts, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` | nothing |
+| 0 | `Quick.Cqrs` | cqrs core | dispatcher, handler scanning, behaviours, events | Cqrs.Abstractions, DI abstractions, FluentValidation |
+| 1 | `Quick.App` | startup | the shared binder (text → typed value, D10), startup-argument records, configuration and options, startup validation, a base builder (`Services`, `Configuration`, `OnStart`) | Cqrs.Abstractions, Configuration packages, FluentValidation |
+| 2 | `Quick.Console` | text commands | command lines, registry, session, `Help`/`Exit`, sinks and formatters (JSON default), the console host, the console app builder, embedding (`AddQuickConsole`) | App, Cqrs |
+| 3 | `Quick.Cmd` | from another window | the `-p` runner and scripts with exit codes, the attach pipe server, the `-r` client | Console |
+| 4 | `Quick.Asp` | generic-host apps | `-p` without starting the host, the attach pipe as a hosted service (6.11); any generic-host app, ASP.NET and workers alike | Cmd, Microsoft.Extensions.Hosting |
+| – | `Quick.Testing` | test helpers | the session with a recording sink, snapshot transcripts | Console |
+| – | add-ons (`.Terminal`, `.Spectre`) | optional | terminal window host, Spectre output | Console |
+
+```mermaid
+graph BT
+  CA[Cqrs.Abstractions]
+  CQ[Cqrs] --> CA
+  APP[App] --> CA
+  CON[Console] --> APP
+  CON --> CQ
+  CMD[Cmd] --> CON
+  ASP[Asp] --> CMD
+  TST[Testing] --> CON
+```
+
+Rules:
+
+* **App and Cqrs never reference each other.** Reading startup arguments needs no handlers, and handlers
+  need no text. Console is the only place they meet. The params segment is split between packages: the
+  binder and startup arguments go into App, command lines into Console.
+* **Domain and service projects reference only Cqrs.Abstractions.** A non-text app (an API, a worker) adds
+  Cqrs; a console app adds Console; an app reachable from a terminal adds Cmd; a generic-host app adds Asp.
+* **One version for all packages**, released together, so the dependency graph never mixes versions.
+* A test checks the graph: each assembly references only the assemblies below it (plan N1).
 
 ---
 
@@ -231,12 +295,27 @@ public interface IRequestHandler<in TRequest, TResponse> where TRequest : IReque
 }
 // ICommandHandler<TCommand>, ICommandHandler<TCommand, TResponse>, IQueryHandler<TQuery, TResponse>
 
+// what application code depends on: the command/query split shows in its constructor
+public interface ICommandDispatcher
+{
+    Task<Result<Unit>> SendAsync(ICommand command, CancellationToken ct = default);
+    Task<Result<TResponse>> SendAsync<TResponse>(ICommand<TResponse> command, CancellationToken ct = default);
+}
+
+public interface IQueryDispatcher
+{
+    Task<Result<TResponse>> QueryAsync<TResponse>(IQuery<TResponse> query, CancellationToken ct = default);
+}
+
+// for generic callers that treat every request alike, such as the text layer
 public interface IDispatcher
 {
     Task<Result<TResponse>> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken ct = default);
     Task<Result<object>> SendAsync(object request, CancellationToken ct = default);   // type known at run time
 }
 ```
+
+All three are one instance with one pipeline, registered by `AddQuickCqrs`.
 
 `Error` codes: `Parse`, `Validation`, `NotFound`, `Unexpected` today; `Conflict`, `Forbidden` and
 `Cancelled` to come. An `Error` will also carry optional **details**, a list of `ErrorDetail(Field, Message)`,
@@ -277,6 +356,29 @@ handlers have no `try/catch` unless they translate one specific exception into a
   event handlers (projections). See the booking sample in [quickconsole-cqrs.md](quickconsole-cqrs.md).
 
 ---
+
+### 4.4 Chaining requests in code
+
+There are two ways to chain, and the core stays small with both (D20):
+
+* **Compose at the call site (first choice).** Whoever starts the work (an endpoint, a service, a form)
+  sends each step and chains the results. The first failure stops the chain:
+
+  ```csharp
+  Result<BookingDetails> details = await commands.SendAsync(new BookRoomCommand(hotel, stay, type))
+      .BindAsync(id => queries.QueryAsync(new BookingQuery(id)));
+  ```
+
+* **Nested dispatch (when a handler really needs another request).** A handler can depend on
+  `ICommandDispatcher` or `IQueryDispatcher`. A request sent from inside a handler runs in **the caller's
+  DI scope**, so both see the same scoped services (a `DbContext`, a unit of work the app keeps). Behaviours
+  and validators run for it as for any request. A nested command's events are published together with the
+  outer command's, only after the outer one succeeds. A depth limit turns runaway recursion into an
+  `Unexpected` failure.
+
+Shared logic belongs in domain services that both handlers use, and reactions ("after X, do Y") belong
+in event handlers (4.3). A chain of handlers calling handlers is the last resort, not the pattern.
+Plan slice C8.
 
 ## 5. Segment: params
 
@@ -350,7 +452,7 @@ A **host** owns input and decides where output goes:
 | console | `TextReader` prompt loop; `-p` one-line runs and scripts; Ctrl+C | the sinks the app attached; JSON to the console when none | built in: `app.RunAsync()` |
 | embedded | the app calls `ExecuteAsync`, for example on a text box's Enter key | sinks the app attaches, for example `app.AddEventOutput()` raising `Written` for another form to subscribe to | built in: `app.BuildSessionAsync()`, no UI code |
 | terminal window | input line with history in a full-screen terminal UI | output pane | add-on package (6.9) |
-| attach pipe | lines from an `-r` client in another window, into any of the hosts above | JSON back over the pipe | built in (6.10); as a hosted service in `QuickConsole.Hosting` (6.11) |
+| attach pipe | lines from an `-r` client in another window, into any of the hosts above | JSON back over the pipe | built in (6.10); as a hosted service in the Asp package (6.11, 2.2) |
 
 **Output** (plan slice H2) keeps the result a C# object to the end:
 
@@ -462,8 +564,9 @@ usage line.
 ### 6.9 Other hosts
 
 * **Embedded** (built in): `app.BuildSessionAsync()` gives the session without any console. The host
-  calls `ExecuteAsync` with each line and registers sinks. A WinForms sample (`samples/BookingWinForms`,
-  Windows only) shows a text box as input and the output in a second form subscribed to an event sink.
+  calls `ExecuteAsync` with each line and registers sinks. The weather desktop sample
+  (`samples/Weather/WeatherDesktop`, Windows only) takes a query from a text box and draws the typed
+  result as a chart in another control subscribed to an event sink (plan D1–D4).
 * **Terminal window** (add-on, optional): `QuickConsole.Terminal` runs the session in a full-screen
   terminal UI with an output pane, an input line with history and completion from `Commands`, and a
   status line. Built on a terminal UI library (open question 7).
@@ -500,6 +603,13 @@ through `docker exec`.
 that machine connects. What is reachable is the app's choice: queries only by default, all commands when
 it says so. Every line received is logged through `ILogger`. There is no network endpoint.
 
+**Watching events.** `orders -r --watch [EventType ...]` keeps the pipe open and prints each domain event
+the running app publishes (4.3) as a JSON line while it happens, for example the `OrderPlaced` events of a
+live web app. The core publishes events as usual; watching is one more subscriber, after publication.
+Because events can carry data that the app's queries would not show, watching is a separate opt-in on
+top of attach (`app.EnableAttach(watchEvents: true)`), and every watch is logged. A slow watcher drops
+events with a notice; it never slows the app (plan R7).
+
 ### 6.11 ASP.NET and other generic-host apps
 
 An ASP.NET app keeps its own endpoints, handlers and mediator. It adds a few QuickConsole requests (often
@@ -515,10 +625,32 @@ var app = builder.Build();
 await app.RunOrProcessAsync(args);                                  // -p: run here, then exit; else RunAsync
 ```
 
-The pieces live in `QuickConsole.Hosting`, which adds only `Microsoft.Extensions.Hosting`, so the same
+The pieces live in the Asp package (2.2), which adds only `Microsoft.Extensions.Hosting`, so the same
 works for worker services and any generic-host app. The options considered, the open points to check
 (argument parsing, IIS and containers, hosted services under `-p`) and the recommendation are in
 [quickconsole-aspnet.md](quickconsole-aspnet.md).
+
+### 6.12 Session variables
+
+On the command line, values pass between lines through session variables. This works at the prompt, in
+`-p` scripts and over `-r` (plan slice A11):
+
+```
+$b = Book(H1, 20270115-20270117, SGL)        # keeps the value: the booking id
+Bookings(H1)
+Cancel($b)                                    # the value, as text, bound like any typed argument
+Forecast(Oslo, 3)
+Plot($_.Hours)                                # $_ is the previous line's value; .Property reads into it
+```
+
+* A value is passed by turning it back into text and binding it the normal way, so parameter types,
+  validation and error messages are unchanged.
+* Assigning a failed result is a failure: a script stops there unless it runs with `--continue`.
+* Variables belong to one session. Each `-r` client has its own, so two terminals never see each
+  other's. `Vars()` lists them; JSON output carries the variable a line assigned.
+* There are no pipes, loops or conditions: the shell around `-p` and `-r` already has them. With
+  `--output json` a shell can also chain across processes:
+  `$id = (app -p "Book(...)" --output json | ConvertFrom-Json).value`.
 
 ---
 
@@ -542,7 +674,7 @@ works for worker services and any generic-host app. The options considered, the 
 
 | Segment | Done |
 |---|---|
-| cqrs | contracts, dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result`, only the caller's cancellation passes through |
+| cqrs | contracts, `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher` (one instance), dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result`, only the caller's cancellation passes through |
 | params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, "did you mean", constructor rejections as validation, `DateRange`, `RequiredArgument` |
 | app | `QuickConsoleApp`, `IConsoleShell`, session API with the console host on top, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session |
 | cross-cutting | tests for each segment |
@@ -555,7 +687,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 
 | # | Decision | Choice | Why |
 |---|---|---|---|
-| D1 | Own dispatcher or a mediator library | **Own** | MediatR is now commercially licensed; our needs are small and the error model is ours. |
+| D1 | Own dispatcher or a mediator library | **Own**, kept (reconfirmed 2026-12-13) | **No licence risk:** MediatR is now commercially licensed. **Fit:** the error model (`Result`, faults as `Unexpected`), the cancellation rules and the runtime-typed `SendAsync(object)` the text layer needs are ours. **Speed:** cached invokers today and a source generator later (X5), with no layers we don't use. |
 | D2 | Reflection or source generator | **Reflection first**, generator later | Value sooner; the generator only changes how metadata is produced. |
 | D3 | Positional or named arguments | **Both** | Positional is fastest to type; named makes long commands readable. |
 | D4 | Commands return a value | **Allowed** (`ICommand<TResponse>`) | Strict void commands force a follow-up query to learn an id. |
@@ -563,7 +695,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D6 | Where `Result` lives | **`QuickConsole.Abstractions`** | Services use it without referencing the console. |
 | D7 | Target frameworks | **net8.0 now; net10.0 when the repo moves** | Keeps CI green; nothing newer is needed. |
 | D8 | Who writes output | **Sinks the app attaches, given the typed outcome**; text is made by a formatter: **JSON by default**, or one the app injects | Apps differ in what they show and where: the same commands must work in a console, a script reading JSON and a desktop form, and the handler's C# object should reach each without a text step in between. |
-| D9 | Segment boundaries | **Namespaces first, packages when needed alone** | Avoids splitting before the boundaries settle. |
+| D9 | Segment boundaries | **Namespaces first, packages when needed alone** (superseded by D19 for the package list) | Avoids splitting before the boundaries settle. |
 | D10 | Startup arguments and command arguments | **One binder for both** | Same conversion rules and error messages everywhere. |
 | D11 | Persistence and saving | **Left to the app** | Stores differ too much; an app-level behaviour covers saving after commands. |
 | D12 | Handler failures | **`Result` for expected, exceptions for faults** | One catch in the pipeline; handlers stay free of `try/catch`, and signatures say how they fail. |
@@ -571,6 +703,9 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D14 | Validation rules | **FluentValidation, built into cqrs**; QuickConsole's own `IValidator<T>` is removed | A rich, well-known rule set (lengths, ranges, regex, conditions, async rules, custom messages) for free; validators stay plain app classes behind one behaviour. Abstractions keeps no dependency, so domain projects do not need it. |
 | D15 | Driving an app from another window | **Any host can expose its session on a local pipe (`-r`); `-p` runs the line in a new process** | Starting a second instance (a whole ASP.NET app) to run one line is slow and cannot see live memory; a local pipe limited to the app's own account needs no network exposure, and `-p` still works when the app is down. |
 | D16 | Command-line vocabulary | **One for every app: `-p` and `-r`, each with a line, `--script` or nothing (prompt)** | Console apps and host apps are used the same way from a terminal; one runner serves both. |
+| D18 | Positioning and the size of the CQRS core | **The value is in the layers above the core** (structured console tools, automation and CI, inspecting live apps), each usable on its own and sharing the text-into-handlers and output components; **the own CQRS core is the default, small and standard**: separate `ICommandDispatcher` and `IQueryDispatcher`, behaviours (C2–C5), in-process events (C6), and no more | Competing as one more mediator adds little; reaching handlers as text, from scripts and from another window, is what no mediator offers. The core is what makes that possible (one shape for every operation), and a small standard core stays quick, fits the layers and is easy to adapt later. |
+| D19 | Packages | **`Quick.Cqrs.Abstractions` and `Quick.Cqrs` at the base, then `Quick.App` → `Quick.Console` → `Quick.Cmd` → `Quick.Asp`, one version for all** (2.2; prefix decided 2026-12-13, question 10) | Follows the order a user adopts the framework in: each package adds one capability and pulls in only what is below it, so an app that only needs startup arguments, or only the CQRS core, takes no console, pipe or hosting code. |
+| D20 | Chaining requests | **Both ways, small:** in code, composition at the call site (`BindAsync`) and nested dispatch in the caller's scope (4.4); on the command line, session variables (6.12). No pipeline or saga engine, and no pipes or loops in the command language | Scripts and CI need "create, then use its id", and handlers sometimes need another request in the same unit of work. Each need gets the smallest mechanism, and the rest stays with tools that already do it (C#, the shell). |
 | D17 | Samples | **The booking app is a sample only**; framework docs use a neutral example | Keeps the framework free of one business, and shows that an app's text is its own formatter. |
 
 ### Open questions for the owner
@@ -591,3 +726,8 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
    lines in the app.)
 9. ~~One-line runs: one vocabulary for console apps and other apps?~~ Decided 2026-12-13: yes, `-p` and
    `-r` (D16).
+10. ~~Package prefix (2.2, D19)?~~ Decided 2026-12-13: **`Quick.*`**, as proposed. Known costs, accepted:
+    the prefix cannot be reserved on nuget.org, because other publishers already use it (38 or more
+    packages, among them `Quick.AspNetCore` and `Quick.Shell`); and inside our own `Quick.*` code the
+    namespace `Quick.Console` hides `System.Console`, so framework code writes `System.Console`. Package
+    descriptions and the repository link make clear which packages are ours.

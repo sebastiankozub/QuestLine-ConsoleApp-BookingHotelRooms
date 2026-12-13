@@ -9,10 +9,12 @@ Use this when you need a quick project-aware summary before coding.
 
 Review the repository and answer using these rules:
 
-1. QuickConsole is the product: a framework for building CQRS console apps quickly. It has three
-   segments: **cqrs** (`QuickConsole.Cqrs`), **params** (parser, registry, binder in `QuickConsole`, later
-   `QuickConsole.Params`) and **app** (`QuickConsoleApp`, `IConsoleShell`, prompt loop). Shared contracts are
-   in `QuickConsole.Abstractions`.
+1. QuickConsole is the product: text and attach access to CQRS handlers. The CQRS core only makes things
+   easier; the value is in the layers above it (structured console tools, `-p` automation, `-r` into live
+   apps). Today's projects: `QuickConsole.Abstractions` (contracts), `QuickConsole.Cqrs` (dispatcher) and
+   `QuickConsole` (binder, parser, registry, session, console host, `IConsoleShell`). The planned packages
+   are `Quick.Cqrs.Abstractions`, `Quick.Cqrs`, `Quick.App`, `Quick.Console`, `Quick.Cmd` and `Quick.Asp`
+   (design 2.2, plan N1–N6).
 2. `samples/BookingApp` is only a sample consumer. Mention it briefly and never as the main product.
 3. The plan is `docs/quickconsole-implementation-plan.md`, the target design is
    `docs/quickconsole-framework-design.md`, and the CQRS state is `docs/quickconsole-cqrs.md`.

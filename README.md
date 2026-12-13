@@ -1,7 +1,26 @@
 # QuickConsole
 
-A .NET framework for triggering CQRS handlers with text commands: write a request record and a handler,
-and QuickConsole turns lines like `ListOrders(C42, 30)` into typed requests and hands back typed results.
+**Text and attach access to your CQRS handlers.** Write a request record and a handler, and QuickConsole
+turns lines like `ListOrders(C42, 30)` into typed requests and hands back typed results.
+
+## Where the value is
+
+The CQRS core makes things easier: every operation becomes a typed request with one handler, failures
+are values, and the core stays small, standard and free of licence risk. **Most of the value is in the
+layers above it**, and each can be used on its own:
+
+| Layer | Packages | Use it to |
+|---|---|---|
+| Structured console tools | `Quick.App`, `Quick.Console` | build a console app or internal tool with typed arguments and commands, validation, help and tests, as quickly as a script |
+| Automation and CI | `Quick.Cmd` | run the app's own handlers from scripts and CI with `-p`, exit codes and JSON |
+| Inspecting live apps | `Quick.Cmd`, `Quick.Asp` | run a line inside a running console, desktop or ASP.NET app with `-r`, and watch its events |
+
+The layers don't each reinvent things. They reuse the same components: **text into handlers** (one
+parser, one binder, one session, so a line behaves the same at a prompt, in a text box, in a script and
+over `-r`) and **outputs** (every result as a typed object to every attached sink: JSON, your own
+formatter, a chart, a log, a watching terminal). The package names are planned; today the code is in
+the three `QuickConsole*` projects below. More in the
+[design](docs/quickconsole-framework-design.md#positioning-where-the-value-is).
 
 Where it is going (see the [design](docs/quickconsole-framework-design.md#direction)):
 
@@ -16,15 +35,24 @@ Where it is going (see the [design](docs/quickconsole-framework-design.md#direct
 
 | Folder | What |
 |---|---|
-| [QuickConsole.Abstractions](QuickConsole.Abstractions) | contracts shared by everything: requests, handlers, `IDispatcher`, `Result`, `Error` |
+| [QuickConsole.Abstractions](QuickConsole.Abstractions) | contracts shared by everything: requests, handlers, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Error` |
 | [QuickConsole.Cqrs](QuickConsole.Cqrs) | the cqrs segment: dispatcher and handler registration |
 | [QuickConsole](QuickConsole) | the app and params segments: app builder, session, console host, parser, binder |
 | `*Test` | the framework's tests |
 | [samples/BookingApp](samples/BookingApp) | a sample only: a hotel-booking console app built on QuickConsole, with its own tests |
+| [docs/user-guide](docs/user-guide) | **the user guide**: how to build an app on QuickConsole today |
 | [docs](docs) | design, implementation plan, the cqrs status and the ASP.NET investigation |
 
-Start with [QuickConsole/README.md](QuickConsole/README.md) for usage as it is today, and the
-[implementation plan](docs/quickconsole-implementation-plan.md) for the milestones.
+## Documentation
+
+* **Building an app on QuickConsole?** Start with the [user guide](docs/user-guide/README.md):
+  [getting started](docs/user-guide/getting-started.md), then requests and handlers, results and errors,
+  the shell, the dispatcher on its own, and testing.
+* **API reference.** Every public member of the framework has XML doc comments, so IntelliSense shows
+  them, and the build writes them to an XML file next to each assembly.
+* **Working on the framework itself?** [QuickConsole/README.md](QuickConsole/README.md) gives the
+  overview and current status, the [design](docs/quickconsole-framework-design.md) explains the why,
+  and the [implementation plan](docs/quickconsole-implementation-plan.md) lists the milestones.
 
 ```powershell
 dotnet build

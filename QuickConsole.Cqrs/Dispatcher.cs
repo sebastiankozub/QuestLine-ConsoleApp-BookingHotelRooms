@@ -8,10 +8,18 @@ namespace QuickConsole.Cqrs;
 /// Sends a request to its handler. Each request gets its own DI scope; registered validators run first,
 /// and an unexpected exception is returned as an <see cref="Error.UnexpectedCode"/> failure.
 /// </summary>
-public sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatcher
+/// <remarks>
+/// Internal: callers depend on <see cref="ICommandDispatcher"/>, <see cref="IQueryDispatcher"/> or
+/// <see cref="IDispatcher"/>, all three resolved to one instance by
+/// <see cref="CqrsServiceCollectionExtensions.AddQuickCqrs"/>. Invokers are cached per request type, so the
+/// reflection cost is paid once.
+/// </remarks>
+/// <param name="scopeFactory">Creates the DI scope each request runs in.</param>
+internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatcher, ICommandDispatcher, IQueryDispatcher
 {
     private static readonly ConcurrentDictionary<(Type Request, Type Response), Invoker> Invokers = new();
 
+    /// <inheritdoc />
     public Task<Result<TResponse>> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -21,6 +29,19 @@ public sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatcher
         return InScopeAsync(services => invoker.InvokeAsync(request, services, cancellationToken), cancellationToken);
     }
 
+    /// <inheritdoc />
+    public Task<Result<Unit>> SendAsync(ICommand command, CancellationToken cancellationToken = default) =>
+        SendAsync<Unit>(command, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<Result<TResponse>> SendAsync<TResponse>(ICommand<TResponse> command, CancellationToken cancellationToken = default) =>
+        SendAsync((IRequest<TResponse>)command, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<Result<TResponse>> QueryAsync<TResponse>(IQuery<TResponse> query, CancellationToken cancellationToken = default) =>
+        SendAsync((IRequest<TResponse>)query, cancellationToken);
+
+    /// <inheritdoc />
     public Task<Result<object>> SendAsync(object request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -54,13 +75,16 @@ public sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatcher
         }
     }
 
+    // Bridges an untyped request to the generic Invoker<TRequest, TResponse> that knows its types.
     private abstract class Invoker
     {
+        /// <summary>Runs the request and boxes the response, for <see cref="Dispatcher.SendAsync(object, CancellationToken)"/>.</summary>
         public abstract Task<Result<object>> InvokeUntypedAsync(object request, IServiceProvider services, CancellationToken cancellationToken);
     }
 
     private abstract class Invoker<TResponse> : Invoker
     {
+        /// <summary>Runs the validators, then the handler, resolved from <paramref name="services"/>.</summary>
         public abstract Task<Result<TResponse>> InvokeAsync(IRequest<TResponse> request, IServiceProvider services, CancellationToken cancellationToken);
 
         public override async Task<Result<object>> InvokeUntypedAsync(object request, IServiceProvider services, CancellationToken cancellationToken)

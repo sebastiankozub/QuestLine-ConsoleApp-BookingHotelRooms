@@ -3,10 +3,11 @@
 namespace BookingUtils.FrameworkExtensions;
 
 /// <summary>
-/// Given 0 as minimum or maximum will release the constraint
+/// Limits the length of an identifier read from the sample's JSON files, through
+/// <see cref="ConstrainedLenghtStringConverter"/>. A limit of 0 means no limit on that side.
 /// </summary>
-/// <param name="min"></param>
-/// <param name="max"></param>
+/// <param name="min">The shortest allowed length; 0 for none.</param>
+/// <param name="max">The longest allowed length; 0 for none.</param>
 public class BookingAppIdentifierLenght(uint min, uint max) : JsonConverterAttribute
 {
     private readonly uint _minimumLenght = min;

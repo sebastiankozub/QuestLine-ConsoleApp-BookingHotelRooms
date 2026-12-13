@@ -72,8 +72,8 @@ await app.RunOrProcessAsync(args);                                   // -p: run 
 | 6 | Graceful shutdown | a line running while the app stops | the hosted service stops accepting lines, cancels running ones with the host's token, and replies "stopping" |
 | 7 | Startup order | the pipe should not take lines before the app is ready | the hosted service starts listening after `ApplicationStarted` |
 
-The spike answers each point with a small test or a manual run and records the answers here; slices R4
-and R5 are adjusted to them.
+The spike answers each point with a small test or a manual run and records the answers here; slice R4
+and the weather web sample (W1–W3) are adjusted to them.
 
 ## 5. What it does not do
 

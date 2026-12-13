@@ -10,8 +10,6 @@ public class Room
 
     public required string RoomType { get; set; }
 }
-//        "roomType": "SGL",
-//        "roomId": "101"
 
 public class RoomType
 {
@@ -20,14 +18,8 @@ public class RoomType
     public required List<string> Amenities { get; set; }
     public required List<string> Features { get; set; }
 }
-//        "code": "SGL",
-//        "description": "Single Room",
-//        "amenities": [
-//          "WiFi",
-//          "TV"
-//        ],
-//        "features": ["Non-smoking"]
 
+/// <summary>A hotel as stored in <c>hotels.json</c>: its rooms and the room types they belong to.</summary>
 public class Hotel
 {
     [BookingAppIdentifierLenght(2, 10)]
@@ -36,46 +28,3 @@ public class Hotel
     public required List<Room> Rooms { get; set; }
     public required List<RoomType> RoomTypes { get; set; }
 }
-
-
-//    "id": "H1",
-//    "name": "Hotel California",
-//    "roomTypes": [
-//      {
-//        "code": "SGL",
-//        "description": "Single Room",
-//        "amenities": [
-//          "WiFi",
-//          "TV"
-//        ],
-//        "features": ["Non-smoking"]
-//      },
-//      {
-//    "code": "DBL",
-//        "description": "Double Room",
-//        "amenities": [
-//          "WiFi",
-//          "TV",
-//          "Minibar"
-//        ],
-//        "features": ["Non-smoking", "Sea View"]
-//      }
-//    ],
-//    "rooms": [
-//      {
-//        "roomType": "SGL",
-//        "roomId": "101"
-//      },
-//      {
-//    "roomType": "SGL",
-//        "roomId": "102"
-//      },
-//      {
-//    "roomType": "DBL",
-//        "roomId": "201"
-//      },
-//      {
-//    "roomType": "DBL",
-//        "roomId": "202"
-//      }
-//    ]

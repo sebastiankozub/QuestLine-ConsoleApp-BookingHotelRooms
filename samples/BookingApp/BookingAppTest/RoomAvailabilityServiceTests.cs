@@ -82,7 +82,6 @@ public class RoomAvailabilityServiceTests
             new () { Day = new DateOnly(2022, 1, 7), SameCountPeriod = 1, RoomAvailabilityCount = 1 }
         };
 
-        //CollectionAssert.AreEquivalent(expectedAvailability, result.ToList()); 
         CollectionAssert.AreEqual(expectedAvailability, result.ToList());           
     }
 
@@ -148,7 +147,6 @@ public class RoomAvailabilityServiceTests
             new () { Day = new DateOnly(2022, 1, 7), SameCountPeriod = 1, RoomAvailabilityCount = 1 }
         };
 
-        //CollectionAssert.AreEquivalent(expectedAvailability, result.ToList()); 
         CollectionAssert.AreEqual(expectedAvailability, result.ToList());
     }
 

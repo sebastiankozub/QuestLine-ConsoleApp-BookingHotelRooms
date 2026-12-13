@@ -27,8 +27,12 @@ Then type, for example, `Help()`, `Search(H1, 30, SGL)`, `Availability(H1, 20240
 * Typed queries and commands with handlers that hold only logic, and rules in validators.
 * The app's own text: today `BookingShell`; after plan slice H2 a `BookingTextFormatter` injected into
   the framework, next to the built-in JSON output.
-* Later samples built on the same handlers (plan): a WinForms app (H4), driving the running app from
-  another window with `-r` (R3), and an ASP.NET app questioned with `-r` and `-p` (R5).
-* A fuller CQRS write and read side with events (sample track S1–S3).
+* Planned polish (sample track 3.5.1): one consistent output layout (S4), Ctrl+C, colours, history and
+  completion (S5), the smoke script as a `-p` script and driving the running app from another window
+  with `-r` (S6), and a walkthrough (S7).
+* A fuller CQRS write and read side with events (S1–S3).
+* Its target code at the MVP: [MVP samples, section 1](../../docs/quickconsole-mvp-samples.md#1-booking-console).
+* The desktop and ASP.NET hosts are shown by the separate weather samples (plan D1–D4 and W1–W3), not
+  by this app.
 
 The sample's earlier TODO list is covered by the [implementation plan](../../docs/quickconsole-implementation-plan.md).
