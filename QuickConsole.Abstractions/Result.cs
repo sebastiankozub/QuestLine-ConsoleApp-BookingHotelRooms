@@ -67,6 +67,12 @@ public sealed class Result<T> : Result
 {
     private readonly T? _value;
 
+    /// <summary>
+    /// Internal so results are made only through <see cref="Result.Success{T}"/>, <see cref="Result.Failure{T}"/>
+    /// and the implicit conversions, which guarantee exactly one of value and error.
+    /// </summary>
+    /// <param name="value">The value of a success; ignored for a failure.</param>
+    /// <param name="error">Null for a success; the reason for a failure.</param>
     internal Result(T? value, Error? error) : base(error) => _value = value;
 
     /// <summary>The returned value. Throws when the result is a failure; check <see cref="Result.IsSuccess"/> first.</summary>

@@ -7,8 +7,16 @@ namespace QuickConsole.Core;
 /// The console host: reads lines, hands them to the session and lets the shell show each outcome,
 /// until <c>Exit()</c> or the end of the input.
 /// </summary>
+/// <param name="input">Where lines are read from; see <see cref="QuickConsoleApp.Input"/>.</param>
+/// <param name="session">Turns each line into a <see cref="SessionOutcome"/>.</param>
+/// <param name="shell">Shows each outcome to the user.</param>
 internal sealed class ConsoleHost(TextReader input, ICommandSession session, IConsoleShell shell)
 {
+    /// <summary>
+    /// Runs the prompt loop. A failure in the session or in a shell method is reported through
+    /// <see cref="IConsoleShell.ShowError"/> and the loop goes on.
+    /// </summary>
+    /// <returns>A task that completes after <c>Exit()</c> or the end of input.</returns>
     public async Task RunAsync()
     {
         while (!session.IsClosed)

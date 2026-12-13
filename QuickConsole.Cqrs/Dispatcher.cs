@@ -65,11 +65,13 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatche
     // Bridges an untyped request to the generic Invoker<TRequest, TResponse> that knows its types.
     private abstract class Invoker
     {
+        /// <summary>Runs the request and boxes the response, for <see cref="Dispatcher.SendAsync(object, CancellationToken)"/>.</summary>
         public abstract Task<Result<object>> InvokeUntypedAsync(object request, IServiceProvider services, CancellationToken cancellationToken);
     }
 
     private abstract class Invoker<TResponse> : Invoker
     {
+        /// <summary>Runs the validators, then the handler, resolved from <paramref name="services"/>.</summary>
         public abstract Task<Result<TResponse>> InvokeAsync(IRequest<TResponse> request, IServiceProvider services, CancellationToken cancellationToken);
 
         public override async Task<Result<object>> InvokeUntypedAsync(object request, IServiceProvider services, CancellationToken cancellationToken)

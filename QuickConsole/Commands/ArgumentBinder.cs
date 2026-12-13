@@ -4,12 +4,21 @@ using QuickConsole.Abstractions;
 
 namespace QuickConsole.Commands;
 
-/// <summary>Builds a request from the positional text arguments of a command line.</summary>
+/// <summary>
+/// Builds a request from the positional text arguments of a command line, using the constructor captured in a
+/// <see cref="CommandDescriptor"/> by <see cref="CommandRegistry"/>.
+/// </summary>
 internal static class ArgumentBinder
 {
     private static readonly MethodInfo TryParseMethod =
         typeof(ArgumentBinder).GetMethod(nameof(TryParse), BindingFlags.NonPublic | BindingFlags.Static)!;
 
+    /// <summary>
+    /// Whether a constructor parameter of <paramref name="type"/> can be bound from text: a string, an enum or an
+    /// <see cref="IParsable{TSelf}"/> type, optionally nullable. <see cref="CommandRegistry"/> checks this at startup.
+    /// </summary>
+    /// <param name="type">The parameter's declared type.</param>
+    /// <returns><see langword="true"/> when <see cref="Bind"/> can convert text to it.</returns>
     public static bool CanBind(Type type)
     {
         var target = Nullable.GetUnderlyingType(type) ?? type;
@@ -21,8 +30,19 @@ internal static class ArgumentBinder
                                                   && i.GetGenericArguments()[0] == target);
     }
 
+    /// <summary>The parameter name as shown in usage text and messages: camelCase, e.g. <c>hotelId</c>.</summary>
+    /// <param name="parameterName">A constructor parameter's name; not empty.</param>
+    /// <returns>The name with its first letter in lower case.</returns>
     public static string DisplayName(string parameterName) => char.ToLowerInvariant(parameterName[0]) + parameterName[1..];
 
+    /// <summary>
+    /// Converts <paramref name="arguments"/> to the types of <see cref="CommandDescriptor.Parameters"/> and calls
+    /// <see cref="CommandDescriptor.Create"/>. Missing trailing arguments take their parameter's default value.
+    /// </summary>
+    /// <param name="command">The command being bound.</param>
+    /// <param name="arguments">The raw arguments between the brackets, in order.</param>
+    /// <returns>The request, or an <see cref="Error.ParseCode"/> failure naming the bad argument and the usage.</returns>
+    /// <exception cref="TargetInvocationException">The request's constructor threw; <see cref="ConsoleCommands.Parse"/> reports it.</exception>
     public static Result<object> Bind(CommandDescriptor command, string[] arguments)
     {
         // "Name()" is parsed as a single empty argument

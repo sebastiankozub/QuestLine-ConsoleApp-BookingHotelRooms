@@ -3,10 +3,19 @@ using QuickConsole.Abstractions;
 
 namespace QuickConsole.Commands;
 
+/// <summary>
+/// Everything known about one command at startup: built by <see cref="CommandRegistry"/> from a request type and
+/// used by <see cref="ArgumentBinder"/> to create the request.
+/// </summary>
 internal sealed class CommandDescriptor
 {
+    /// <summary>The command's name; see <see cref="CommandInfo.Name"/>.</summary>
     public required string Name { get; init; }
+
+    /// <summary>The usage text; see <see cref="CommandInfo.Usage"/>.</summary>
     public required string Usage { get; init; }
+
+    /// <summary>The <see cref="IRequest{TResponse}"/> type the command creates.</summary>
     public required Type RequestType { get; init; }
 
     /// <summary><c>TResponse</c> of the <see cref="IRequest{TResponse}"/> the request implements.</summary>
@@ -28,6 +37,10 @@ internal sealed class CommandRegistry
     private readonly Dictionary<string, CommandDescriptor> _commands = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CommandDescriptor> _aliases = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Describes each request among <paramref name="types"/> and indexes it by name and alias.</summary>
+    /// <param name="types">Candidate types; those that are not concrete requests are skipped.</param>
+    /// <param name="configuredAliases">Command name to alias, added to the aliases of <see cref="ConsoleCommandAttribute"/>.</param>
+    /// <exception cref="InvalidOperationException">A duplicate name or alias, or a request that cannot be bound.</exception>
     public CommandRegistry(IEnumerable<Type> types, IReadOnlyDictionary<string, string>? configuredAliases = null)
     {
         foreach (var type in types.Where(IsRequest))
@@ -56,10 +69,15 @@ internal sealed class CommandRegistry
             throw new InvalidOperationException($"Alias '{clash}' is also the name of a command.");
     }
 
+    /// <summary>The command names, without aliases, in no particular order.</summary>
     public IEnumerable<string> Names => _commands.Keys;
 
+    /// <summary>The commands, each once, in no particular order.</summary>
     public IEnumerable<CommandDescriptor> Commands => _commands.Values;
 
+    /// <summary>Looks up a command by name or alias, ignoring case.</summary>
+    /// <param name="nameOrAlias">What the user typed before the brackets.</param>
+    /// <returns>The command, or null when nothing matches; then see <see cref="Suggest"/>.</returns>
     public CommandDescriptor? Find(string nameOrAlias) =>
         _commands.GetValueOrDefault(nameOrAlias) ?? _aliases.GetValueOrDefault(nameOrAlias);
 
@@ -67,6 +85,8 @@ internal sealed class CommandRegistry
     /// The name or alias closest to <paramref name="typed"/>, when it is near enough to be a typo: at most
     /// two edits and fewer than half the typed length. Ties go to the alphabetically first name.
     /// </summary>
+    /// <param name="typed">The unknown name the user typed.</param>
+    /// <returns>The closest name or alias with its command, or null when nothing is close enough.</returns>
     public (string NameOrAlias, CommandDescriptor Command)? Suggest(string typed)
     {
         var closest = _commands.Concat(_aliases)
