@@ -32,7 +32,7 @@ shows the framework in use but is not part of it.
 
 | Area | What |
 |---|---|
-| shared | `QuickConsole.Abstractions`: `Result`, `Result<T>`, `Error`, `Unit`, request and handler contracts, `IValidator<T>`, `IDispatcher`, `DateRange` |
+| shared | `QuickConsole.Abstractions`: `Result`, `Result<T>`, `Error`, `Unit`, request and handler contracts, `IValidator<T>` (to be replaced by FluentValidation in C4), `IDispatcher`, `DateRange` |
 | cqrs | `QuickConsole.Cqrs`: dispatcher with a DI scope per request, cached invokers, validators, `SendAsync(object)`, handler scanning |
 | params | line parser, command registry with names and aliases, positional binder with `IParsable<T>`, enums, nullable and optional parameters, `RequiredArgument` |
 | app | `QuickConsoleApp`, `IConsoleShell`, prompt loop, `Help`, `Exit`, `OnStart`; the booking app's `BookingShell` sends requests and writes all output |
@@ -70,10 +70,10 @@ app's business: no unit of work or repositories in the framework.
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
-| C1 Error codes | `Error.Conflict`, `Forbidden`, `Cancelled`. | S | – | tests for the factories. |
+| C1 Error codes and details | `Error.Conflict`, `Forbidden`, `Cancelled`; optional `Details` on `Error`, a list of `ErrorDetail(Field, Message)`; equality stays by value, details included; `ToString` lists them. | S | – | tests for the factories, details and equality. |
 | C2 Behaviour infrastructure | `IPipelineBehavior<TRequest, TResponse>`, ordering, composition in the dispatcher. | S | – | tests: order, short-circuit, behaviour sees request and result. |
 | C3 Exception behaviour | Move the dispatcher's `try/catch` into a behaviour; `OperationCanceledException` becomes `Error.Cancelled`. The full exception is logged (C5); the user sees a generic message with a short id that matches the log entry, not `ex.Message`. | S | C1, C2 | tests, including cancellation; dispatcher has no `try/catch`. |
-| C4 Validation behaviour | Move `IValidator<T>` out of the invoker; add DataAnnotations on record parameters; all violations in one `Error.Validation`. | M | C2 | booking rules expressed as attributes or validators; old tests ported. |
+| C4 Validation behaviour (FluentValidation) | `QuickConsole.Cqrs` takes FluentValidation. `ValidationBehavior` runs every validator for the request found by scanning (usually `AbstractValidator<T>`, may take DI services, sync or async rules) and returns all failures in one `Error.Validation` with a detail per failure. QuickConsole's own `IValidator<T>` and the dispatcher's validator loop are deleted. The booking validators and `BookingRules` become `AbstractValidator<T>` classes; F6's constructor failures get the parameter as detail field. | M | C1, C2 | tests: all failures at once with field names, async rule, validator using a DI service, no validator; booking rules ported with their tests. |
 | C5 Logging behaviour | `ILogger` scope with request name, outcome code and duration. | S | C2 | tests with a fake logger. |
 | C6 Events | `IEvent`, `IEventHandler<T>`, `IEventCollector`, published after the command succeeds; a failing event handler does not undo the command. | M | C2 | tests for order, failure isolation, events dropped on a failed command. |
 | C7 Timing (optional) | Slow-request warning threshold from configuration. | S | C5 | – |
@@ -191,7 +191,7 @@ sample                                                                     S1─
 | Risk | Impact | Mitigation |
 |---|---|---|
 | Reflection invoker bugs | handlers not found or called wrongly | thorough dispatcher tests; the generator (X5) reuses them |
-| Validation attributes cannot express a rule | logic leaks into handlers | `IValidator<T>` with DI as the escape hatch (C4) |
+| FluentValidation changes its API or licence | validators need edits | validators are plain app classes behind one behaviour (C4); only the behaviour talks to the library |
 | Replacing `IConsoleShell` with renderers and sinks (H2) breaks apps | every app's shell needs moving | done before X4 (no compatibility promise yet); the booking app is the check; its formats become renderers one for one |
 | Default renderers do not suit an app | apps write many renderers | renderers per type (A7); a host can show items its own way |
 | Desktop hosts call into the session from the UI thread | frozen UI or cross-thread exceptions | sinks run on the caller's context and one command runs at a time (H3 tests); long work stays async |
@@ -214,10 +214,10 @@ sample                                                                     S1─
 - [ ] H3 embedding
 - [ ] H4 WinForms sample
 - [ ] H5 terminal window host (optional)
-- [ ] C1 error codes
+- [ ] C1 error codes and details
 - [ ] C2 behaviour infrastructure
 - [ ] C3 exception behaviour
-- [ ] C4 validation behaviour
+- [ ] C4 validation behaviour (FluentValidation)
 - [ ] C5 logging behaviour
 - [ ] C6 events
 - [ ] C7 timing (optional)

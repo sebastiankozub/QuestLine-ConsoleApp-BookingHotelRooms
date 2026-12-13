@@ -192,4 +192,6 @@ See [the implementation plan](../docs/quickconsole-implementation-plan.md). Afte
 comes a host-neutral session: output becomes data (output items shaped by renderers and delivered by
 sinks), so the same app runs in the console, inside a desktop app such as a WinForms form, or in a
 terminal window. `IConsoleShell` is replaced along the way. Then the cqrs pipeline behaviours,
-cancellation and run modes, and a separate params project.
+cancellation and run modes, and a separate params project. Validation moves to FluentValidation
+(`AbstractValidator<T>` with `RuleFor(...)`), and every failure comes back in one error with a detail per
+field.

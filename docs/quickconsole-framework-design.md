@@ -39,6 +39,7 @@ choice; how the app's own types look is the app's choice.
 | **Persistence is the app's business** | QuickConsole never references a database, ORM or file layout. |
 | **Segments, not a monolith** | Each segment has one job and can be used without the others below it. |
 | **Small surface** | Few public types, each with one job. No dependency on third-party mediator libraries. |
+| **Proven libraries where they fit** | Rules use FluentValidation (`RuleFor(x => x.HotelId).NotEmpty().Length(2, 10)`) instead of a home-grown rule set. |
 
 ### Non-goals
 
@@ -86,7 +87,7 @@ choice; how the app's own types look is the app's choice.
 | Project | Segment | Depends on |
 |---|---|---|
 | `QuickConsole.Abstractions` | shared: request and handler contracts, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` | nothing |
-| `QuickConsole.Cqrs` | cqrs | Abstractions |
+| `QuickConsole.Cqrs` | cqrs | Abstractions, FluentValidation |
 | `QuickConsole.Params` | params | Abstractions |
 | `QuickConsole` | app | Cqrs, Params |
 | `QuickConsole.Testing` | test helpers | QuickConsole |
@@ -144,7 +145,20 @@ public class AvailabilityHandler(IRoomAvailabilityService rooms)
 }
 
 public record SaveCommand : ICommand;       // success or failure, no value
+
+public class AvailabilityQueryValidator : AbstractValidator<AvailabilityQuery>    // FluentValidation
+{
+    public AvailabilityQueryValidator()
+    {
+        RuleFor(q => q.HotelId).NotEmpty().Length(2, 10);
+        RuleFor(q => q.RoomType).NotEmpty().Length(2, 10);
+        RuleFor(q => q.Period.To).LessThan(q => q.Period.From.AddDays(366)).WithMessage("period: at most a year");
+    }
+}
 ```
+
+Validators are found by scanning, like handlers, and may take services from DI (for example to check
+that a hotel exists). Every failure comes back in one `Validation` error.
 
 ### 3.3 The app's presentation
 
@@ -197,7 +211,9 @@ public interface IDispatcher
 ```
 
 `Error` codes: `Parse`, `Validation`, `NotFound`, `Unexpected` today; `Conflict`, `Forbidden` and
-`Cancelled` to come.
+`Cancelled` to come. An `Error` will also carry optional **details**, a list of `ErrorDetail(Field, Message)`,
+so a validation error lists each failing field and a form host can show each message next to its field.
+`Message` stays a readable summary; equality includes the details.
 
 **Errors versus exceptions.** Handlers return expected failures as a failed `Result` and let faults
 throw. `ExceptionBehavior` is the single place that turns an exception into `Error.Unexpected`, so
@@ -214,11 +230,12 @@ handlers have no `try/catch` unless they translate one specific exception into a
   |---|---|---|
   | 1 | `ExceptionBehavior` | unexpected exceptions become `Error.Unexpected`; cancellation becomes `Error.Cancelled`. |
   | 2 | `LoggingBehavior` | request name, outcome and duration through `ILogger`. |
-  | 3 | `ValidationBehavior` | DataAnnotations on the record plus any `IValidator<TRequest>`; every violation in one `Error.Validation`. |
+  | 3 | `ValidationBehavior` | every FluentValidation validator for the request (usually an `AbstractValidator<TRequest>`), sync and async rules; all failures in one `Error.Validation` with one detail per failure. |
   | 4 | `EventBehavior` | commands only: publishes the events the handler raised, after it succeeds. |
   | – | your own | `IPipelineBehavior<TRequest, TResponse>`, ordered by an `Order` property; for example saving after each command. |
 
-  Today the dispatcher runs `IValidator<T>` and catches exceptions itself; both move into behaviours.
+  Today the dispatcher runs QuickConsole's own `IValidator<T>` and catches exceptions itself; both move
+  into behaviours, and the own `IValidator<T>` is replaced by FluentValidation (C4).
 
 ### 4.3 Events, and what is left to the app
 
@@ -254,7 +271,8 @@ handlers have no `try/catch` unless they translate one specific exception into a
 * **Errors** name the parameter, the text and the usage line:
   `'abc' is not a valid whole number for 'daysAhead'. Usage: Search(hotelId, daysAhead, roomType)`.
   An unknown name suggests the closest command (`Did you mean Search?`). An `ArgumentException` from the
-  request's constructor is a `Validation` error, not `Unexpected`.
+  request's constructor is a `Validation` error, not `Unexpected`; once errors have details, its
+  parameter name becomes the detail's field.
 
 ### 5.2 Startup arguments
 
@@ -307,7 +325,7 @@ A **host** owns input and decides where output goes:
 | `TableOutput(columns, rows)` | a collection of records |
 | `RecordOutput(fields)` | one object |
 | `SuccessOutput` | `Unit` ("OK") |
-| `ErrorOutput(error)` | a failed result or a line that could not be parsed |
+| `ErrorOutput(error)` | a failed result or a line that could not be parsed; carries the per-field details |
 | `HelpOutput(commands)` | `Help()` or `Help(Name)` |
 | `ExitOutput` | `Exit()` or the end of input |
 
@@ -430,7 +448,7 @@ usage line.
 
 | Segment | Done | Open |
 |---|---|---|
-| cqrs | contracts, dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` | behaviours, extra error codes, events |
+| cqrs | contracts, dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` | behaviours, extra error codes and error details, FluentValidation, events |
 | params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, `DateRange`, `RequiredArgument` | "did you mean", own project, startup-argument records, quoted/named/rest, converters, descriptions |
 | app | `QuickConsoleApp`, `IConsoleShell`, loop, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session | session API, output items and sinks, embedding, default renderers, WinForms sample, terminal window host, configuration in DI, inline handlers, `Help(Name)`, cancellation, run modes, JSON output, prompting, console text sink, line editing |
 | cross-cutting | tests for each segment | testing package with snapshots, sample, template, scaffolding, packaging, add-ons |
@@ -457,6 +475,7 @@ The review of December 2026 found the gaps listed first in each "Open" cell; the
 | D11 | Persistence and saving | **Left to the app** | Stores differ too much; an app-level behaviour covers saving after commands. |
 | D12 | Handler failures | **`Result` for expected, exceptions for faults** | One catch in the pipeline; handlers stay free of `try/catch`, and signatures say how they fail. |
 | D13 | Front ends | **A host-neutral session**; the console loop is one host | Lets the same app run in a console, a terminal window or a WinForms form; the console-only features (run modes, line editing, Ctrl+C) sit in the console host. |
+| D14 | Validation rules | **FluentValidation, built into cqrs**; QuickConsole's own `IValidator<T>` is removed | A rich, well-known rule set (lengths, ranges, regex, conditions, async rules, custom messages) for free; validators stay plain app classes behind one behaviour. Abstractions keeps no dependency, so domain projects do not need it. |
 
 ### Open questions for the owner
 
