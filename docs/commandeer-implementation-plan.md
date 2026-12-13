@@ -53,6 +53,7 @@ say *when*, each ending in something a user can do that they could not do before
 | params | line parser, command registry with names and aliases, positional binder with `IParsable<T>`, enums, nullable and optional parameters, `RequiredArgument` |
 | app | `CommandeerApp`, `IConsoleShell`, `Help`, `Exit`, `OnStart`; the booking sample's `BookingShell` writes all output |
 | app (H1) | host-neutral `ICommandSession`: `ExecuteAsync(line, ct)` returns a `SessionOutcome` (line, kind, request, `Result`); `Commands` (read-only, built-ins last); `IsClosed` after `Exit()`. The prompt loop is the console host on top of it; the session sends the requests and the shell's `ShowResult` only shows them. Only the caller's own cancellation passes through the session and the dispatcher; a handler's own timeout is `Unexpected` |
+| names (N1) | the framework is **Commandeer**: projects, assemblies and root namespaces carry the package names (`Commandeer.Cqrs.Abstractions`, `Commandeer.Cqrs`, `Commandeer.Console`), `CommandeerApp` and `AddCommandeerCqrs`; `Commandeer.Architecture.Tests` fails when an assembly references one above it in design 2.2, or when a framework assembly has no row in the rule |
 | sample | `Hotels()`, `RoomTypes(hotelId)`, `Bookings(hotelId, roomType?)` and `AddRoom(hotelId, roomId, roomType)`, all record structs, on the in-memory data |
 
 Plus the review fixes F1 and F3–F7 (3.0).
@@ -267,7 +268,7 @@ read sides. It is also the regression check (smoke script, section 8).
 | S1 `BookRoom` | Write port `IBookingStore`; availability check, `Error.Conflict` when full, raises `RoomBooked`. Remove the placeholder `TestCommand` and `QueryAutoAdded`. | M | C6 | book a room, then `Availability` shows one less. |
 | S2 Read model | `IAvailabilityReader` built at startup and updated by `RoomBooked`; `Search` and `Availability` read from it, and query handlers no longer take `IDataContext`. | M | S1 | same results as the calculation for the sample data; replaying an event changes nothing. |
 | S3 Save after commands (optional) | The sample's own `SaveAfterCommandBehavior`, as an example of an app-level behaviour. | S | C2 | saves only after successful commands; `Save()` still works. |
-| S4 Polished console output | `BookingTextFormatter` (from H2) gets one consistent layout: the banner once at startup instead of before every prompt, one success and one failure layout, aligned columns for `Hotels`, `RoomTypes` and `Bookings`, help with usage and aliases. Fix the spelling in messages and type names (`succesfully`, `RoomAvaialabilityServiceResult`, `BookingAppIdentifierLenght`, `ConstrainedLenghtStringConverter`). | M | H2 | formatter tests per value shape; the smoke script's expected output is updated in the same commit. |
+| S4 Polished console output | `BookingTextFormatter` (from H2) gets one consistent layout: the banner once at startup instead of before every prompt, one success and one failure layout, aligned columns for `Hotels`, `RoomTypes` and `Bookings`, help with usage and aliases. `Search` takes "tomorrow" from the local date, not `DateTime.UtcNow` (shortly after local midnight it starts on today, seen in N1). Fix the spelling in messages and type names (`succesfully`, `RoomAvaialabilityServiceResult`, `BookingAppIdentifierLenght`, `ConstrainedLenghtStringConverter`). | M | H2 | formatter tests per value shape; the smoke script's expected output is updated in the same commit. |
 | S5 Console comfort | The booking console turns on what the console host offers: Ctrl+C cancels a long command (A2), coloured success and error lines (A4), history and Tab completion of names, aliases and enum values (A6). The prompt text and colours come from `config.json`. | S | A2, A4, A6, S4 | manual check on Windows Terminal; configuration tests. |
 | S6 Scripts and a second window | The smoke script becomes `samples/BookingApp/scripts/smoke.qc`, run with `-p --script` and checked by exit code and output in a test, replacing the manual list in section 8. The README shows driving a running booking console from a second terminal with `-r`. | S | A3, R3, S4 | the smoke script test runs in CI; manual `-r` check. |
 | S7 Walkthrough | The sample README becomes a tour: commands and aliases, configuration, the custom formatter, scripts, `-r`, and where each lives in the code. | S | S5, S6 | a reader can run every step as written. |
@@ -378,7 +379,7 @@ M1 Output as data
 
 - [x] H1 Session API
 - [x] C0 Command and query dispatch (taken early, outside the milestone order)
-- [ ] N1 Names and the dependency rule
+- [x] N1 Names and the dependency rule
 - [ ] C1 Error codes and details
 - [ ] H2 Output sinks and formatters
 - [ ] S4 Polished console output

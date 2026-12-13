@@ -1,6 +1,6 @@
 # N1 Names and the dependency rule
 
-Status: in progress
+Status: done (2026-12-14)
 Plan row: | N1 Names and the dependency rule | Rename projects, assemblies and root namespaces to the package IDs: `QuickConsole.Abstractions` → `Commandeer.Cqrs.Abstractions`, `QuickConsole.Cqrs` → `Commandeer.Cqrs`, `QuickConsole` → `Commandeer.Console` (framework code inside `Commandeer.*` writes `System.Console`, which the namespace would otherwise hide). The product is renamed from QuickConsole to Commandeer (design open question 10), with `QuickConsoleApp` → `CommandeerApp` and `AddQuickCqrs` → `AddCommandeerCqrs`. Add an architecture test that every framework assembly references only the assemblies below it in design 2.2. Docs, samples and the user guide follow the new names. Best done early, while renaming is cheap. | S | – | the rename builds and tests green; the dependency test fails when a forbidden reference is added. |
 
 ## Goal
@@ -135,3 +135,6 @@ table, run `dotnet test --filter DependencyRuleTests`, and see example 3 fail wi
   names are `Commandeer.*` instead of the `Quick.*` names first used in this slice (never released).
   With it, `QuickConsoleApp` became `CommandeerApp` and `AddQuickCqrs` became `AddCommandeerCqrs`,
   `docs/quickconsole-*.md` became `docs/commandeer-*.md`, and `Guestline.sln` became `Commandeer.sln`.
+- Closed 2026-12-14: build with 0 warnings; tests 108 + 66 + 10 + 9 + 4 green; smoke script as expected;
+  review of the diff found nothing. Seen on the way, not part of N1: the sample's `Search` takes
+  "tomorrow" from `DateTime.UtcNow`, so shortly after local midnight it starts on today's date; added to S4.

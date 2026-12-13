@@ -22,3 +22,10 @@ used a different message rule), and let every `OperationCanceledException` throu
 timeout throws one too (`HttpClient`), so that turned faults into "cancelled". Before guarding, check what
 the callee already catches and how it builds the message. Filter cancellation on the caller's token:
 `when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))`.
+
+## Renames: sed rewrites line endings, and Visual Studio brings old folders back
+
+`sed -i` in Git Bash writes LF, so with `core.autocrlf=true` every file it touched shows as modified even
+where nothing changed; staging clears the noise, `git checkout` does not. Rename with a script that keeps
+the bytes it does not change (Python with `newline=''`). An open Visual Studio recreates `bin`/`obj` of the
+old project folders after a `git mv`: check they hold only build output, then delete them.
