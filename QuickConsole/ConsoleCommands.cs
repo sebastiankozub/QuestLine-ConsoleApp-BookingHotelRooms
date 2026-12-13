@@ -29,6 +29,9 @@ public sealed class ConsoleCommands
     /// <summary>The commands, ordered by name.</summary>
     public IReadOnlyList<CommandInfo> All { get; }
 
+    /// <summary>The commands with their request types, for the app's checks at startup.</summary>
+    internal IEnumerable<CommandDescriptor> Descriptors => _registry.Commands;
+
     public Result<object> Parse(string line)
     {
         var (name, arguments) = _lineParser.Parse(line);
@@ -40,16 +43,33 @@ public sealed class ConsoleCommands
 
         var command = _registry.Find(name);
         if (command is null)
-            return new Error(UnknownCommandCode, $"Command ['{line}'] not found.");
+            return new Error(UnknownCommandCode, UnknownMessage(name));
 
         try
         {
             return ArgumentBinder.Bind(command, arguments);
         }
+        catch (Exception ex) when (ex.GetBaseException() is ArgumentException rejected)
+        {
+            // the request's own constructor rejected a value: the user typed something invalid
+            return Error.Validation(RejectedMessage(rejected, command.Usage));
+        }
         catch (Exception ex)
         {
-            // the request's own constructor rejected the values
             return Error.Unexpected(ex.GetBaseException().Message);
         }
+    }
+
+    private string UnknownMessage(string name) => _registry.Suggest(name) is { } suggestion
+        ? $"Command '{name}' not found. Did you mean {suggestion.NameOrAlias}? Usage: {suggestion.Command.Usage}"
+        : $"Command '{name}' not found.";
+
+    private static string RejectedMessage(ArgumentException rejected, string usage)
+    {
+        if (string.IsNullOrEmpty(rejected.ParamName))
+            return $"{rejected.Message} Usage: {usage}";
+
+        var message = rejected.Message.Replace($" (Parameter '{rejected.ParamName}')", "");
+        return $"'{ArgumentBinder.DisplayName(rejected.ParamName)}': {message} Usage: {usage}";
     }
 }

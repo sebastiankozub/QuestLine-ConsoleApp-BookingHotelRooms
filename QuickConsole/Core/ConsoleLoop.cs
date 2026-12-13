@@ -12,12 +12,16 @@ internal sealed class ConsoleLoop(TextReader input, ConsoleCommands commands, IC
             shell.ShowPrompt();
             var line = input.ReadLine();
 
-            // a blank line or the end of the input leaves the app
-            if (string.IsNullOrEmpty(line))
+            // only the end of the input or Exit() leaves the app
+            if (line is null)
             {
                 shell.ShowExit(string.Empty);
                 return;
             }
+
+            // a blank line just shows the prompt again
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
 
             try
             {

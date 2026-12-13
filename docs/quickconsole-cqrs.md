@@ -101,8 +101,10 @@ request → Exception → Logging → Validation → [app's own behaviours] → 
 
 * `IPipelineBehavior<TRequest, TResponse>` with an order, composed by the dispatcher (C2).
 * The dispatcher's `try/catch` becomes `ExceptionBehavior`; cancellation becomes `Error.Cancelled` (C1, C3).
-* The validator loop becomes `ValidationBehavior`, adds DataAnnotations on the record and returns every
-  violation at once (C4).
+* The validator loop becomes `ValidationBehavior` on FluentValidation: every `AbstractValidator<TRequest>`
+  found by scanning runs, and all failures come back in one `Error.Validation` whose details name each
+  field (C4). QuickConsole's own `IValidator<T>` is removed; the booking validators and `BookingRules`
+  become `AbstractValidator<T>` classes.
 * `LoggingBehavior` records request name, outcome and duration (C5).
 
 Behaviours see whether a request is a command or a query, so an app's own behaviour can act on commands

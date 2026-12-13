@@ -21,6 +21,6 @@ public interface IConsoleShell
     /// <param name="commands">The app's commands by name, then the built-in ones.</param>
     void ShowHelp(string line, IReadOnlyList<CommandInfo> commands);
 
-    /// <summary>The app is closing. <paramref name="line"/> is empty after a blank line or the end of input.</summary>
+    /// <summary>The app is closing. <paramref name="line"/> is empty at the end of input.</summary>
     void ShowExit(string line);
 }

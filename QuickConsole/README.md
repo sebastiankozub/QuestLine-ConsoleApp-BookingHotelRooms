@@ -37,8 +37,9 @@ Key design ideas:
 * **Command/query split in the types.** A request is an `ICommand`, `ICommand<T>` or `IQuery<T>`.
 * **Handlers contain only logic.** Parsing is the binder's job, rules belong to `IValidator<T>`,
   display belongs to the shell.
-* **Commands come from types.** Duplicate names, clashing aliases and parameters that cannot be bound
-  fail at startup.
+* **Commands come from types.** Names and aliases match ignoring case. Duplicate names, clashing
+  aliases (also when they differ only by case), parameters that cannot be bound and requests without a
+  handler fail at startup.
 * **Failures are values.** Expected failures are a failed `Result` with an `Error(Code, Message)`.
   Faults simply throw: the dispatcher turns them into an `Unexpected` error, and the session goes on.
   Handlers need no `try/catch`.
@@ -131,11 +132,14 @@ class OrderShell(IDispatcher dispatcher) : IConsoleShell
 ```
 
 The shell is built by DI, so it can take any registered service. `ShowError` also receives lines that
-could not be parsed: `ConsoleCommands.InvalidFormatCode`, `ConsoleCommands.UnknownCommandCode` or
-`Error.ParseCode` (wrong arguments, with the usage line).
+could not be parsed: `ConsoleCommands.InvalidFormatCode`, `ConsoleCommands.UnknownCommandCode` (names the
+command and, for a likely typo, suggests the closest name or alias with its usage: `Command 'Serch' not
+found. Did you mean Search? Usage: Search(hotelId, daysAhead, roomType)`), `Error.ParseCode` (wrong
+arguments, with the usage line) or `Error.ValidationCode` when the request's constructor throws an
+`ArgumentException` (the parameter and the usage line are named).
 
-**Adding a request** is a record and a handler, plus a line in the shell if the default text is not
-enough.
+**Adding a request** is a record (a `record` class or a `record struct`) and a handler, plus a line
+in the shell if the default text is not enough.
 
 ### 2.4 At the prompt
 
@@ -144,8 +148,10 @@ enough.
 | `ListOrders(C42)` | parameters are split on `,` and trimmed |
 | `CancelOrder( 7 )` | spaces around the name and parameters are allowed |
 | `Ping()` | parentheses are required even without parameters |
+| `listorders(C42)` | names and aliases match ignoring case |
 | `Help()` | calls `ShowHelp` |
-| `Exit()` or an empty line | ends the session |
+| `Exit()` or the end of input | ends the session |
+| an empty or blank line | shows the prompt again |
 
 ### 2.5 Testing
 
@@ -163,7 +169,7 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 |---|---|
 | Line parser `Name(a, b)` | ✅ positional arguments only; no quoted values |
 | Command registry, argument binder, aliases | ✅ works |
-| Requests, handlers, dispatcher, validators | ✅ works |
+| Requests, handlers, dispatcher, validators | ✅ works; a command without a handler stops `RunAsync` at startup |
 | Pipeline behaviours, logging, cancellation | ❌ not started |
 
 ### Changed (December 2026)
@@ -172,11 +178,27 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
   QuickConsole keeps the startup arguments, the prompt loop, `Help` and `Exit`, and writes nothing.
 * `QueryHandler<T>` / `CommandHandler<T>` with `string[]` parameters were replaced by typed requests.
 * No booking code is left in the library.
+* `RunAsync` throws `InvalidOperationException` before startup work runs when a command has no handler,
+  naming each command and the handler contract to implement. Handlers the app registers itself count.
+* Command names and aliases match ignoring case; names or aliases that differ only by case clash at
+  startup.
+* A request may be a `record struct` as well as a class; one declared without parentheses is a command
+  without arguments.
+* An `ArgumentException` from a request's constructor is a `Validation` error naming the parameter, not
+  `Unexpected`.
+* An unknown command is reported by name, with "Did you mean ...?" and the usage when it looks like a
+  typo of a name or alias.
+* A blank line no longer ends the session: it shows the prompt again. `Exit()` or the end of input
+  leaves.
 
 ---
 
 ## 4. What comes next
 
-See [the implementation plan](../docs/quickconsole-implementation-plan.md). Next up are the cqrs pipeline
-behaviours, a separate params project with startup arguments bound to a record, then cancellation and
-single-command and script modes.
+See [the implementation plan](../docs/quickconsole-implementation-plan.md). After the last review fixes
+comes a host-neutral session: output becomes data (output items shaped by renderers and delivered by
+sinks), so the same app runs in the console, inside a desktop app such as a WinForms form, or in a
+terminal window. `IConsoleShell` is replaced along the way. Then the cqrs pipeline behaviours,
+cancellation and run modes, and a separate params project. Validation moves to FluentValidation
+(`AbstractValidator<T>` with `RuleFor(...)`), and every failure comes back in one error with a detail per
+field.

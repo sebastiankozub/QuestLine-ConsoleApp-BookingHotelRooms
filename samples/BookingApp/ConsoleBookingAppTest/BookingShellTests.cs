@@ -87,7 +87,8 @@ public class BookingShellTests
         Assert.That(text, Does.Contain("Error message: [Validation]").And.Contain("Saved"));
     }
 
-    [TestCase("Nope()", "Command ['Nope()'] not found. Try Help()")]
+    [TestCase("Nope()", "Command 'Nope' not found. Try Help()")]
+    [TestCase("Serch(H1, 30, SGL)", "Command 'Serch' not found. Did you mean Search? Usage: Search(hotelId, daysAhead, roomType) Try Help()")]
     [TestCase("bad input", "Invalid command format.")]
     public async Task LineThatIsNoCommand_PointsToHelp(string line, string expected)
     {
@@ -97,24 +98,48 @@ public class BookingShellTests
     }
 
     [Test]
+    public async Task HotelCommands_ShowOneLinePerItem()
+    {
+        _dataContext.Hotels.Add(TestData.HotelCalifornia());
+        _dataContext.Bookings.Add(TestData.Booking("H1", "SGL", new DateOnly(2024, 9, 1), 2, "Prepaid"));
+
+        var text = await Run(Lines("Hotels()", "RoomTypes(H1)", "Bookings(H1)", "AddRoom(H1, 103, SGL)", "Hotels()"));
+
+        Assert.That(text, Does.Contain(Lines("H1 HotelCalifornia: 4 rooms (SGL, DBL)"))
+            .And.Contain(Lines("SGL Single Room: 2 rooms; WiFi, TV; Non-smoking",
+                "DBL Double Room: 2 rooms; WiFi, TV, Minibar; Non-smoking, Sea View"))
+            .And.Contain(Lines("20240901 - 20240903 SGL Prepaid"))
+            .And.Contain(Lines("Command: [AddRoom(H1, 103, SGL)] executed succesfully.", "", "Command result: ", "", "OK"))
+            .And.Contain(Lines("H1 HotelCalifornia: 5 rooms (SGL, DBL)")));
+    }
+
+    [Test]
     public async Task Help_ListsCommands_BuiltInsLast()
     {
         var text = await Run("Help()");
 
-        Assert.That(text, Does.Contain(Lines("Available commands:", "Availability()", "QueryAutoAdded()", "Save()",
-            "Search()", "TestCommand()", "Help()", "Exit()")));
+        Assert.That(text, Does.Contain(Lines("Available commands:", "AddRoom()", "Availability()", "Bookings()", "Hotels()",
+            "QueryAutoAdded()", "RoomTypes()", "Save()", "Search()", "TestCommand()", "Help()", "Exit()")));
     }
 
-    [TestCase("Exit()")]
-    [TestCase("")]
-    public async Task ExitOrBlankLine_LeavesWithoutReadingFurther(string line)
+    [Test]
+    public async Task Exit_LeavesWithoutReadingFurther()
     {
-        var text = await Run(Lines(line, "Save()"));
+        var text = await Run(Lines("Exit()", "Save()"));
 
         Assert.Multiple(() =>
         {
             Assert.That(text, Does.Contain("Application is closing..."));
             Assert.That(_dataContext.SaveCalls, Is.Zero);
         });
+    }
+
+    [TestCase("")]
+    [TestCase("   ")]
+    public async Task BlankLine_KeepsTheSession(string line)
+    {
+        await Run(Lines(line, "Save()"));
+
+        Assert.That(_dataContext.SaveCalls, Is.EqualTo(1));
     }
 }

@@ -73,4 +73,95 @@ public class BookingHandlersTests
             Assert.That(dataContext.SaveCalls, Is.EqualTo(1));
         });
     }
+
+    // ---- Hotels, room types, bookings, rooms (struct requests) -----------------
+
+    private FakeDataContext _data = null!;
+
+    [SetUp]
+    public void SetUp() => _data = TestData.WithHotelCalifornia();
+
+    [Test]
+    public async Task Hotels_ListsEachHotelWithItsRooms()
+    {
+        var hotels = (await new HotelsQueryHandler(_data).HandleAsync(new HotelsQuery())).Value;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(hotels, Has.Count.EqualTo(1));
+            Assert.That((hotels[0].Id, hotels[0].Name, hotels[0].Rooms), Is.EqualTo(("H1", "HotelCalifornia", 4)));
+            Assert.That(hotels[0].RoomTypes, Is.EqualTo(new[] { "SGL", "DBL" }));
+        });
+    }
+
+    [Test]
+    public async Task RoomTypes_DescribesEachType()
+    {
+        var types = (await new RoomTypesQueryHandler(_data).HandleAsync(new RoomTypesQuery("H1"))).Value;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(types.Select(t => (t.Code, t.Description, t.Rooms)),
+                Is.EqualTo(new[] { ("SGL", "Single Room", 2), ("DBL", "Double Room", 2) }));
+            Assert.That(types[1].Amenities, Is.EqualTo(new[] { "WiFi", "TV", "Minibar" }));
+            Assert.That(types[1].Features, Is.EqualTo(new[] { "Non-smoking", "Sea View" }));
+        });
+    }
+
+    [Test]
+    public async Task RoomTypes_UnknownHotel_IsNotFound()
+    {
+        var result = await new RoomTypesQueryHandler(_data).HandleAsync(new RoomTypesQuery("ZZ"));
+
+        Assert.That(result.Error.Code, Is.EqualTo(Error.NotFoundCode));
+    }
+
+    [TestCase(null, new[] { "20270101 SGL", "20270105 DBL", "20270110 SGL" })]
+    [TestCase("DBL", new[] { "20270105 DBL" })]
+    public async Task Bookings_ListsTheHotelsBookings_OptionallyByRoomType(string? roomType, string[] expected)
+    {
+        var day = new DateOnly(2027, 1, 1);
+        _data.Bookings.Add(TestData.Booking("H1", "SGL", day.AddDays(9), 2));
+        _data.Bookings.Add(TestData.Booking("H1", "SGL", day, 2, "Prepaid"));
+        _data.Bookings.Add(TestData.Booking("H2", "SGL", day, 1));
+        _data.Bookings.Add(TestData.Booking("H1", "DBL", day.AddDays(4), 3));
+
+        var bookings = (await new BookingsQueryHandler(_data).HandleAsync(new BookingsQuery("H1", roomType))).Value;
+
+        Assert.That(bookings.Select(b => $"{b.Arrival:yyyyMMdd} {b.RoomType}"), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public async Task Bookings_UnknownHotel_IsNotFound()
+    {
+        var result = await new BookingsQueryHandler(_data).HandleAsync(new BookingsQuery("ZZ"));
+
+        Assert.That(result.Error.Code, Is.EqualTo(Error.NotFoundCode));
+    }
+
+    [Test]
+    public async Task AddRoom_AddsTheRoom()
+    {
+        var result = await new AddRoomCommandHandler(_data).HandleAsync(new AddRoomCommand("H1", "103", "SGL"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(_data.Hotels[0].Rooms.Select(r => (r.RoomId, r.RoomType)), Does.Contain(("103", "SGL")));
+        });
+    }
+
+    [TestCase("ZZ", "1", "SGL", "NotFound", "Hotel ZZ not found.")]
+    [TestCase("H1", "103", "XXL", "Validation", "Hotel H1 has no room type XXL.")]
+    [TestCase("H1", "101", "SGL", "Validation", "Room 101 already exists in H1.")]
+    public async Task AddRoom_RejectsBadRooms(string hotelId, string roomId, string roomType, string code, string message)
+    {
+        var result = await new AddRoomCommandHandler(_data).HandleAsync(new AddRoomCommand(hotelId, roomId, roomType));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Error, Is.EqualTo(new Error(code, message)));
+            Assert.That(_data.Hotels[0].Rooms, Has.Count.EqualTo(4));
+        });
+    }
 }

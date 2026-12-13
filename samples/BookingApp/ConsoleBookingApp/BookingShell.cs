@@ -64,6 +64,12 @@ internal sealed class BookingShell(IDispatcher dispatcher, TextWriter output, Us
         (_, SearchResponse search) => Periods(search.Periods),
         (_, AvailabilityResponse availability) =>
             Lines(availability.Days.Select(a => $"{a.Day:yyyyMMdd} - {a.RoomAvailabilityCount}")),
+        (_, IReadOnlyList<HotelSummary> hotels) =>
+            Lines(hotels.Select(h => $"{h.Id} {h.Name}: {h.Rooms} rooms ({string.Join(", ", h.RoomTypes)})")),
+        (_, IReadOnlyList<RoomTypeSummary> types) =>
+            Lines(types.Select(t => $"{t.Code} {t.Description}: {t.Rooms} rooms; {string.Join(", ", t.Amenities)}; {string.Join(", ", t.Features)}")),
+        (_, IReadOnlyList<BookingSummary> bookings) =>
+            Lines(bookings.Select(b => $"{b.Arrival:yyyyMMdd} - {b.Departure:yyyyMMdd} {b.RoomType} {b.RoomRate}".TrimEnd())),
         (SaveCommand, _) => "Saved",
         (_, Unit) => "OK",
         (_, string[] lines) => Lines(lines),
