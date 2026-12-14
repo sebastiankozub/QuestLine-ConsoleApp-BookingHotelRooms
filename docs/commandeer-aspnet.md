@@ -6,7 +6,8 @@ options were considered, and what must still be checked. The target design is in
 [implementation plan](commandeer-implementation-plan.md) (attach track, R slices).
 
 State as of December 2026: the spike slice R0 answered the open points in section 4 on 2026-12-14, except points
-2-4, which are open manual checks for the owner (below); points 6 and 7 are tested in R4.
+2-4, which are open manual checks for the owner (below); R4 answered points 6 and 7 with its tests and hosts `-p`
+and the attach pipe in any generic host (`Commandeer.Asp`).
 
 ---
 
@@ -70,8 +71,8 @@ await app.RunOrProcessAsync(args);                                   // -p: run 
 | 3 | Linux and containers | the pipe is a Unix domain socket file | **Open manual check (owner).** Expected: the client runs inside the container (`docker exec`, `kubectl exec`) as the app's user and finds the socket under `$XDG_RUNTIME_DIR/commandeer/` or `/tmp/commandeer-<uid>/` (D30). |
 | 4 | Azure App Service and similar sandboxes | pipes may be blocked between the console and the site process | **Open manual check (owner).** Expected: unknown; until it is checked, the docs say `-p` only for App Service. |
 | 5 | Several instances on one machine (several sites, or a web farm node with workers) | the client must pick one | **Answered (R2, F17).** Names carry the app name and process id; without `--pid` several instances give 64, `--pid` of an instance that is not listening gives 70, and `--pid` picks one of two running consoles; no cluster-wide fan-out. Tests: `AttachClientTests.Several_instances_need_pid`, `AttachClientTests.Pid_not_listening_gives_70`, `TwoProcessTests.Pid_chooses_between_two_running_consoles`. |
-| 6 | Graceful shutdown | a line running while the app stops | **R4's test, expected as F18 (D34).** The hosted service stops the same attach server: a connection open when it stops is closed at once without a reply (no "stopping" reply); a line already started keeps its caller's identity until it ends and is audited `Failed`, a waiting one is dropped and audited `Refused`. |
-| 7 | Startup order | the pipe should not take lines before the app is ready | **R4's test.** Expected: the hosted service starts listening after `ApplicationStarted`, so no line is taken before. |
+| 6 | Graceful shutdown | a line running while the app stops | **Answered (R4), as F18 (D34).** The hosted service stops the same attach server: a connection open when it stops is closed at once without a reply (no "stopping" reply, the client gives 70); a line already started keeps its caller's identity until it ends and is audited `Failed`, a waiting one is dropped and audited `Refused`; the host's stop waits for the running line (up to its shutdown timeout). Test: `HostedAttachTests.Line_running_while_the_host_stops_follows_F18` in `Commandeer.Asp.Tests`. |
+| 7 | Startup order | the pipe should not take lines before the app is ready | **Answered (R4).** The hosted service checks the mapping in its `StartAsync` and opens the pipe on `ApplicationStarted`, so while another hosted service is still starting no pipe exists and `-r` gives 70. Test: `HostedAttachTests.Pipe_takes_no_line_before_application_started`. |
 
 ### Open manual checks (owner)
 
@@ -83,7 +84,8 @@ await app.RunOrProcessAsync(args);                                   // -p: run 
 * **Point 4, Azure App Service:** run `<app> -r "Cities()"` from the Kudu console. If it does not reach the site
   process, the docs keep saying `-p` only for App Service.
 
-Slice R4 builds on these answers (points 6 and 7 are its tests); the weather web sample (W1-W3) follows them.
+Slice R4 built on these answers and answered points 6 and 7 with its tests (state: `Commandeer.Asp` hosts `-p` and
+the attach pipe in any generic host); the weather web sample (W1-W3) follows them.
 
 ## 5. What it does not do
 

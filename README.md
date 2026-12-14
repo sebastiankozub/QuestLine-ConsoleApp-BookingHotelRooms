@@ -39,7 +39,7 @@ Where it is going (see the [design](docs/commandeer-framework-design.md#directio
 | [Commandeer.Cqrs](Commandeer.Cqrs) | the cqrs segment: dispatcher and handler registration |
 | [Commandeer.Console](Commandeer.Console) | the app and params segments: app builder, session, console host, parser, binder |
 | `Commandeer.Cmd` | running from another window: the `-p` runner, the attach pipe and the `-r` client (plan slices A3, A9, R1–R3, R8 and R0; Console stays free of them) |
-| `Commandeer.Asp` | generic-host and ASP.NET hosting on top of Cmd and `Microsoft.Extensions.Hosting`, without the ASP.NET Core shared framework so workers can use it too; coming with plan slices R4 and R9 (empty so far) |
+| `Commandeer.Asp` | generic-host and ASP.NET hosting on top of Cmd and `Microsoft.Extensions.Hosting`, without the ASP.NET Core shared framework so workers can use it too; `services.AddAttach()`, `host.MapAttach<T>()` and `host.RunOrProcessAsync(args)` (R4); attach authorization comes with R9 |
 | `*Tests` | the framework's tests; `Commandeer.Architecture.Tests` checks the package graph |
 | [samples/BookingApp](samples/BookingApp) | a sample only: a hotel-booking console app built on Commandeer, with its own tests |
 | `samples/Weather` | planned (plan 3.5.2, 3.5.3): a shared weather library, a WinForms app that draws a typed query as a chart, and an ASP.NET app questioned with `-r` and `-p` |

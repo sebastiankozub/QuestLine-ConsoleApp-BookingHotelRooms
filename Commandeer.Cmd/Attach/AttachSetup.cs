@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Commandeer.Console;
 using Commandeer.Console.Core;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -12,7 +13,8 @@ namespace Commandeer.Cmd.Attach;
 /// and what is mapped with which checks (<see cref="AttachRequestBuilder"/>). Hooked into the app as an
 /// <see cref="ISessionHook"/>, it checks the mapping, the name, the operators group and the limits before the app's
 /// <see cref="CommandeerApp.OnStart"/> actions and starts an <see cref="AttachServer"/> with each prompt or embedded
-/// session (design D26, D30-D32).
+/// session (design D26, D30-D32). <c>Commandeer.Asp</c> registers one in a generic host's container instead
+/// (<c>AddAttach()</c>, mapped through <c>IHost</c>), whose hosted service checks it and starts it (design 6.11).
 /// </summary>
 internal sealed class AttachSetup : ISessionHook
 {
@@ -22,13 +24,17 @@ internal sealed class AttachSetup : ISessionHook
     /// <summary>The largest <see cref="AttachOptions.MaxLineLength"/>: 16 MiB (design D34).</summary>
     internal const int MaxLineLengthLimit = 16 * 1024 * 1024;
 
-    private readonly CommandeerApp _app;
+    private readonly Func<IConfiguration?> _configuration;
 
-    /// <summary>Creates the setup of <paramref name="app"/>, with nothing mapped and attach off.</summary>
-    /// <param name="app">The app this setup belongs to; its configuration can switch attach off.</param>
-    public AttachSetup(CommandeerApp app)
+    /// <summary>Creates a setup with nothing mapped and attach off.</summary>
+    /// <param name="configuration">
+    /// The configuration of the app this setup belongs to, read when a session starts, whose <see cref="EnabledKey"/>
+    /// can switch attach off: <see cref="CommandeerApp.Configuration"/>, or a host's <see cref="IConfiguration"/>; null
+    /// when there is none.
+    /// </param>
+    public AttachSetup(Func<IConfiguration?> configuration)
     {
-        _app = app;
+        _configuration = configuration;
         Listen = (name, processId) => AttachEndpoint.Listen(name, processId, Options.OperatorsGroup);
     }
 
@@ -136,5 +142,5 @@ internal sealed class AttachSetup : ISessionHook
 
     // only "false" counts: configuration can switch attach off, never on (D32)
     private bool IsSwitchedOff() =>
-        bool.TryParse(_app.Configuration[EnabledKey], out var enabled) && !enabled;
+        bool.TryParse(_configuration()?[EnabledKey], out var enabled) && !enabled;
 }

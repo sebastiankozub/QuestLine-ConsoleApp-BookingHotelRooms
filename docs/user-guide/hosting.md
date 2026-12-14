@@ -1,0 +1,104 @@
+# Generic-host and ASP.NET apps
+
+A worker service or an ASP.NET app keeps its own container, configuration, hosted services and endpoints. It adds
+Commandeer to that container, and then `-p` runs lines with the app's services without starting the app, and `-r`
+reaches the running app over its attach pipe. All of this is in the `Commandeer.Asp` package. It adds only
+`Microsoft.Extensions.Hosting`, so a worker can use it without ASP.NET Core.
+
+## Turn it on
+
+```csharp
+using Commandeer.Asp;
+using Commandeer.Cmd;
+using Commandeer.Console;
+
+if (await CommandeerAttach.TryRunClientAsync(args)) return;              // -r: thin client, nothing built
+var builder = Host.CreateApplicationBuilder(CommandeerAttach.WithoutOwnArguments(args));
+builder.Services.AddMyAppServices();
+builder.Services.AddCommandeer(typeof(PendingOrdersQuery).Assembly)      // only these assemblies
+                .AddAttach();                                            // the pipe as a hosted service
+
+var host = builder.Build();
+host.MapAttach<PendingOrdersQuery>();                                    // what -r may reach
+await host.RunOrProcessAsync(args);                                      // -p: run here, then exit; else run the host
+```
+
+`WebApplication.CreateBuilder(...)` and a `WebApplication` work the same way: the extensions are on
+`IServiceCollection` and `IHost`.
+
+* **`WithoutOwnArguments(args)`** gives the builder the app's own arguments only. The host's command-line
+  configuration would otherwise read Commandeer's switches as keys of its own (`--pid 42`), let `--continue`
+  take the next argument as its value, and fail at startup on `-p=A()`. `--city Oslo` still reaches
+  `IConfiguration["city"]`.
+* **`AddCommandeer(assemblies)`** registers the requests, handlers and validators found in those assemblies only,
+  with Commandeer's own dispatcher, as in [Hosting the session in your own app](embedding.md). Your app's other
+  handlers and mediator are not touched. `AddCommandeer(aliases, assemblies)` takes aliases too, as
+  `app.Aliases` does for a console app.
+* **`AddAttach(o => ...)`** registers the attach pipe as a hosted service and `ICaller`. It takes the same
+  `AttachOptions` as `app.EnableAttach(...)`: the app's name, the operators group and the limits.
+* **`host.MapAttach<T>()`**, `host.MapAttachQueries()` and `host.MapAttachAll()` choose what the pipe may reach,
+  with `.Require(...)` checks, as in [Attaching from another window](attach.md). Calling them on a host without
+  `AddAttach()` throws.
+
+## `RunOrProcessAsync(args)`
+
+| Command line | What happens | Returns |
+|---|---|---|
+| `app -p "PendingOrders()"` | the line runs with the host's container and configuration; the host is **not** started | 0, 1, 2 or 70 |
+| `app -p --script s.cmdr --continue` | the lines of the file, as in [Runs and scripts](runs-and-scripts.md) | the first failure's code |
+| `app -p=X()` | nothing runs; the hint goes to stderr | 64 |
+| `app` | `host.RunAsync()`: the host runs until it stops (Ctrl+C, `StopApplication()`) | 0 |
+
+The codes are a console app's (see [Runs and scripts](runs-and-scripts.md)). For `-p` and for misuse,
+`RunOrProcessAsync` also sets `Environment.ExitCode`, so a top-level `await host.RunOrProcessAsync(args);` that
+returns nothing still exits with the line's code.
+
+What a `-p` run does not start: no hosted service (the attach pipe included), no Kestrel, no
+`ApplicationStarted`. Code you put before `RunOrProcessAsync` runs for `-p` too, such as a cache warm-up you
+await there. The host is yours: `RunOrProcessAsync` does not dispose it after a `-p` run.
+
+Bad declarations stop the app at once: a mapped type that is not one of the app's commands throws
+`InvalidOperationException` in `RunOrProcessAsync` before either branch, so `-p` fails as fast as the host would,
+and in the pipe's hosted service when the host starts.
+
+## Outputs come from the container
+
+Each `IOutputSink` registered in the container is an output, in the order registered:
+
+```csharp
+builder.Services.AddSingleton<IOutputSink>(new TextSink(Console.Out, new MyFormatter()));
+```
+
+* In a `-p` run they get every outcome and the exit outcome. With none registered, each outcome is one JSON line on
+  stdout and the exit outcome is left out. With `--output json`, a `TextSink` on `Console.Out` is replaced by that
+  JSON line and the other outputs still run.
+* The attach pipe's lines run in a session of their own, whose outputs are the same registered sinks. With none, the
+  reply over the pipe is the only output.
+
+## The attach pipe in a host
+
+* **It listens once the host has started.** The hosted service waits for `IHostApplicationLifetime.ApplicationStarted`
+  before it opens the pipe, so no line is taken while hosted services are still starting.
+* **It stops with the host.** When the host stops, a client waiting for a reply sees the connection close without one
+  (`-r` gives "The running app closed the connection." and 70). A line already running ends with its caller and is
+  audited `Failed`, and a line still waiting for its turn is dropped and audited `Refused`. The host's stop waits for
+  the running line, up to its shutdown timeout.
+* **Configuration switches it off.** `Commandeer:Attach:Enabled = false` in the host's configuration (appsettings,
+  environment, command line) leaves the pipe closed; `-p` still works. Configuration never switches it on.
+* **Lines run on the thread pool**, one at a time, with the host's root services. The audit goes through the host's
+  `ILoggerFactory` (category `Commandeer.Attach`).
+* **There is no `HttpContext`** in a handler a line reaches: a line from `-r` or `-p` is not an HTTP request. A
+  handler that needs the caller takes `ICaller`.
+
+## Logging in a `-p` run
+
+The generic host's default console logger writes to stdout. A handler that logs during a `-p` run puts its log lines
+between the JSON lines. If a script parses stdout, send logging elsewhere in your app's logging setup.
+
+## Not yet
+
+* ASP.NET authorization policies on a mapping (`RequireAuthorization("Ops")`) and signed-in callers come later.
+  Until then a mapping takes `.Require(...)` checks.
+* `RunMode` is not registered in a host's container.
+
+Next: [Using the CQRS core without a console](dispatcher-only.md).

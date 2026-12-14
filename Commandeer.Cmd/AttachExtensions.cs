@@ -91,7 +91,7 @@ public static class AttachExtensions
 
         return Setups.GetValue(app, created =>
         {
-            var setup = new AttachSetup(created);
+            var setup = new AttachSetup(() => created.Configuration);
             created.AddSessionHook(setup);
             Caller.Register(created.Services);
             return setup;

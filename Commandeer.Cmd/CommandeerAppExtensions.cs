@@ -67,7 +67,7 @@ public static class CommandeerAppExtensions
             return ExitCodes.Success;
         }
 
-        var outputs = ProcessOutputs(app, arguments.OutputJson);
+        var outputs = ProcessOutputs(app.Console.Output, app.Outputs, arguments.OutputJson);
 
         await using var session = await app.BuildHostSessionAsync(RunMode.Process, outputs, assemblies);
         var lines = arguments.Items.SelectMany(item => item.Lines());
@@ -76,29 +76,29 @@ public static class CommandeerAppExtensions
     }
 
     /// <summary>
-    /// The outputs of a <c>-p</c> run: the app's own, or the JSON default when it attached none. With
-    /// <paramref name="outputJson"/>, every <see cref="TextSink"/> whose <see cref="TextSink.Writer"/> is
-    /// <see cref="ConsoleHostOptions.Output"/> or <see cref="System.Console.Out"/> (by reference, as they are now) is
-    /// left out, and the JSON default takes the place of the first one, or comes first when there was none; the
-    /// other outputs keep their order (design D29).
+    /// The outputs of a <c>-p</c> run: the app's own, or the JSON default on <paramref name="console"/> when it attached
+    /// none. With <paramref name="outputJson"/>, every <see cref="TextSink"/> whose <see cref="TextSink.Writer"/> is
+    /// <paramref name="console"/> or <see cref="System.Console.Out"/> (by reference, as they are now) is left out, and
+    /// the JSON default takes the place of the first one, or comes first when there was none; the other outputs keep
+    /// their order (design D29). Serves <see cref="CommandeerApp"/> here and a generic host's <c>-p</c> run in
+    /// <c>Commandeer.Asp</c>, whose outputs come from its container.
     /// </summary>
-    /// <param name="app">The app, with its outputs attached.</param>
+    /// <param name="console">The console's output: <see cref="ConsoleHostOptions.Output"/>, or stdout for a host.</param>
+    /// <param name="attached">The app's own outputs, in the order they were attached or registered.</param>
     /// <param name="outputJson">True with <c>--output json</c>.</param>
     /// <returns>The outputs, in the order they get each outcome.</returns>
-    private static List<IOutputSink> ProcessOutputs(CommandeerApp app, bool outputJson)
+    internal static List<IOutputSink> ProcessOutputs(TextWriter console, IReadOnlyList<IOutputSink> attached, bool outputJson)
     {
-        var console = app.Console.Output;
-
         // as at the prompt, but one line in gives one JSON line out (D29)
         var json = new ExitOutcomeFilter(new TextSink(console, new JsonFormatter()));
 
         if (!outputJson)
-            return app.Outputs.Count > 0 ? [.. app.Outputs] : [json];
+            return attached.Count > 0 ? [.. attached] : [json];
 
         var outputs = new List<IOutputSink>();
         var replaced = false;
 
-        foreach (var output in app.Outputs)
+        foreach (var output in attached)
         {
             if (output is TextSink text && (text.Writer == console || text.Writer == System.Console.Out))
             {

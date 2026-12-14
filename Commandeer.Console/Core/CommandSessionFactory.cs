@@ -1,10 +1,13 @@
+using System.Reflection;
+using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Cqrs.Abstractions;
 
 namespace Commandeer.Console.Core;
 
 /// <summary>
-/// The <see cref="ICommandSessionFactory"/> registered by <see cref="CommandeerServiceCollectionExtensions.AddCommandeer"/>:
-/// builds each <see cref="CommandSession"/> from the registered <see cref="ConsoleCommands"/> and <see cref="IDispatcher"/>.
+/// The <see cref="ICommandSessionFactory"/> registered by
+/// <see cref="CommandeerServiceCollectionExtensions.AddCommandeer(IServiceCollection, Assembly[])"/>: builds each
+/// <see cref="CommandSession"/> from the registered <see cref="ConsoleCommands"/> and <see cref="IDispatcher"/>.
 /// </summary>
 /// <param name="commands">The app's commands, the built-in ones included.</param>
 /// <param name="dispatcher">Sends every request other than Help and Exit.</param>

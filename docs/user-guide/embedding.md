@@ -79,7 +79,13 @@ await session.ExecuteAsync("Forecast(Oslo, 3)");
 `AddCommandeer` is the registration `CommandeerApp` uses too. It checks right away that every command has
 one handler, so register any handler you add by hand before you call it. Call it once per container, with
 every assembly to scan; the factory then makes as many sessions as you need. `CreateSession` takes the outputs
-for that session, in order; none is fine.
+for that session, in order; none is fine. `AddCommandeer(aliases, assemblies)` takes aliases as well, such as
+`new Dictionary<string, string> { ["Forecast"] = "f" }`, as `app.Aliases` does for a console app; an alias of a
+command that does not exist throws there.
+
+A generic-host or ASP.NET app goes one step further with the `Commandeer.Asp` package: `-p` runs with its
+container, the attach pipe runs as a hosted service, and the outputs are the `IOutputSink` services registered in
+the container. See [Generic-host and ASP.NET apps](hosting.md).
 
 ## Threads and order
 
@@ -110,4 +116,4 @@ waits for a running line. A form disposes it in `FormClosing`, as in the example
 handler returns at its first `await`, so disposing in `FormClosed` may let the app end before the dispose
 finishes. A session from `BuildSessionAsync` owns the services it was built with and disposes them too. A session from `ICommandSessionFactory` leaves the container to you.
 
-Next: [Using the CQRS core without a console](dispatcher-only.md).
+Next: [Generic-host and ASP.NET apps](hosting.md).

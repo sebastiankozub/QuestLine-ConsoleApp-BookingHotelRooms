@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Commandeer.Asp\Commandeer.Asp.csproj" />
+    <ProjectReference Include="..\Commandeer.Asp.TestHost\Commandeer.Asp.TestHost.csproj" />
   </ItemGroup>
 
   <ItemGroup>

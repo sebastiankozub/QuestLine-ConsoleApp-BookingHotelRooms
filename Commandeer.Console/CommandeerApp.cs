@@ -16,8 +16,9 @@ namespace Commandeer.Console;
 /// <c>-p</c> runs alike.
 /// An app that hosts the session itself, such as a form, attaches <see cref="AddEventOutput"/> and calls
 /// <see cref="BuildSessionAsync"/> instead. Requests, handlers and validators are found by scanning, with the same
-/// registration as <see cref="CommandeerServiceCollectionExtensions.AddCommandeer"/>; every outcome goes to each
-/// attached <see cref="IOutputSink"/>.
+/// registration as
+/// <see cref="CommandeerServiceCollectionExtensions.AddCommandeer(IServiceCollection, Assembly[])"/>; every
+/// outcome goes to each attached <see cref="IOutputSink"/>.
 /// </remarks>
 public sealed class CommandeerApp
 {
@@ -164,10 +165,10 @@ public sealed class CommandeerApp
 
     /// <summary>
     /// Builds the session for an app that hosts it itself, such as a form: registers commands and handlers
-    /// (<see cref="CommandeerServiceCollectionExtensions.AddCommandeer"/>), checks that every command has a handler,
-    /// builds the services with <see cref="RunMode.Embedded"/> registered and runs the <see cref="OnStart"/> actions.
-    /// There is no console: nothing reads <see cref="Input"/> or writes a prompt, and with no output attached the
-    /// outcomes are only returned by <see cref="ICommandSession.ExecuteAsync"/>.
+    /// (<see cref="CommandeerServiceCollectionExtensions.AddCommandeer(IServiceCollection, Assembly[])"/>), checks that
+    /// every command has a handler, builds the services with <see cref="RunMode.Embedded"/> registered and runs the
+    /// <see cref="OnStart"/> actions. There is no console: nothing reads <see cref="Input"/> or writes a prompt, and
+    /// with no output attached the outcomes are only returned by <see cref="ICommandSession.ExecuteAsync"/>.
     /// </summary>
     /// <remarks>
     /// The session owns the services: disposing it disposes them. Call <see cref="ICommandSession.ExecuteAsync"/> from
