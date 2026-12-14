@@ -115,6 +115,9 @@ internal sealed class BlockingInput : TextReader
 
     public void Give(string? line) => _lines.Add(line);
 
+    /// <summary>The lines given and not read yet.</summary>
+    public int Unread => _lines.Count;
+
     public override string? ReadLine() => _lines.Take();
 }
 
@@ -180,15 +183,45 @@ internal static class AttachStub
 {
     /// <summary>
     /// Accepts the first client that sends a request, keeps that request, answers with <paramref name="reply"/> or closes
-    /// without one when it is null.
+    /// without one when it is null. A positive <paramref name="delay"/> waits that long before answering, for a late
+    /// reply.
     /// </summary>
-    public static async Task<string> ServeOnceAsync(Commandeer.Cmd.Attach.AttachListener listener, string? reply)
+    public static async Task<string> ServeOnceAsync(
+        Commandeer.Cmd.Attach.AttachListener listener, string? reply, TimeSpan delay = default)
     {
         var (stream, request) = await AcceptRequestAsync(listener);
         await using (stream)
         {
+            if (delay > TimeSpan.Zero)
+                await Task.Delay(delay);
             if (reply is not null)
                 await WriteLineAsync(stream, reply);
+        }
+
+        return request;
+    }
+
+    /// <summary>
+    /// Accepts the first client that sends a request and never answers it: it reads on until the client closes the
+    /// connection.
+    /// </summary>
+    /// <returns>The request, once the client closed the connection (end of stream or a broken pipe).</returns>
+    public static async Task<string> ServeSilentAsync(Commandeer.Cmd.Attach.AttachListener listener)
+    {
+        var (stream, request) = await AcceptRequestAsync(listener);
+        await using (stream)
+        {
+            var buffer = new byte[256];
+            try
+            {
+                while (await stream.ReadAsync(buffer) > 0)
+                {
+                }
+            }
+            catch (IOException)
+            {
+                // the client went away
+            }
         }
 
         return request;
@@ -285,6 +318,38 @@ internal static class CurrentUser
     public static uint GroupId =>
         uint.Parse(File.ReadLines("/proc/self/status").First(line => line.StartsWith("Gid:", StringComparison.Ordinal))
             .Split((char[])['\t', ' '], StringSplitOptions.RemoveEmptyEntries)[1]);
+
+    /// <summary>
+    /// A group of this process other than its primary one, as <c>id -Gn</c> and <c>id -G</c> list them (Linux only), for
+    /// an operators group the process may give its files to. Fails the test with a message when there is none.
+    /// </summary>
+    public static (string Name, uint Id) SecondaryGroup
+    {
+        get
+        {
+            var names = Id("-Gn");
+            var ids = Id("-G").Select(id => uint.Parse(id, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+            for (var i = 0; i < Math.Min(names.Length, ids.Count); i++)
+            {
+                if (ids[i] != GroupId)
+                    return (names[i], ids[i]);
+            }
+
+            throw new AssertionException(
+                $"The user running the tests ({Environment.UserName}) has no secondary group, so OperatorsGroup cannot be "
+                + "tested with a group other than the primary one: add the user to one, such as 'adm'.");
+        }
+    }
+
+    // the words id prints with these options
+    private static string[] Id(string options)
+    {
+        using var id = System.Diagnostics.Process.Start(
+            new System.Diagnostics.ProcessStartInfo("id", [options]) { RedirectStandardOutput = true })!;
+        var output = id.StandardOutput.ReadToEnd();
+        id.WaitForExit();
+        return output.Split((char[])[' ', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
 
     /// <summary>The name of the primary group, from <c>/etc/group</c> (Linux only).</summary>
     public static string PrimaryGroupName

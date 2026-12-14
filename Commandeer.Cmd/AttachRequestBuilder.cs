@@ -27,9 +27,11 @@ public sealed class AttachRequestBuilder
     internal IReadOnlyList<Func<ClaimsPrincipal, bool>> Checks => _checks;
 
     /// <summary>
-    /// Adds a check the caller (<see cref="ICaller.Principal"/>) must pass before a remote line of this mapping runs; a
-    /// caller that fails it gets <c>Forbidden</c> and the attempt is audited as refused. Several calls add several checks,
-    /// all of which must pass. <c>Help()</c> and <c>Exit()</c> need none.
+    /// Adds a check the caller (<see cref="ICaller.Principal"/>) must pass before each remote line of this mapping runs:
+    /// it runs when that line arrives, for that line's request type only, never once per connection; a caller that fails
+    /// it gets <c>Forbidden</c> and the attempt is audited as refused. Several calls add several checks, all of which must
+    /// pass. <c>Help()</c> and <c>Exit()</c> need none; a remote <c>Help()</c> runs the checks of every mapped request to
+    /// list only what the caller passes.
     /// </summary>
     /// <param name="check">True when the caller may run the mapped requests; a check that throws refuses the caller.</param>
     /// <returns>This mapping, for more checks.</returns>

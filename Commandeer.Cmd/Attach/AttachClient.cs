@@ -14,6 +14,22 @@ internal static class AttachClient
     /// <summary>The message when the server closes the connection before a line's reply.</summary>
     internal const string ClosedMessage = "The running app closed the connection.";
 
+    /// <summary>
+    /// The message when an instance that is listed (its pipe is open) did not accept the connection within the connect's
+    /// five seconds: it is running but busy with other clients (design D34).
+    /// </summary>
+    /// <param name="appName">The app's name.</param>
+    /// <param name="processId">The instance's process id.</param>
+    /// <returns>The message, for stderr with exit code 70.</returns>
+    internal static string BusyMessage(string appName, int processId) =>
+        $"{appName} (pid {processId}) is running but did not accept the connection within 5 s. Try again.";
+
+    /// <summary>The message when a reply did not come within <see cref="ClientArguments.ReplyTimeout"/> (design D34).</summary>
+    /// <param name="timeout">The reply timeout that expired.</param>
+    /// <returns>The message, for stderr with exit code 70.</returns>
+    internal static string TimeoutMessage(TimeSpan timeout) =>
+        $"The running app did not reply within {(int)timeout.TotalSeconds} s.";
+
     /// <summary>Sends the lines to the running instance and returns the exit code.</summary>
     /// <param name="arguments">The client's switches, without misuse.</param>
     /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>) the instance is found by.</param>
@@ -21,8 +37,11 @@ internal static class AttachClient
     /// <param name="error">Where the client's own messages go (stderr).</param>
     /// <param name="cancellationToken">Cancels the connection and the wait for a reply.</param>
     /// <returns>
-    /// The first failing line's code (1, 2 or 70) or 0; 70 when no instance listens (or not the one <c>--pid</c> names)
-    /// or the connection closes before a reply; 64 when several instances listen and no <c>--pid</c> chooses one.
+    /// The first failing line's code (1, 2 or 70) or 0; 70 when no instance listens (or not the one <c>--pid</c> names),
+    /// the instance is busy (<see cref="BusyMessage"/>), a reply does not come within
+    /// <see cref="ClientArguments.ReplyTimeout"/> (<see cref="TimeoutMessage"/>), or the connection closes before a reply
+    /// (with <c>--continue</c> after a failed line, that line's code); 64 when several instances listen and no
+    /// <c>--pid</c> chooses one.
     /// </returns>
     public static async Task<int> RunAsync(
         ClientArguments arguments, string appName, TextWriter output, TextWriter error, CancellationToken cancellationToken = default)
@@ -46,8 +65,9 @@ internal static class AttachClient
     /// <param name="cancellationToken">Cancels the connection.</param>
     /// <returns>
     /// The open connection and the instance's process id; or no connection and the exit code: 70 when no instance
-    /// listens (or not the one <c>--pid</c> names) or its pipe is not that process's for this user, 64 when several
-    /// listen and no <c>--pid</c> chooses one.
+    /// listens (or not the one <c>--pid</c> names), its pipe is not that process's for this user, or it is listed but
+    /// did not accept within the connect's five seconds (<see cref="BusyMessage"/>), 64 when several listen and no
+    /// <c>--pid</c> chooses one.
     /// </returns>
     internal static async Task<(AttachConnection? Connection, int ProcessId, int Code)> OpenAsync(
         ClientArguments arguments, string appName, TextWriter error, CancellationToken cancellationToken)
@@ -83,6 +103,11 @@ internal static class AttachClient
             // a pipe by the app's name that its process does not hold for this user: not one line goes to it (R8)
             return (null, processId, await FailAsync(error, untrusted.Message, ExitCodes.Unexpected));
         }
+        catch (TimeoutException) when (AttachEndpoint.Exists(appName, processId))
+        {
+            // its pipe is still listed, so the instance runs: every server instance of the pipe was taken (D34)
+            return (null, processId, await FailAsync(error, BusyMessage(appName, processId), ExitCodes.Unexpected));
+        }
         catch (Exception ex) when (IsNotListening(ex))
         {
             return (null, processId, await FailAsync(error, notListening, ExitCodes.Unexpected));
@@ -116,14 +141,33 @@ internal static class AttachClient
 
         foreach (var line in arguments.Items.SelectMany(item => item.Lines()))
         {
-            var reply = await connection.SendAsync(line, cancellationToken);
+            // the reply timeout is a token of its own: only its expiry is the timeout, the caller's cancellation throws
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            wait.CancelAfter(arguments.ReplyTimeout);
+
+            string? reply;
+            try
+            {
+                reply = await connection.SendAsync(line, wait.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return await FailAsync(error, TimeoutMessage(arguments.ReplyTimeout), ExitCodes.Unexpected);
+            }
 
             if (reply is null)
             {
                 // the server answers a remote Exit() by closing the connection without a reply (D31)
                 if (IsExit(line))
                     break;
-                return await FailAsync(error, ClosedMessage, ExitCodes.Unexpected);
+
+                // a cancelled pipe read can end as a closed stream rather than throw
+                if (wait.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                    return await FailAsync(error, TimeoutMessage(arguments.ReplyTimeout), ExitCodes.Unexpected);
+
+                // with --continue after a failed line, that line's code stays the run's (D27, D34)
+                await FailAsync(error, ClosedMessage, ExitCodes.Unexpected);
+                return code != ExitCodes.Success ? code : ExitCodes.Unexpected;
             }
 
             await output.WriteLineAsync(reply);

@@ -25,29 +25,41 @@ internal enum LineReadStatus
 /// <summary>One read of <see cref="AttachLineReader"/>.</summary>
 /// <param name="Status">How it ended.</param>
 /// <param name="Text">The line without its newline, or what arrived of it; empty for <see cref="LineReadStatus.End"/> and <see cref="LineReadStatus.Idle"/>.</param>
-/// <param name="Started">The <see cref="Stopwatch"/> timestamp of the line's first byte.</param>
+/// <param name="Started">
+/// The <see cref="Stopwatch"/> timestamp of the line's first byte, or of when the reader read on for a line whose first
+/// bytes came with the line before it.
+/// </param>
 internal readonly record struct LineRead(LineReadStatus Status, string Text, long Started);
 
 /// <summary>
-/// Reads the requests of one attach connection, one line each, within the pipe's limits (design D31,
-/// <see cref="AttachOptions"/>): never more than <c>maxLength + 1</c> bytes are buffered, a line must end within the line
-/// timeout of its first byte, and the next line must start within the idle timeout.
+/// Reads the requests of one attach connection, one line each, within the pipe's limits (design D31, D34,
+/// <see cref="AttachOptions"/>): never more than <c>maxLength + 1</c> bytes are buffered, in a buffer that starts small
+/// and doubles only as bytes arrive, a line must end within the line timeout of its first byte, and the next line must
+/// start within the idle timeout. A request that arrives behind another in the same read (pipelined) is timed from when
+/// the reader reads on for it, not from its first byte: the server cannot know when bytes that waited in the system's
+/// pipe buffer while a line ran arrived there.
 /// </summary>
 internal sealed class AttachLineReader
 {
+    /// <summary>The first buffer's length at most, so a short request never costs more than this.</summary>
+    private const int InitialBufferLength = 4096;
+
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
     private readonly Stream _stream;
     private readonly int _maxLength;
     private readonly TimeSpan _lineTimeout;
     private readonly TimeSpan _idleTimeout;
-    private readonly byte[] _buffer;
+
+    private byte[] _buffer;
     private int _start;
     private int _end;
 
     /// <summary>Creates the reader of a connection.</summary>
     /// <param name="stream">The connection.</param>
-    /// <param name="maxLength">The longest line, in bytes without its newline.</param>
+    /// <param name="maxLength">
+    /// The longest line, in bytes without its newline; 1 to 16 MiB (<see cref="AttachSetup.MaxLineLengthLimit"/>).
+    /// </param>
     /// <param name="lineTimeout">How long a line may take from its first byte to its newline.</param>
     /// <param name="idleTimeout">How long the connection may wait for a line's first byte.</param>
     public AttachLineReader(Stream stream, int maxLength, TimeSpan lineTimeout, TimeSpan idleTimeout)
@@ -56,8 +68,11 @@ internal sealed class AttachLineReader
         _maxLength = maxLength;
         _lineTimeout = lineTimeout;
         _idleTimeout = idleTimeout;
-        _buffer = new byte[maxLength + 1];
+        _buffer = new byte[Math.Min(maxLength + 1, InitialBufferLength)];
     }
+
+    /// <summary>How many bytes the reader's buffer holds now, for the tests of its growth.</summary>
+    internal int BufferLength => _buffer.Length;
 
     /// <summary>Reads the next line.</summary>
     /// <param name="cancellationToken">Stops the read (the server stops).</param>
@@ -92,6 +107,7 @@ internal sealed class AttachLineReader
                 return new LineRead(LineReadStatus.TooLong, Decode(_start, _maxLength), started!.Value);
 
             Compact();
+            Grow();
 
             var remaining = started is { } since
                 ? _lineTimeout - Stopwatch.GetElapsedTime(since)
@@ -146,6 +162,18 @@ internal sealed class AttachLineReader
         Buffer.BlockCopy(_buffer, _start, _buffer, 0, _end - _start);
         _end -= _start;
         _start = 0;
+    }
+
+    /// <summary>
+    /// Doubles a full buffer that holds no newline, up to <c>maxLength + 1</c> bytes, so the next read has room.
+    /// A buffer with room left, or one already at its largest, stays as it is.
+    /// </summary>
+    private void Grow()
+    {
+        if (_end < _buffer.Length || _buffer.Length > _maxLength)
+            return;
+
+        Array.Resize(ref _buffer, (int)Math.Min((long)_buffer.Length * 2, _maxLength + 1L));
     }
 
     private string Decode(int index, int count) => Utf8.GetString(_buffer, index, count);

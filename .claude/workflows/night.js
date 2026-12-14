@@ -24,6 +24,7 @@ const CTL_RESULT = {
   properties: {
     ok: { type: 'boolean' }, message: { type: 'string' }, branch: { type: 'string' }, sha: { type: 'string' },
     parked: { type: 'string' }, green: { type: 'boolean' }, warnings: { type: 'number' }, summary: { type: 'string' },
+    style: { type: 'boolean' }, linux: { type: 'string' },
   },
   required: ['ok'],
 }
@@ -32,6 +33,7 @@ const NEXT = {
   properties: {
     action: { type: 'string', enum: ['new', 'continue', 'none', 'blocked'] },
     slice: { type: 'string' }, milestone: { type: 'string' }, reason: { type: 'string' },
+    addedOvernight: { type: 'boolean', description: 'true when the slice has no row in the plan as it was when the run started' },
   },
   required: ['action', 'reason'],
 }
@@ -61,7 +63,7 @@ const ctl = (verb, label, phase) => agent(
 phase('Start')
 const start = await ctl(`start${BRANCH ? ` -Branch ${BRANCH}` : ''}`, 'start', 'Start')
 if (!start || !start.ok) return { stopped: 'start failed', message: start && start.message }
-log(`Night run on ${start.branch}: ${MILESTONE ? `milestone ${MILESTONE}, ` : ''}up to ${MAX_SLICES} slices, ${MAX_TRIES} tries each.`)
+log(`Night run on ${start.branch} at ${start.sha}: ${MILESTONE ? `milestone ${MILESTONE}, ` : ''}up to ${MAX_SLICES} slices, ${MAX_TRIES} tries each.`)
 
 const done = []
 let stopped = `reached ${MAX_SLICES} slices`
@@ -81,7 +83,9 @@ dependencies, section 7 checklist) and list docs/slices/.
 - A slice folder other than archive is open: that slice, action "continue".
 - Otherwise the first slice, taking the milestones in order (skip M11 optional slices), not ticked in
   section 7 and with every dependency ticked: action "new".
-- Nothing eligible: action "none". .claude/night/BLOCKED.md exists: action "blocked".` +
+- Nothing eligible: action "none". .claude/night/BLOCKED.md exists: action "blocked".
+- For the slice you pick, set addedOvernight: run \`git show ${start.sha}:docs/commandeer-implementation-plan.md\`
+  (the plan when this run started) and answer true when it has no row for the slice, false otherwise.` +
     (MILESTONE ? `\nOnly slices of milestone ${MILESTONE} (its "Slices, in order" cell in section 4), in that order. When every one of them is ticked: action "none", reason "${MILESTONE} done". A slice of ${MILESTONE} whose dependency outside ${MILESTONE} is not ticked: action "blocked".` : ''),
     { schema: NEXT, label: `plan ${n}`, phase: 'Slices', effort: 'low' })
   if (!next || next.action === 'none' || next.action === 'blocked') {
@@ -89,7 +93,8 @@ dependencies, section 7 checklist) and list docs/slices/.
     break
   }
   const id = next.slice
-  log(`Slice ${n}: ${next.action} ${id} (${next.milestone}) - ${next.reason}`)
+  const added = !!next.addedOvernight
+  log(`Slice ${n}: ${next.action} ${id} (${next.milestone})${added ? ' [added overnight]' : ''} - ${next.reason}`)
 
   if (next.action === 'new') {
     const shaped = await agent(
@@ -108,9 +113,10 @@ dependencies, section 7 checklist) and list docs/slices/.
       { schema: STEP, label: `implement ${id} #${t}`, phase: 'Slices' })
     if (!built || built.blocked) break
 
-    const gate = await ctl('gate', `gate ${id} #${t}`, 'Slices')
+    // The runner's gate also runs the Linux tests in WSL when an account is set up there (nightctl.ps1, Linux).
+    const gate = await ctl('gate -Linux', `gate ${id} #${t}`, 'Slices')
     if (!gate || !gate.green) {
-      feedback = `The runner's gate failed (dotnet build must have 0 warnings, dotnet test must pass):\n${gate ? gate.summary : 'no result'}\nFull output: .claude/night/gate.txt`
+      feedback = `The runner's gate failed (dotnet build must have 0 warnings, dotnet test must pass on Windows and in WSL's Linux, and scripts/night/style.ps1 must find nothing in the added lines):\n${gate ? gate.summary : 'no result'}\nFull output: .claude/night/gate.txt`
       log(`${id} #${t}: gate red`)
       continue
     }
@@ -144,13 +150,13 @@ pass is false only for findings that must be fixed before the slice closes; put 
     { schema: STEP, label: `slice-close ${id}`, phase: 'Slices' })
   if (!closed || closed.blocked) { await park(id, 'blocked in slice-close'); break }
 
-  const gate = await ctl('gate', `gate ${id} after close`, 'Slices')
+  const gate = await ctl('gate -Linux', `gate ${id} after close`, 'Slices')
   if (!gate || !gate.green) { await park(id, 'red after slice-close'); break }
   const commit = await ctl(`commit -Slice ${id}`, `commit ${id}`, 'Slices')
   if (!commit || !commit.ok) { await park(id, `commit failed: ${commit && commit.message}`); break }
 
-  done.push({ slice: id, milestone: next.milestone, sha: commit.sha, tries, openManualChecks: closed.openManualChecks || [], notes })
-  log(`${id} done as ${commit.sha}`)
+  done.push({ slice: id, milestone: next.milestone, addedOvernight: added, sha: commit.sha, tries, linux: gate.linux || 'not run', openManualChecks: closed.openManualChecks || [], notes })
+  log(`${id} done as ${commit.sha}${added ? ' (added overnight: the owner reviews the decision that filed it)' : ''}`)
 }
 
 phase('Finish')

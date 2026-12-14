@@ -54,6 +54,9 @@ Every connection's caller is read from the pipe itself; nothing is typed and not
 | Windows | the client's `WindowsIdentity`: a `WindowsPrincipal` named `DOMAIN\user`, whose groups are its roles (`IsInRole(@"CONTOSO\ops")`) |
 | Linux | the socket peer's uid (`SO_PEERCRED`): a `ClaimsPrincipal` named after the user, the uid as `ClaimTypes.NameIdentifier`, and one `ClaimTypes.Role` claim per group name (`IsInRole("ops")`) |
 
+Only Windows and Linux are targets. On other systems, such as macOS, every caller is anonymous (so every line is
+refused) and the `-r` client trusts no socket (exit 70, "nothing was sent").
+
 * **Anonymous callers are refused.** A caller that cannot be identified gets `Forbidden` ("The caller could not
   be identified.", kind `result`, exit 1 in the `-r` client) for every line, `Help()` included. Nothing reaches
   the session; the connection stays open.
@@ -61,6 +64,10 @@ Every connection's caller is read from the pipe itself; nothing is typed and not
   A request covered by several mappings (by `MapAttach<T>()` and by `MapAttachAll()`) must pass every check of
   each. A caller that fails one gets `Forbidden` ("Reindex is not allowed for CONTOSO\bob."), and nothing reaches
   the session. A check that throws refuses. `Require(null)` throws `ArgumentNullException`.
+* **Checks run for each line**, when it arrives, and only the checks of that line's request type: a check that
+  changes its mind (a role removed, a time window closed) refuses the connection's next line, and a connection
+  that sends only `Note(...)` never runs the checks of other requests. `Help()` and an unknown command's "did
+  you mean" run the checks of every mapped request at that line, to list or suggest only what the caller passes.
 * **`AttachChecks.SameUser`** admits only the app's own account (its SID on Windows, its uid on Linux):
   `app.MapAttachAll().Require(AttachChecks.SameUser)`, as the booking sample does.
 * **`Help()`** lists only what this caller may run, then `Help` and `Exit`. A mapped command the caller may not
@@ -96,6 +103,11 @@ checked: map with a check that admits them, such as `Require(c => c.IsInRole(@"C
 system does not know stops the app when it is built (`InvalidOperationException` naming
 `AttachOptions.OperatorsGroup`), before any `OnStart` action.
 
+The Linux socket folder is shared by all of your apps. An app creates it 0700 (0750 with an operators group); when
+it exists already, an app with an operators group gives it that group and widens it to 0750, and an app without one
+leaves its mode alone, so starting a second app never locks operators out of the first app's socket. Two apps with
+different operators groups share that folder, which keeps the group of the last one started with one.
+
 What the group gets is the right to open the pipe, not a client: **the `-r` client talks only to a pipe that
 your own account owns** (the check that keeps another user's pipe from receiving your lines, see
 [Security](security.md)). A member of the group who runs `app -r ...` against an app under another account is
@@ -111,19 +123,21 @@ a folder the group can traverse.
 
 | `AttachOptions` | Default | When it is broken |
 |---|---|---|
-| `MaxLineLength` | 64 KiB (65536 bytes, without the newline) | `parseError`, code `Validation`, "The request is longer than 65536 bytes."; the connection closes (`-r` exits 2). The server never reads more than that. |
-| `LineTimeout` | 10 s, from a request's first byte until its line starts running | the connection closes without a reply (`-r`: "The running app closed the connection.", exit 70). It covers a client that stops in the middle of a request and a line that waits too long behind a slow typed command or a blocked UI thread; a line that runs is never cut off. |
+| `MaxLineLength` | 64 KiB (65536 bytes, without the newline); 1 byte to 16 MiB | `parseError`, code `Validation`, "The request is longer than 65536 bytes."; the connection closes (`-r` exits 2). The server never reads more than that, and a connection's buffer grows only as bytes arrive. |
+| `LineTimeout` | 10 s, from a request's first byte until its line starts running | the connection closes without a reply (`-r`: "The running app closed the connection.", exit 70). It covers a client that stops in the middle of a request and a line that waits too long behind a slow typed command, a blocked UI thread or a line still running in an embedded session (a form's async handler); a line that runs is never cut off. A request sent behind another without waiting for its reply is timed from when the server reads on for it. |
 | `IdleTimeout` | 10 min without a request | the connection closes quietly; the `-r` prompt reconnects on the next line |
 
 Set them in code only, like the name: `app.EnableAttach(o => o.LineTimeout = TimeSpan.FromSeconds(30))`. A
-value that is not positive stops the app when it is built.
+timeout that is not positive stops the app when it is built (`InvalidOperationException`), and so does a
+`MaxLineLength` outside 1 byte to 16 MiB (`ArgumentOutOfRangeException` naming `AttachOptions.MaxLineLength`),
+before any `OnStart` action.
 
 ## Its name
 
 | | Where |
 |---|---|
 | Windows | the named pipe `commandeer.<app>.<pid>`, owned by your account, which admits only that account (and the operators group, if set) and denies network logons |
-| Linux | the socket `$XDG_RUNTIME_DIR/commandeer/<app>.<pid>.sock` (or `/tmp/commandeer-<uid>/` without that variable), in a folder only you can open (0700), the socket itself 0600; 0750 and 0660 with an operators group |
+| Linux | the socket `$XDG_RUNTIME_DIR/commandeer/<app>.<pid>.sock` (or `/tmp/commandeer-<uid>/` without that variable), in a folder only you can open (0700), the socket itself 0600; 0750 and 0660 with an operators group. A folder that exists already is never tightened. |
 
 `<app>` is the entry assembly's name unless you give another, and `<pid>` the app's process id:
 
@@ -154,9 +168,12 @@ line. A leading UTF-8 byte order mark on the connection's first request, as Wind
   prompt after that line.
 * **One at a time.** Remote lines and the ones typed at the prompt or in a form take turns, as in
   [Hosting the session in your own app](embedding.md). A remote line that arrives while a typed command still
-  runs waits for it, up to `LineTimeout` ([Limits](#limits)); then it is dropped without running.
+  runs waits for it, up to `LineTimeout` ([Limits](#limits)); then it is dropped without running. That holds in
+  a session hosted in your own app too, behind a line your code is still running.
 * **As its caller.** The line runs only when its caller may run it ([Who may run what](#who-may-run-what)), and
-  its handlers get that caller through `ICaller`.
+  its handlers get that caller through `ICaller`. The caller flows with the line's async context: a task or
+  timer a handler starts keeps seeing it after the line ended (on Windows its identity is released when the
+  connection closes, and not before a line still running on it ends, also when the app stops).
 * **On your UI thread.** A line from the pipe runs on the `SynchronizationContext` that was current when the
   session was built: built from a form's `Load`, your outputs run on its UI thread as for a line typed there.
 * **Not mapped.** A line naming anything else gets exactly the parse error of an unknown command
@@ -194,7 +211,7 @@ connection that sends nothing (closed when idle) writes no event.
 | `Outcome` | When |
 |---|---|
 | `Succeeded` | the line ran and succeeded (a remote `Exit()` too, with request type `ExitCommand`) |
-| `Failed` | it ran and failed (a failed result, a parse error of a mapped command), or the session closed while it ran |
+| `Failed` | it ran and failed (a failed result, a parse error of a mapped command), or the session closed or the server stopped while it ran |
 | `Unmapped` | it named nothing that is mapped |
 | `Anonymous` | the caller could not be identified |
 | `Refused` | a caller failing a check (with its request type), not a request, a `token` field, an empty line, or the session closed while the line waited |
@@ -226,6 +243,7 @@ app -r "ListOrders(C42)"                          # one line
 app -r "Reload()" -r "ListOrders(C42)"            # in order, on one connection
 app -r --script checks.cmdr --continue            # a script, every line
 app -r "ListOrders(C42)" --pid 4711               # one of several instances
+app -r "Rebuild()" --timeout 300                  # wait up to 5 minutes for each reply (0: no limit)
 app -r                                            # a prompt in this window (below)
 ```
 
@@ -234,7 +252,12 @@ app -r                                            # a prompt in this window (bel
   The client's own messages go to stderr.
 * **Lines and scripts** follow the rules of `-p` ([Runs and scripts](runs-and-scripts.md)): they stop at the
   first failure unless `--continue` is given, blank lines and `#` lines in a script are skipped, and `Exit()`
-  ends the run without a failure (the running app keeps running).
+  ends the run without a failure (the running app keeps running). A script is read whole before the first line
+  is sent.
+* **`--timeout <seconds>`** bounds the wait for each reply: 60 s by default, `0` for no limit (a value above
+  4294967, about 49.7 days, also means no limit). When a reply does not come in time the client writes
+  `The running app did not reply within <n> s.` on stderr, closes the connection and exits 70. The running app's
+  line goes on (cancelling the handler comes later).
 * **Exit codes** are those of `-p`, read from each reply: 0, 1 (failed result), 2 (parse error, an unmapped
   command included), 70 (unexpected). And:
 
@@ -242,26 +265,31 @@ app -r                                            # a prompt in this window (bel
 |---|---|
 | 70 | `No running <app> accepts -r. Start it with attach enabled, or use -p to run the line in a new process.` |
 | 64 | `<n> instances of <app> are running (pids: …). Choose one with --pid.` Nothing is sent. |
+| 64 | `Cannot read script file <path>: <reason>.` (the file exists but cannot be read) Nothing is sent. |
 | 70 | `No <app> with pid <pid> accepts -r.` |
-| 70 | `The running app closed the connection.` (before a line's reply) |
+| 70 | `<app> (pid <pid>) is running but did not accept the connection within 5 s. Try again.` (Windows: its pipe is listed, but busy with other clients; on Linux a busy socket is not told apart) |
+| 70 | `The running app closed the connection.` (before a line's reply; with `--continue` after a failed line, the run keeps that line's code) |
+| 70 | `The running app did not reply within <n> s.` (`--timeout`) |
 | 70 | `The attach pipe of <app> (pid <pid>) is not owned by that process; nothing was sent.` |
-| 64 | misused switches, nothing connected: a bare `-r` next to `-r "line"` or another `-r`, `--continue` with `-r` alone, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number |
+| 64 | misused switches, nothing connected: one of Commandeer's switches written with `=` (`--timeout=5` gives `--timeout takes its value after a space: write '--timeout 5', not '--timeout=5'.`, `--continue=1` gives `--continue takes no value.`), a bare `-r` next to `-r "line"` or another `-r`, `--continue` with `-r` alone, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number, `--timeout` without a whole number of seconds (0 or more) |
 
 An empty line (`-r ""`) is sent, and the running app refuses it as a parse error (2).
 
-The switches are read left to right and the first misuse is reported, so `-p "X()" -r "Y()" --output xml` names
-`-p` with `-r`. Only your own instances count: on Linux a socket file left by a process that is gone does not, and on
-Windows, where pipe names are seen machine-wide, neither does another user's instance on the same host (its pipe
-refuses you, so `--pid` naming it gives the 70 message). Before it sends anything, the client checks that the pipe
-belongs to the instance it chose: on Windows that the pipe's server process is that pid and the pipe is owned by
-your account, on Linux that the socket's peer is that pid and runs as you. Another user could otherwise create a
-pipe by your app's name and an ACL open to everyone, and read your lines; then nothing is sent and the client
-exits 70 with the message above.
+The switches are read left to right and the first misuse is reported, so `-p "X()" -r "Y()" --output xml` names `-p`
+with `-r`, and `-r -r "A()" --output xml` names the bare `-r`. Only your own instances count: on Linux a socket file
+left by a process that is gone does not, and on Windows, where pipe names are seen machine-wide, neither does another
+user's instance on the same host (its pipe refuses you, so `--pid` naming it gives the 70 message). Before it sends
+anything, the client checks that the pipe belongs to the instance it chose: on Windows that the pipe's server process
+is that pid and the pipe is owned by your account, on Linux that the socket's peer is that pid and runs as you.
+Another user could otherwise create a pipe by your app's name and an ACL open to everyone, and read your lines; then
+nothing is sent and the client exits 70 with the message above.
 
 An app without the client line exits 64 on `-r` with a message that names the line to add.
 
 **A WinExe app** (a form, no console) run from a terminal attaches to that terminal's console and prints the
-reply there. PowerShell does not wait for a WinExe app; pipe it to make it wait and set `$LASTEXITCODE`:
+reply there, but only for what it is missing: with its output and errors redirected (`> out.txt 2> err.txt`) it
+touches no console, and `-r "line"` and `-r --script` never read the console's input. PowerShell does not wait for
+a WinExe app; pipe it to make it wait and set `$LASTEXITCODE`:
 
 ```powershell
 .\WeatherDesktop.exe -r "Help()" | Out-Host; $LASTEXITCODE
@@ -291,17 +319,24 @@ orders[4711]> Exit()
   Ctrl+D on Linux) ends this client with exit code 0, whatever its lines did. The running app keeps running.
 * **The instance** is found as for `-r "line"`, before any prompt: the 70 and 64 messages above, `--pid` to choose
   one of several. `--output json` is accepted; `--continue` is misuse (64), there is no first failure to stop at.
+* **`--timeout <seconds>`** bounds the wait for each line's reply as with `-r "line"` (60 s by default, `0` for no
+  limit); the wait for your next line is not bounded. When a reply does not come in time the prompt writes
+  `The running app did not reply within <n> s.`, closes the connection and exits 70.
 * **When the running app closes the connection** while the prompt waits for a line, the next line opens a new
-  connection to the same instance without a message. When the app is gone by then, or the connection closes after
-  a line was sent, the prompt writes `The running app closed the connection.` on stderr and exits 70.
+  connection to the same instance without a message. An exit line then ends the prompt at once with exit code 0:
+  no new connection, no message, whether the app is still there or not. When the app is gone by then, or the
+  connection closes after a line was sent, the prompt writes `The running app closed the connection.` on stderr
+  and exits 70.
 
-A WinExe app reads the prompt's lines from the terminal it attached to. Run it with `| Out-Host` so PowerShell
-waits for it: `.\WeatherDesktop.exe -r | Out-Host`.
+A WinExe app reads the prompt's lines from the terminal it attached to, so the terminal must wait for it: if it
+does not, the terminal and the prompt both read the same console and take turns at your lines. PowerShell does
+not wait for a WinExe app: run it with `| Out-Host`, as in `.\WeatherDesktop.exe -r | Out-Host`. cmd.exe does not
+wait for a GUI app either: run it with `start /wait`, as in `start /wait WeatherDesktop.exe -r`.
 
 ## Not yet
 
-* The `-r` client has no reply timeout of its own: the server's `LineTimeout` bounds the wait for a line's turn,
-  but while a handler runs, `-r` waits for it (Ctrl+C ends the client; cancelling the handler comes later).
+* Cancelling the handler: when `-r` gives up (`--timeout`, Ctrl+C), the line still runs to its end in the running
+  app.
 * ASP.NET authorization policies (`RequireAuthorization("Ops")`), signed-in callers with tokens, generic-host and
   ASP.NET apps (`AddCommandeer(...).AddAttach()`) and `--watch` come later.
 

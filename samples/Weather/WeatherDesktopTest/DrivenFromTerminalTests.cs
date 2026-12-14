@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Windows.Forms;
 using Commandeer.Cmd;
 using Commandeer.Console;
 using Microsoft.Extensions.DependencyInjection;
@@ -159,6 +160,49 @@ public sealed class DrivenFromTerminalTests
     }
 
     /// <summary>
+    /// A line from the terminal runs on the thread the session was built on, the form's UI thread: here an STA thread
+    /// with a WinForms message loop and <see cref="WindowsFormsSynchronizationContext"/> current, as in the window
+    /// (slice F17, design D30).
+    /// </summary>
+    [Test]
+    public async Task Remote_line_runs_on_the_forms_ui_thread()
+    {
+        await using var ui = UiThread.Start();
+        var writtenOn = new List<int>();
+        var session = await ui.RunAsync(async () =>
+        {
+            var (app, events) = WeatherDesktopApp.Create([]);
+            app.Services.AddSingleton<TimeProvider>(Clock.At());
+            app.EnableAttach(o => o.AppName = "WeatherDesktop");
+            events.Written += _ => { lock (writtenOn) writtenOn.Add(Environment.CurrentManagedThreadId); };
+            return await app.BuildSessionAsync(WeatherDesktopApp.Requests);
+        });
+
+        try
+        {
+            var (code, replies, error) = await RunClientAsync("-r", "Forecast(Bergen, 2)", "--pid", Pid);
+
+            List<int> threads;
+            lock (writtenOn)
+                threads = [.. writtenOn];
+            Assert.Multiple(() =>
+            {
+                Assert.That(code, Is.EqualTo(0), error);
+                Assert.That(replies, Has.Count.EqualTo(1));
+                Assert.That(threads, Is.EqualTo(new[] { ui.ThreadId }), "Written ran on the UI thread, not on a pool thread");
+            });
+        }
+        finally
+        {
+            await ui.RunAsync(async () =>
+            {
+                await session.DisposeAsync();                                // on the UI thread, before the loop ends
+                return true;
+            });
+        }
+    }
+
+    /// <summary>
     /// Builds the app as the form does, on the fixed clock, with its pipe named as the client looks for it and the event
     /// output's outcomes collected in <see cref="_seen"/>.
     /// </summary>
@@ -194,4 +238,70 @@ public sealed class DrivenFromTerminalTests
             .ToList();
 
     private static string? Property(JsonDocument line, string name) => line.RootElement.GetProperty(name).GetString();
+
+    /// <summary>
+    /// A UI thread as the window has one: an STA thread with <see cref="WindowsFormsSynchronizationContext"/> current,
+    /// running <see cref="Application.Run()"/>. Disposing ends its message loop and waits for the thread.
+    /// </summary>
+    private sealed class UiThread : IAsyncDisposable
+    {
+        private readonly Thread _thread;
+        private readonly TaskCompletionSource<SynchronizationContext> _context =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private UiThread() => _thread = new Thread(Loop) { IsBackground = true, Name = "UI" };
+
+        /// <summary>The UI thread's managed thread id.</summary>
+        public int ThreadId => _thread.ManagedThreadId;
+
+        /// <summary>Starts the thread and its message loop.</summary>
+        /// <returns>The running UI thread.</returns>
+        public static UiThread Start()
+        {
+            var ui = new UiThread();
+            ui._thread.SetApartmentState(ApartmentState.STA);
+            ui._thread.Start();
+            return ui;
+        }
+
+        /// <summary>Runs <paramref name="action"/> on the UI thread, so its awaits come back there.</summary>
+        /// <typeparam name="T">The result's type.</typeparam>
+        /// <param name="action">The work, started on the UI thread.</param>
+        /// <returns>Its result, once it has finished.</returns>
+        public async Task<T> RunAsync<T>(Func<Task<T>> action)
+        {
+            var context = await _context.Task;
+            var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            context.Post(async _ =>
+            {
+                try
+                {
+                    done.SetResult(await action());
+                }
+                catch (Exception ex)
+                {
+                    done.SetException(ex);
+                }
+            }, null);
+            return await done.Task.WaitAsync(ClientProcess.Timeout);
+        }
+
+        /// <summary>Ends the message loop (<see cref="Application.ExitThread"/>, posted to it) and waits for the thread.</summary>
+        /// <returns>A task that completes once the thread has ended.</returns>
+        public async ValueTask DisposeAsync()
+        {
+            var context = await _context.Task;
+            context.Post(_ => Application.ExitThread(), null);
+            await Task.Run(() => _thread.Join(ClientProcess.Timeout));
+        }
+
+        // the thread's body: the WinForms context first, then the loop until ExitThread
+        private void Loop()
+        {
+            var context = new WindowsFormsSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            _context.SetResult(context);
+            Application.Run();
+        }
+    }
 }

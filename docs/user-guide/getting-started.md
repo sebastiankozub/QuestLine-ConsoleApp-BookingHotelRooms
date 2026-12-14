@@ -96,8 +96,9 @@ return await app.RunOrProcessAsync();                          // the prompt, or
 `RunOrProcessAsync()` (project `Commandeer.Cmd`) runs the prompt, or with `-p "line"` the given lines and
 exits with a code ([Runs and scripts](runs-and-scripts.md)). An app that only ever has the prompt can call
 `await app.RunAsync();` from `Commandeer.Console` instead. Both scan the app's entry assembly for requests,
-handlers and validators (pass assemblies to scan others), check that every command has exactly one handler,
-and then run the prompt loop. The loop ends when the user types `Exit()` or input ends.
+handlers and validators (pass assemblies to scan others) and check that every command has exactly one handler.
+Then `RunAsync`, and `RunOrProcessAsync` without `-p`, run the prompt loop, which ends when the user types
+`Exit()` or input ends; a `-p` run runs its lines without a prompt and exits.
 
 ```
 > ListOrders(C42)

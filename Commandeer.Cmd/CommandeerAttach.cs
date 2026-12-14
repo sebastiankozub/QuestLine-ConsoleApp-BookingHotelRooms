@@ -18,13 +18,15 @@ public static class CommandeerAttach
 {
     /// <summary>
     /// Runs the client when <paramref name="args"/> holds <c>-r</c> (<c>--running</c>): <c>-r "line"</c> (repeated, in
-    /// order, on one connection) or <c>-r --script file</c>, with <c>--continue</c> to send every line, or <c>-r</c> alone
-    /// for a prompt <c>&lt;app&gt;[&lt;pid&gt;]&gt; </c> that sends each line typed until <c>Exit()</c> or the end of input;
-    /// <c>--pid &lt;pid&gt;</c> chooses an instance when several run. Each reply, one line of the JSON standard, goes to
-    /// <see cref="System.Console.Out"/>; the client's own messages go to <see cref="System.Console.Error"/>; the prompt
-    /// reads <see cref="System.Console.In"/>. On Windows a process without a console (a WinExe app run from a terminal)
-    /// attaches to its parent's console first, so the reply appears there and the prompt reads its input there. Nothing of
-    /// the app is built: no <see cref="Commandeer.Console.CommandeerApp"/>, no services.
+    /// order, on one connection) or <c>-r --script file</c>, with <c>--continue</c> to send every line, or <c>-r</c>
+    /// alone for a prompt <c>&lt;app&gt;[&lt;pid&gt;]&gt; </c> that sends each line typed until <c>Exit()</c> or the end
+    /// of input; <c>--pid &lt;pid&gt;</c> chooses an instance when several run, and <c>--timeout &lt;seconds&gt;</c>
+    /// bounds the wait for each reply (60 s by default, <c>0</c> for no limit). A script is read whole before anything is
+    /// sent. Each reply, one line of the JSON standard, goes to <see cref="System.Console.Out"/>; the client's own
+    /// messages go to <see cref="System.Console.Error"/>; the prompt reads <see cref="System.Console.In"/>. On Windows a
+    /// process without a console (a WinExe app run from a terminal) attaches to its parent's console first for what it
+    /// is missing, so the reply appears there and the prompt (only the prompt) reads its input there. Nothing of the app
+    /// is built: no <see cref="Commandeer.Console.CommandeerApp"/>, no services.
     /// </summary>
     /// <param name="args">The process's command-line arguments, as <c>Main</c> got them.</param>
     /// <param name="configure">
@@ -34,8 +36,11 @@ public static class CommandeerAttach
     /// <returns>
     /// True when the client ran (<c>Main</c> returns at once): <see cref="Environment.ExitCode"/> is set to A3's code,
     /// 0, 1, 2 or 70 from the replies (0 when the prompt ends, whatever its lines did), 70 when no instance accepts
-    /// <c>-r</c> or the connection closes, 64 when the switches are misused or several instances run without <c>--pid</c>; a <c>Main</c> that returns an <c>int</c>
-    /// returns <see cref="Environment.ExitCode"/> then. False, with nothing done, without <c>-r</c>.
+    /// <c>-r</c>, the instance is busy (it did not accept within 5 s), a reply does not come within <c>--timeout</c> or
+    /// the connection closes (with <c>--continue</c> after a failed line, that line's code), 64 when the switches are
+    /// misused (a script that cannot be read included) or several instances run without <c>--pid</c>; a <c>Main</c>
+    /// that returns an <c>int</c> returns <see cref="Environment.ExitCode"/> then. False, with nothing done, without
+    /// <c>-r</c>.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
     public static async Task<bool> TryRunClientAsync(string[] args, Action<AttachOptions>? configure = null)
@@ -45,9 +50,10 @@ public static class CommandeerAttach
         if (!ClientArguments.IsRequested(args))
             return false;
 
-        var (input, output, error) = ParentConsole.Streams();
-        var code = await RunClientAsync(args, configure, input, output, error);
-        Environment.ExitCode = code!.Value;
+        // only the prompt reads input, so only the prompt may attach for it (a misuse is never the prompt)
+        var arguments = ClientArguments.Parse(args);
+        var (input, output, error) = ParentConsole.Streams(arguments.IsPrompt);
+        Environment.ExitCode = await RunClientAsync(arguments, configure, input, output, error);
         return true;
     }
 
@@ -78,7 +84,25 @@ public static class CommandeerAttach
         if (!ClientArguments.IsRequested(args))
             return null;
 
-        var arguments = ClientArguments.Parse(args);
+        return await RunClientAsync(ClientArguments.Parse(args), configure, input, output, error, cancellationToken);
+    }
+
+    /// <summary>
+    /// Runs the client with switches <see cref="ClientArguments.Parse"/> has read, so <see cref="TryRunClientAsync"/>
+    /// reads them once and chooses the console streams (<see cref="ParentConsole.Streams"/>) by
+    /// <see cref="ClientArguments.IsPrompt"/> first. Misused switches give 64 before anything is connected.
+    /// </summary>
+    /// <param name="arguments">The client's switches, possibly with their <see cref="ClientArguments.Misuse"/>.</param>
+    /// <param name="configure">Changes the <see cref="AttachOptions"/>; none when null.</param>
+    /// <param name="input">Where the prompt reads its lines; not read for <c>-r "line"</c> or <c>-r --script</c>.</param>
+    /// <param name="output">Where each reply line goes.</param>
+    /// <param name="error">Where the client's messages go.</param>
+    /// <param name="cancellationToken">Cancels the connection, the read of input and the wait for a reply.</param>
+    /// <returns>The exit code.</returns>
+    private static async Task<int> RunClientAsync(
+        ClientArguments arguments, Action<AttachOptions>? configure, TextReader input, TextWriter output, TextWriter error,
+        CancellationToken cancellationToken = default)
+    {
         if (arguments.Misuse is not null)
         {
             await error.WriteLineAsync(arguments.Misuse);

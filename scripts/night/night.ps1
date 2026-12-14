@@ -122,10 +122,10 @@ Write only this JSON to .claude/night/next.json:
             Invoke-Agent "implement $id #$try" '/slice-implement all'
             if (Test-Blocked) { break }
 
-            $gate = Invoke-Ctl @('gate')
+            $gate = Invoke-Ctl @('gate', '-Linux')
             if (-not $gate.green) {
                 Write-Log "  gate RED (warnings $($gate.warnings))"
-                "STATUS: FAIL`nThe runner's gate failed: dotnet build must have 0 warnings and dotnet test must pass.`n$($gate.summary)`nFull output: .claude/night/gate.txt" |
+                "STATUS: FAIL`nThe runner's gate failed: dotnet build must have 0 warnings, dotnet test must pass on Windows and in WSL's Linux, and scripts/night/style.ps1 must find nothing in the added lines.`n$($gate.summary)`nFull output: .claude/night/gate.txt" |
                     Set-Content -Path $review -Encoding utf8
                 continue
             }
@@ -158,14 +158,16 @@ finding that must be fixed (file:line, what is wrong, what to do). Nits that don
         Invoke-Agent "slice-close $id" '/slice-close'
         if (Test-Blocked) { Stop-Slice $id 'blocked in slice-close'; $stopReason = 'blocked'; break }
         if (Test-Path $folder) { Stop-Slice $id 'slice-close did not archive the slice'; $stopReason = 'slice-close failed'; break }
-        $gate = Invoke-Ctl @('gate')
+        $gate = Invoke-Ctl @('gate', '-Linux')
         if (-not $gate.green) { Stop-Slice $id 'red after slice-close'; $stopReason = 'red after close'; break }
 
         $commit = Invoke-Ctl @('commit', '-Slice', $id)
         if (-not $commit.ok) { Stop-Slice $id $commit.message; $stopReason = 'commit failed'; break }
         $archived = Get-ChildItem docs/slices/archive -Directory | Where-Object Name -like "*-$id" | Select-Object -Last 1
         $open = if ($archived) { Select-String -Path (Join-Path $archived.FullName 'slice.md') -Pattern 'Open manual check|Decided overnight' | ForEach-Object { "  - $($_.Line.Trim())" } }
-        "- **$id** ($($pick.milestone)): $($commit.sha), $try tries" | Add-Content -Path $report -Encoding utf8
+        $wasPlanned = (git show "$($start.sha):docs/commandeer-implementation-plan.md" 2>$null) -match "^\| $([regex]::Escape($id)) "
+        $addedNote = if ($wasPlanned) { '' } else { ' **added overnight**: review the decision that filed it' }
+        "- **$id** ($($pick.milestone)): $($commit.sha), $try tries, linux $($gate.linux)$addedNote" | Add-Content -Path $report -Encoding utf8
         if ($open) { $open | Add-Content -Path $report -Encoding utf8 }
         $notes = ($ownerNotes -split "Notes for the owner:?", 2)[1]
         if ($notes -and $notes.Trim()) { "  - review notes:$($notes.TrimEnd())" | Add-Content -Path $report -Encoding utf8 }

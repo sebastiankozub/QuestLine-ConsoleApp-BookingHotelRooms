@@ -11,9 +11,8 @@ those a handler (or a factory registration in the `Run` helper).
 
 ## A running sample locks the build
 
-A `ConsoleBookingApp` left open (often in a terminal tab) locks `ConsoleBookingApp/bin`, and the build
-retries for a while, then fails with MSB3026/MSB3027. Close the app first. If it cannot be closed, build
-and test with `--artifacts-path <scratch folder>` and run the exe from there.
+A `ConsoleBookingApp` left open locks its `bin`, and the build fails with MSB3026/MSB3027. Close it, or build
+and test with `--artifacts-path <scratch folder>`.
 
 ## Read the layer below before adding a guard
 
@@ -25,21 +24,18 @@ the callee already catches and how it builds the message. Filter cancellation on
 
 ## Python edits on Windows: always pass `encoding='utf-8'`
 
-Python here reads and writes cp1252 by default. A doc with `│` or `▼` then fails on write, and `open(p, 'w')`
-has already emptied the file (H2a lost `docs/user-guide/README.md` that way; `git checkout` restored it).
-Pass `encoding='utf-8'` (or set `PYTHONUTF8=1`) and write only after every replacement succeeded. Keep the
-file's line endings (`sed -i` in Git Bash writes LF too): convert the replacement text to `\r\n` when the file has them.
+Python here defaults to cp1252: a doc with `│` fails on write after `open(p, 'w')` has emptied it (H2a lost a
+page that way). Pass `encoding='utf-8'`, write only after every replacement succeeded, and keep the file's
+line endings (`newline=''`, replacement text in `\r\n` when the file has them; `sed -i` writes LF).
 
 ## `dotnet sln add` into a solution folder fails for the second project
 
-The second project into the same folder is refused ("already contains a project …"). Add it with
-`--in-root`, move it with a `NestedProjects` line and check with `dotnet sln list`.
+Add it with `--in-root`, then move it with a `NestedProjects` line; check with `dotnet sln list`.
 
 ## Unicode escapes in edits: check the bytes
 
-In F8 the edit tool wrote the text `\uFFFD` as the character itself, in a raw C# string (the test failed
-on length) and in an XML doc. Test output on the console then looked right, which hid it. When an escape
-must stay text, write it with a script and check with `git grep -n $'\xef\xbf\xbd'`.
+In F8 the edit tool wrote `\uFFFD` as the character itself, and console output hid it. When an escape must
+stay text, write it with a script and check with `git grep -n $'\xef\xbf\xbd'`.
 
 ## Screenshots wash out pale chart colours
 
@@ -52,3 +48,16 @@ a correct chart looked broken. Before changing plot code, capture the window wit
 In R8 `RunAsClient` (`ImpersonateNamedPipeClient`) failed on a fresh connection: the server must read
 from the pipe first, so the caller is read with the first request. A Windows pipe has no buffer, so a client
 writing a long request blocks while the server writes its refusal: start reading the reply before writing.
+
+## Pipe names are machine-wide: tests that connect pass `--pid`
+
+An app with attach on and no `AppName` listens as `testhost` in a test, like every other test host on the
+machine, and overlapping runs (night gates) can each have one. F13's flaky default-name test gave 64 ("2
+instances") when reproduced; the R3 gate's 70 was not seen again and is only most likely the same collision.
+A test that connects by a shared name passes `--pid` of its own process.
+
+## .NET deletes a Unix socket's file on dispose
+
+On Linux, disposing the `Socket` that bound a path removes the file, so "bind, then close" never makes a stale
+socket (R2's test passed on Windows only, since it never ran on Linux). Bind under another name and move the
+file into place. Run `nightctl gate -Linux` (WSL) before trusting a `[Platform("Linux")]` test.

@@ -40,24 +40,63 @@ internal sealed class CommandSession(
     }
 
     /// <inheritdoc />
-    public async Task<SessionOutcome> ExecuteAsync(string line, CancellationToken cancellationToken = default)
+    public Task<SessionOutcome> ExecuteAsync(string line, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(line, start: null, CancellationToken.None, cancellationToken);
+
+    /// <summary>
+    /// Runs <paramref name="line"/> as <see cref="ExecuteAsync(string, CancellationToken)"/> does, for a server in front
+    /// of the session whose line may wait only so long for its turn, such as the attach pipe's (design D31, D34):
+    /// <paramref name="wait"/> bounds only the wait for the running line, and once the turn is the line's,
+    /// <paramref name="start"/> decides whether it still runs. A line it refuses lets the turn go and ends as cancelled,
+    /// without running or reaching a sink; a line that runs is never cut off by <paramref name="wait"/>.
+    /// </summary>
+    /// <param name="line">One command line.</param>
+    /// <param name="start">Called once the turn is the line's: false drops it; null always runs it.</param>
+    /// <param name="wait">Cancels the wait for the turn, for example when the line's time to start is over.</param>
+    /// <param name="cancellationToken">
+    /// Cancels the wait and the running line, as for <see cref="ExecuteAsync(string, CancellationToken)"/>.
+    /// </param>
+    /// <returns>The line's outcome.</returns>
+    /// <exception cref="OperationCanceledException">
+    /// A token was cancelled while the line waited, or <paramref name="start"/> refused it.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The session is closed.</exception>
+    internal async Task<SessionOutcome> ExecuteAsync(
+        string line, Func<bool>? start, CancellationToken wait, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(line);
         ThrowIfClosed();
 
         // a blank line sends nothing and reaches no sink: no turn to wait for, nothing to cancel
         if (string.IsNullOrWhiteSpace(line))
+        {
+            if (start is not null && !start())
+                throw new OperationCanceledException(wait);
             return new SessionOutcome(line, OutcomeKind.Blank, null, Done);
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
 
         // No ConfigureAwait(false) here either: after the wait the line and its sinks go on on the caller's context.
-        await _gate.WaitAsync(cancellationToken);
+        if (wait.CanBeCanceled)
+        {
+            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(wait, cancellationToken);
+            await _gate.WaitAsync(waiting.Token);
+        }
+        else
+        {
+            await _gate.WaitAsync(cancellationToken);
+        }
+
         SessionOutcome outcome;
         try
         {
             // a line that waited may find the session closed by the one before it
             ThrowIfClosed();
+
+            // its time to start may be over by now: it goes without running
+            if (start is not null && !start())
+                throw new OperationCanceledException(wait);
 
             outcome = await RunAsync(line, cancellationToken);
             await DeliverAsync(outcome, cancellationToken);

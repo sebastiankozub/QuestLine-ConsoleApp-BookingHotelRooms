@@ -28,15 +28,19 @@ public sealed class AttachOptions
     public string? OperatorsGroup { get; set; }
 
     /// <summary>
-    /// The longest request the pipe reads, in UTF-8 bytes without its newline; 64 KiB by default. A longer one is refused
-    /// (<c>parseError</c>, code <c>Validation</c>) and its connection closed; the server never buffers more.
+    /// The longest request the pipe reads, in UTF-8 bytes without its newline; 64 KiB by default, from 1 byte to 16 MiB
+    /// (anything else stops the app with an <see cref="ArgumentOutOfRangeException"/> when it is built). A longer one is
+    /// refused (<c>parseError</c>, code <c>Validation</c>) and its connection closed; the server never buffers more, and
+    /// a connection's buffer grows only as bytes arrive.
     /// </summary>
     public int MaxLineLength { get; set; } = 64 * 1024;
 
     /// <summary>
     /// How long a request may take from its first byte until its line starts running, 10 seconds by default: a client
     /// that stops in the middle of a request, or a line that waits too long for its turn (behind a slow typed command, a
-    /// blocked UI thread), is dropped and its connection closed. A line that runs is never cut off.
+    /// blocked UI thread, a line still running in an embedded session), is dropped and its connection closed. A line that
+    /// runs is never cut off. A request sent behind another without waiting for its reply is timed from when the server
+    /// reads on for it.
     /// </summary>
     public TimeSpan LineTimeout { get; set; } = TimeSpan.FromSeconds(10);
 

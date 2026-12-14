@@ -214,14 +214,17 @@ app --orders o.json -p --script orders.cmdr --continue                # every li
 (app --orders o.json -p "ListOrders(C42)" --output json | ConvertFrom-Json).value   # JSON in place of the app's text
 app --orders o.json -p
 echo $LASTEXITCODE        # 64: misused switches, message on stderr, nothing built
+app --orders o.json --script=orders.cmdr   # 64: "--script takes its value after a space: write '--script ...'"
 ```
 
-Scripts skip blank lines and lines starting with `#`; `Exit()` ends them. The outcomes go to the attached
-outputs without a prompt; with none attached, one JSON line per line other than `Exit()`, and no exit outcome.
-`--output json` puts those same JSON lines in place of the app's text outputs on the console (`app.Console.Output`
-or `Console.Out`), keeps its other outputs (files, `Console.Error`, custom sinks) and leaves the exit codes as they
-are. `RunMode` (`Prompt`, `Process`, `Embedded`) in the services tells `OnStart` how the app was started, so a
-banner stays out of `-p` runs. See [the user guide](../docs/user-guide/runs-and-scripts.md).
+Scripts skip blank lines and lines starting with `#`; `Exit()` ends the whole run, later `-p` items included. The
+outcomes go to the attached outputs without a prompt; with none attached, one JSON line per line other than `Exit()`,
+and no exit outcome. `--output json` puts those same JSON lines in place of the app's text outputs on the console
+(`app.Console.Output` or `Console.Out`, matched by writer), keeps its other outputs (files, `Console.Error`, custom
+sinks) and leaves the exit codes as they are. Commandeer's switches take their value after a space: one written with `=`
+(`--output=json`) is misuse (64) with a hint that shows the form to write. `RunMode` (`Prompt`, `Process`, `Embedded`)
+in the services tells `OnStart` how the app was started, so a banner stays out of `-p` runs.
+See [the user guide](../docs/user-guide/runs-and-scripts.md).
 
 ### 2.8 Attaching from another window
 
@@ -278,11 +281,17 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
 | Pipeline behaviours, logging | ❌ not started |
 | Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; built-in JSON (`JsonFormatter`, `AddJsonOutput`), the default when no output is attached |
 | Embedding | ✅ `app.BuildSessionAsync()` and `app.AddEventOutput()` for a form or service; `services.AddCommandeer(assemblies)` and `ICommandSessionFactory` in any container, the same registration `RunAsync` uses; one line at a time, outputs on the caller's context |
-| Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches (`--pid` without `-r` included); `RunMode` in the services; ✅ `-r "line"` (repeatable), `-r --script file`, `--pid` against the running app (`CommandeerAttach.TryRunClientAsync`, R2); ✅ `-r` alone, a prompt `<app>[<pid>]> ` that drives it until `Exit()` or the end of input, reconnecting quietly when the app closed an idle connection (R3) |
-| Attach pipe | ✅ `app.EnableAttach()` with `AttachOptions.AppName`, `MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()` (Cmd, R1): a named pipe with an ACL for the user on Windows, a 0600 socket on Linux, open with the prompt or an embedded session, never for `-p`; remote lines through the session on its captured context, unmapped ones refused, empty ones refused with the connection kept, a leading UTF-8 BOM skipped, a bad `AppName` stopping the app before `OnStart`, audit through `ILogger`; the `-r` client finds the instance by app name (or `--pid`) without building the app; ✅ caller identity and audit (R8): the caller read from the pipe (`WindowsPrincipal`, Linux uid and group names as roles) and given to handlers as `ICaller`, anonymous callers refused, `MapAttach*().Require(...)` and `AttachChecks.SameUser` (`Forbidden` for a failed check), `AttachOptions.OperatorsGroup` (ACL, socket group), limits of 64 KiB, 10 s per request and 10 min idle, a `token` field refused, every attempt audited with its caller, a failing listener backing off, and the `-r` client sending nothing to a pipe its instance does not hold for this user; ❌ ASP.NET policies (R9) and tokens (R10) not yet |
+| Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches (`--pid` without `-r` included); `RunMode` in the services; ✅ `-r "line"` (repeatable), `-r --script file`, `--pid` against the running app (`CommandeerAttach.TryRunClientAsync`, R2); ✅ `--timeout <seconds>` per reply (60 s by default, `0` for none), its own message for a busy instance, scripts read whole while the switches are checked (an unreadable one is 64), `--continue` keeping the first failure's code when the connection closes (F12); ✅ `-r` alone, a prompt `<app>[<pid>]> ` that drives it until `Exit()` or the end of input, reconnecting quietly when the app closed an idle connection (R3); `Exit()` after an idle close ends it with 0 at once, a WinExe app reads the console's input only for the prompt, and misused switches are named left to right (F13); ✅ a switch written with `=` (`--script=f.cmdr`) gives 64 with a hint for `-p` and `-r` (F16) |
+| Attach pipe | ✅ `app.EnableAttach()` with `AttachOptions.AppName`, `MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()` (Cmd, R1): a named pipe with an ACL for the user on Windows, a 0600 socket on Linux, open with the prompt or an embedded session, never for `-p`; remote lines through the session on its captured context, unmapped ones refused, empty ones refused with the connection kept, a leading UTF-8 BOM skipped, a bad `AppName` stopping the app before `OnStart`, audit through `ILogger`; the `-r` client finds the instance by app name (or `--pid`) without building the app; ✅ caller identity and audit (R8): the caller read from the pipe (`WindowsPrincipal`, Linux uid and group names as roles) and given to handlers as `ICaller`, anonymous callers refused, `MapAttach*().Require(...)` and `AttachChecks.SameUser` (`Forbidden` for a failed check), `AttachOptions.OperatorsGroup` (ACL, socket group), limits of 64 KiB, 10 s per request and 10 min idle, a `token` field refused, every attempt audited with its caller, a failing listener backing off, and the `-r` client sending nothing to a pipe its instance does not hold for this user; ✅ a line still running when the app stops keeps its caller until it ends, audited `Failed` (F18); ❌ ASP.NET policies (R9) and tokens (R10) not yet |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
+
+* Commandeer's switches written with `=` (F16): `app --script=f.cmdr`, `-p "A()" --output=json`, `-r "A()" --timeout=5`
+  and the like now give 64 with a hint that shows the form to write (`--continue=...`: "--continue takes no value."),
+  where `--script=f.cmdr` alone used to open the prompt and `--output=json` reached the app's configuration. Such an
+  argument is also left out of the app's arguments, so in an app that calls only `RunAsync` it is dropped and the
+  prompt opens. The app's own `--name=value` arguments are unchanged.
 
 * Attach (Cmd) identifies, checks and audits every caller (R8): `MapAttach<T>()`, `MapAttachQueries()` and
   `MapAttachAll()` now return an `AttachRequestBuilder` whose `Require(principal => ...)` adds a check
@@ -298,6 +307,11 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
   `Help()` lists what the pipe reaches, a failure does not end it, and `Exit()` or the end of input leaves with 0
   while the app keeps running. A WinExe app reads the lines from the terminal it attached to. A bare `-r` next to
   other `-r` lines, or with `--continue`, is misuse (64).
+
+* The `-r` prompt (Cmd, F13): `Exit()` typed after the app closed an idle connection ends the prompt with 0 at once
+  instead of reconnecting (or giving 70 when the app is gone). A WinExe app attaches to its terminal for input only
+  for the prompt: `-r "line"` and `-r --script` with output and errors redirected touch no console. The bare `-r`
+  and `--continue` misuses are reported where they occur, so `-r -r "A()" --output xml` names the bare `-r`.
 
 * `CommandeerAttach.TryRunClientAsync(args)` (Cmd), first in `Main`, runs `app -r "line"` (repeated, or
   `-r --script file [--continue]`) in the app's running instance and exits with the codes of `-p`, without

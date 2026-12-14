@@ -200,6 +200,104 @@ public class ProcessRunTests
         });
     }
 
+    [Test]
+    public async Task ExitFirst_EndsTheRunBeforeLaterItems()
+    {
+        var code = await Run("-p", "Exit()", "-p", "Note(b)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0));
+            Assert.That(_sink.Outcomes.Select(o => o.Line), Is.EqualTo(new[] { "Exit()" }));
+        });
+    }
+
+    [Test]
+    public async Task ScriptExit_EndsTheWholeRun()
+    {
+        var script = Script("Note(a)", "Exit()", "Note(c)");
+
+        var code = await Run("-p", "--script", script, "-p", "Note(b)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0));
+            Assert.That(_sink.Outcomes.Select(o => o.Line), Is.EqualTo(new[] { "Note(a)", "Exit()" }));
+        });
+    }
+
+    [Test]
+    public async Task ScriptThenLine_RunInTheOrderGiven()
+    {
+        var script = Script("Note(b)", "Note(c)");
+
+        var code = await Run("-p", "--script", script, "-p", "Note(d)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0));
+            Assert.That(_sink.Outcomes.Select(o => o.Line), Is.EqualTo(new[] { "Note(b)", "Note(c)", "Note(d)", "" }));
+        });
+    }
+
+    // design D34: one of Commandeer's switches written with '=' is a misuse with a hint, not a quiet prompt
+    [TestCase(new[] { "--script=f.cmdr" },
+        "--script takes its value after a space: write '--script f.cmdr', not '--script=f.cmdr'.")]
+    [TestCase(new[] { "-p", "A()", "--output=json" },
+        "--output takes its value after a space: write '--output json', not '--output=json'.")]
+    [TestCase(new[] { "-p=A()" }, "-p takes its value after a space: write '-p A()', not '-p=A()'.")]
+    [TestCase(new[] { "--process=A()" },
+        "--process takes its value after a space: write '--process A()', not '--process=A()'.")]
+    [TestCase(new[] { "-r=A()" }, "-r takes its value after a space: write '-r A()', not '-r=A()'.")]
+    [TestCase(new[] { "--running=A()" },
+        "--running takes its value after a space: write '--running A()', not '--running=A()'.")]
+    [TestCase(new[] { "-p", "A()", "--pid=42" },
+        "--pid takes its value after a space: write '--pid 42', not '--pid=42'.")]
+    [TestCase(new[] { "-p", "A()", "--timeout=5" },
+        "--timeout takes its value after a space: write '--timeout 5', not '--timeout=5'.")]
+    [TestCase(new[] { "-p", "A()", "--continue=yes" }, "--continue takes no value.")]
+    [TestCase(new[] { "-p", "--script=f.cmdr" },
+        "--script takes its value after a space: write '--script f.cmdr', not '--script=f.cmdr'.")]
+    [TestCase(new[] { "-p", "--output=json" },
+        "--output takes its value after a space: write '--output json', not '--output=json'.")]
+    [TestCase(new[] { "--output=json", "-p" },
+        "--output takes its value after a space: write '--output json', not '--output=json'.")]
+    public async Task SwitchWithEquals_Exit64WithAHint(string[] args, string message)
+    {
+        var app = CreateApp(args);
+        app.AddOutput(_sink);
+        var started = false;
+        app.OnStart(_ => { started = true; return Task.CompletedTask; });
+
+        var code = await Run(app);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().TrimEnd(), Is.EqualTo(message));
+            Assert.That(started, Is.False, "OnStart ran");
+            Assert.That(_sink.Outcomes, Is.Empty);
+            Assert.That(_console.ToString(), Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task AppArgumentWithEquals_IsLeftToTheApp()
+    {
+        var app = CreateApp(["--orders=o.json", "-p", "Note(a)"]);
+        app.AddOutput(_sink);
+
+        var code = await Run(app);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0));
+            Assert.That(_error.ToString(), Is.Empty);
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("a") }));
+            Assert.That(app.RequiredArgument("orders"), Is.EqualTo("o.json"));
+        });
+    }
+
     [TestCase(new[] { "-p" }, "-p")]
     [TestCase(new[] { "-p", "--script" }, "--script")]
     [TestCase(new[] { "-p", "--script", "missing.cmdr" }, "missing.cmdr")]
@@ -215,6 +313,7 @@ public class ProcessRunTests
     [TestCase(new[] { "--output", "-p", "X()" }, "--output")]
     [TestCase(new[] { "-p", "X()", "--output", "--continue" }, "--output")]
     [TestCase(new[] { "--output", "json" }, "--output")]
+    [TestCase(new[] { "-p", "-Note(a)" }, "-p needs a line or a script: ")]
     public async Task MisusedSwitches_Exit64BeforeAnythingIsBuilt(string[] args, string named)
     {
         var script = Script("Note(a)");
@@ -252,6 +351,66 @@ public class ProcessRunTests
             Assert.That(_error.ToString(), Does.StartWith("--pid works only with -r: "));
             Assert.That(started, Is.False, "OnStart ran");
             Assert.That(_sink.Outcomes, Is.Empty);
+        });
+    }
+
+    [TestCase("--timeout", "5")]
+    [TestCase("-p", "Note(x)", "--timeout", "5")]
+    public async Task Timeout_without_r_gives_64(params string[] args)
+    {
+        var app = CreateApp(args);
+        app.AddOutput(_sink);
+        var started = false;
+        app.OnStart(_ => { started = true; return Task.CompletedTask; });
+
+        var code = await Run(app);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString(), Does.StartWith("--timeout works only with -r: "));
+            Assert.That(started, Is.False, "OnStart ran");
+            Assert.That(_sink.Outcomes, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void Script_removed_after_the_check_still_runs()
+    {
+        var script = Script("Note(a)", "", "# a comment", "Note(b)");
+
+        var arguments = ProcessArguments.Parse(["-p", "--script", script]);
+        File.Delete(script);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(arguments.Misuse, Is.Null);
+            Assert.That(arguments.Items.SelectMany(item => item.Lines()), Is.EqualTo(new[] { "Note(a)", "Note(b)" }));
+        });
+    }
+
+    [Test]
+    public async Task Unreadable_script_gives_64()
+    {
+        var script = Script("Note(a)");
+        var app = CreateApp(["-p", "--script", script]);
+        app.AddOutput(_sink);
+        var started = false;
+        app.OnStart(_ => { started = true; return Task.CompletedTask; });
+        int code;
+
+        using (new FileStream(script, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            code = await Run(app);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().Trim().Split(Environment.NewLine), Has.Length.EqualTo(1), "one message");
+            Assert.That(_error.ToString(), Does.StartWith($"Cannot read script file {script}: "));
+            Assert.That(_error.ToString().TrimEnd(), Does.EndWith(".").And.Not.EndWith(".."));
+            Assert.That(started, Is.False, "OnStart ran");
+            Assert.That(_sink.Outcomes, Is.Empty);
+            Assert.That(_console.ToString(), Is.Empty);
         });
     }
 

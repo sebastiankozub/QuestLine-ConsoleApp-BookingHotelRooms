@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.Versioning;
@@ -347,6 +348,288 @@ public class AttachSecurityTests
     }
 
     [Test]
+    public async Task Check_runs_for_each_line()
+    {
+        var calls = 0;
+        var app = CreateApp(app => app.MapAttach<CountQuery>().Require(_ => Interlocked.Increment(ref calls) == 1));
+        AttachExtensions.SetupOf(app).ReadCaller = _ => Principal("alice");
+        await using var session = await BuildAsync(app);
+
+        await using var client = await ConnectAsync();
+        var first = await SendAsync(client, "Count()");
+        var second = await SendAsync(client, "Count()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Json(first).GetProperty("value").GetInt32(), Is.EqualTo(1), "the first line runs");
+            Assert.That(Kind(second), Is.EqualTo("result"));
+            Assert.That(Code(second), Is.EqualTo("Forbidden"));
+            Assert.That(Message(second), Is.EqualTo("Count is not allowed for alice."));
+            Assert.That(AuditEvents.Select(e => e.Fields["Outcome"]), Is.EqualTo(new[] { "Succeeded", "Refused" }));
+            Assert.That(calls, Is.EqualTo(2), "the check ran once per line");
+        });
+    }
+
+    [Test]
+    public async Task MapAttachAll_check_runs_only_for_the_lines_type()
+    {
+        var calls = 0;
+        var app = CreateApp(app => app.MapAttachAll().Require(_ =>
+        {
+            Interlocked.Increment(ref calls);
+            return true;
+        }));
+        AttachExtensions.SetupOf(app).ReadCaller = _ => Principal("alice");
+        await using var session = await BuildAsync(app);
+
+        await using var client = await ConnectAsync();
+        var note = await SendAsync(client, "Note(a)");
+        var exit = await client.SendAsync("Exit()").WaitAsync(Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(note, Does.Not.Contain("\"error\""));
+            Assert.That(exit, Is.Null, "Exit() ends the connection");
+            Assert.That(calls, Is.EqualTo(1), "once, for Note's line: not per covered type at connect, not for Exit()");
+        });
+    }
+
+    [Test]
+    public async Task Caller_identity_is_disposed_with_its_connection()
+    {
+        DisposableIdentity? identity = null;
+        var anonymous = false;
+        var app = CreateApp(app => app.MapAttach<NoteCommand>());
+        AttachExtensions.SetupOf(app).ReadCaller = _ =>
+        {
+            if (anonymous)
+                return null;
+            identity = new DisposableIdentity("alice");
+            return new ClaimsPrincipal(identity);
+        };
+        await using var session = await BuildAsync(app);
+
+        await using (var client = await ConnectAsync())
+        {
+            await SendAsync(client, "Note(a)");
+            Assert.That(identity!.Disposed, Is.False, "kept while the connection is open");
+        }
+
+        await WaitUntil(() => identity.Disposed, "the identity is disposed");
+
+        anonymous = true;
+        string anonymousReply;
+        await using (var client = await ConnectAsync())
+            anonymousReply = await SendAsync(client, "Note(b)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(identity.Disposals, Is.EqualTo(1), "once");
+            Assert.That(Code(anonymousReply), Is.EqualTo("Forbidden"), "an anonymous caller has nothing to dispose");
+        });
+    }
+
+    // a caller reader that gives each new connection a DisposableIdentity named by the next of names, kept by name
+    private static Func<Stream, ClaimsPrincipal?> Callers(ConcurrentDictionary<string, DisposableIdentity> identities, params string[] names)
+    {
+        var next = new ConcurrentQueue<string>(names);
+        return _ =>
+        {
+            if (!next.TryDequeue(out var name))
+                return null;
+            var identity = new DisposableIdentity(name);
+            identities[name] = identity;
+            return new ClaimsPrincipal(identity);
+        };
+    }
+
+    [Test]
+    public async Task Caller_identity_outlives_a_line_running_at_stop()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _log.BeforeNote = note => note.Text == "a" ? release.Task : Task.CompletedTask;
+        var identities = new ConcurrentDictionary<string, DisposableIdentity>();
+        var app = CreateApp(app => app.MapAttach<NoteCommand>());
+        var setup = AttachExtensions.SetupOf(app);
+        setup.ReadCaller = Callers(identities, "alice");
+        await using var session = await BuildAsync(app);
+        await using var client = await ConnectAsync();
+
+        try
+        {
+            var reply = client.SendAsync("Note(a)");
+            await WaitUntil(() => _log.Entries.Contains("start a"), "Note(a) runs");
+            var alice = identities["alice"];
+
+            var stopping = setup.Server!.DisposeAsync().AsTask();
+            var replied = await reply.WaitAsync(Patience);
+            await Task.Delay(200);
+            var disposedWhileHeld = alice.Disposed;
+
+            release.SetResult();
+            await WaitUntil(() => alice.Disposed, "alice's identity is disposed");
+            await stopping.WaitAsync(Patience);
+            var events = AuditEvents;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(replied, Is.Null, "no reply: the connection closed at once");
+                Assert.That(disposedWhileHeld, Is.False, "kept while the handler runs");
+                Assert.That(alice.Disposals, Is.EqualTo(1), "once, after the line ended");
+                Assert.That(events, Has.Count.EqualTo(1));
+                Assert.That(events.Single().Fields["Line"], Is.EqualTo("Note(a)"));
+                Assert.That(events.Single().Fields["Outcome"], Is.EqualTo("Failed"), "it ran; the server stopped");
+                Assert.That(events.Single().Fields["RequestType"], Is.EqualTo(nameof(NoteCommand)));
+            });
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Test]
+    public async Task Line_cancelled_by_stop_is_audited_as_failed()
+    {
+        var identities = new ConcurrentDictionary<string, DisposableIdentity>();
+        bool? disposedWhenCancelled = null;
+        _log.BeforeNote = async _ =>
+        {
+            try
+            {
+                await Task.Delay(Timeout.Infinite, _log.NoteToken);
+            }
+            catch (OperationCanceledException)
+            {
+                // the handler takes a moment to wind up once cancelled: the caller is still its own meanwhile
+                _log.Entries.Enqueue("cancelled a");
+                await Task.Delay(200);
+                disposedWhenCancelled = identities["alice"].Disposed;
+                throw;
+            }
+        };
+        var app = CreateApp(app => app.MapAttach<NoteCommand>());
+        var setup = AttachExtensions.SetupOf(app);
+        setup.ReadCaller = Callers(identities, "alice");
+        await using var session = await BuildAsync(app);
+        await using var client = await ConnectAsync();
+
+        var reply = client.SendAsync("Note(a)");
+        await WaitUntil(() => _log.Entries.Contains("start a"), "Note(a) runs");
+
+        await setup.Server!.DisposeAsync().AsTask().WaitAsync(Patience);
+        await WaitUntil(() => identities["alice"].Disposed, "alice's identity is disposed");
+        var replied = await reply.WaitAsync(Patience);
+        var events = AuditEvents;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(replied, Is.Null, "no reply: the connection closed");
+            Assert.That(_log.Entries, Has.Some.EqualTo("cancelled a"), "the handler saw the stop on its token");
+            Assert.That(_log.Entries, Has.None.EqualTo("end a"));
+            Assert.That(disposedWhenCancelled, Is.False, "disposed only after the handler ended");
+            Assert.That(identities["alice"].Disposals, Is.EqualTo(1));
+            Assert.That(events, Has.Count.EqualTo(1));
+            Assert.That(events.Single().Fields["Line"], Is.EqualTo("Note(a)"));
+            Assert.That(events.Single().Fields["Outcome"], Is.EqualTo("Failed"), "it started, so it ran");
+            Assert.That(events.Single().Fields["RequestType"], Is.EqualTo(nameof(NoteCommand)));
+        });
+    }
+
+    [Test]
+    public async Task Line_waiting_at_stop_is_released_at_once()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _log.BeforeNote = note => note.Text == "a" ? release.Task : Task.CompletedTask;
+        var identities = new ConcurrentDictionary<string, DisposableIdentity>();
+        var app = CreateApp(app => app.MapAttach<NoteCommand>());
+        var setup = AttachExtensions.SetupOf(app);
+        setup.ReadCaller = Callers(identities, "alice", "bob");
+        await using var session = await BuildAsync(app);
+        await using var aliceClient = await ConnectAsync();
+        await using var bobClient = await ConnectAsync();
+
+        try
+        {
+            var aliceReply = aliceClient.SendAsync("Note(a)");
+            await WaitUntil(() => _log.Entries.Contains("start a"), "Note(a) runs");
+            var bobReply = bobClient.SendAsync("Note(b)");
+            await WaitUntil(() => identities.ContainsKey("bob"), "bob's line arrived");
+            await Task.Delay(200);
+            var alice = identities["alice"];
+            var bob = identities["bob"];
+
+            var stopping = setup.Server!.DisposeAsync().AsTask();
+            await WaitUntil(() => bob.Disposed, "bob's identity is disposed while Note(a) is held");
+            var aliceDisposedWhileHeld = alice.Disposed;
+            var bobEvent = AuditEvents.SingleOrDefault(e => (string?)e.Fields["Line"] == "Note(b)");
+
+            release.SetResult();
+            await WaitUntil(() => alice.Disposed, "alice's identity is disposed");
+            await stopping.WaitAsync(Patience);
+            var replies = await Task.WhenAll(aliceReply, bobReply).WaitAsync(Patience);
+            await Task.Delay(200);
+            var events = AuditEvents;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(replies, Is.EqualTo(new string?[] { null, null }), "no reply: the connections closed");
+                Assert.That(_log.Entries, Has.None.EqualTo("start b"), "the waiting line never ran");
+                Assert.That(aliceDisposedWhileHeld, Is.False, "alice's line was still running");
+                Assert.That(bobEvent?.Fields["Outcome"], Is.EqualTo("Refused"), "audited without waiting for Note(a)");
+                Assert.That(alice.Disposals, Is.EqualTo(1));
+                Assert.That(bob.Disposals, Is.EqualTo(1));
+                Assert.That(events, Has.Count.EqualTo(2), "never left out");
+                Assert.That(events.Single(e => (string?)e.Fields["Line"] == "Note(a)").Fields["Outcome"], Is.EqualTo("Failed"));
+            });
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Test]
+    public async Task Stop_wait_bounds_dispose_not_the_running_line()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _log.BeforeNote = note => note.Text == "a" ? release.Task : Task.CompletedTask;
+        var identities = new ConcurrentDictionary<string, DisposableIdentity>();
+        var app = CreateApp(app => app.MapAttach<NoteCommand>());
+        var setup = AttachExtensions.SetupOf(app);
+        setup.ReadCaller = Callers(identities, "alice");
+        setup.StopWait = TimeSpan.FromMilliseconds(200);
+        await using var session = await BuildAsync(app);
+        await using var client = await ConnectAsync();
+
+        try
+        {
+            _ = client.SendAsync("Note(a)");
+            await WaitUntil(() => _log.Entries.Contains("start a"), "Note(a) runs");
+            var alice = identities["alice"];
+
+            var watch = Stopwatch.StartNew();
+            await setup.Server!.DisposeAsync().AsTask().WaitAsync(Patience);
+            var took = watch.Elapsed;
+            var disposedAfterStop = alice.Disposed;
+
+            release.SetResult();
+            await WaitUntil(() => alice.Disposed, "alice's identity is disposed");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(took, Is.LessThan(TimeSpan.FromSeconds(3)), "about the stop wait, well under Patience");
+                Assert.That(disposedAfterStop, Is.False, "the line still runs, with its caller");
+                Assert.That(alice.Disposals, Is.EqualTo(1));
+            });
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Test]
     public void SameUser_admits_only_the_apps_account()
     {
         var (type, own, other) = OperatingSystem.IsWindows()
@@ -491,6 +774,54 @@ public class AttachSecurityTests
         });
     }
 
+    [TestCase(0)]
+    [TestCase(-1)]
+    [TestCase(16 * 1024 * 1024 + 1)]
+    [TestCase(int.MaxValue)]
+    public void MaxLineLength_out_of_range_fails_at_startup(int length)
+    {
+        var started = false;
+        var app = CreateApp(app => app.MapAttach<NoteCommand>(), o => o.MaxLineLength = length);
+        app.OnStart(_ =>
+        {
+            started = true;
+            return Task.CompletedTask;
+        });
+
+        var error = Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => BuildAsync(app));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(error!.ParamName, Is.EqualTo("AttachOptions.MaxLineLength"));
+            Assert.That(error.Message, Does.Contain("AttachOptions.MaxLineLength"));
+            Assert.That(error.Message, Does.Contain("1 byte to 16 MiB"));
+            Assert.That(started, Is.False, "no OnStart action ran");
+            Assert.That(AttachEndpoint.Exists(_appName, Environment.ProcessId), Is.False);
+        });
+    }
+
+    [Test]
+    public async Task Long_line_within_a_large_limit_is_read()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>(),
+            o => o.MaxLineLength = 16 * 1024 * 1024));
+        await using var client = await ConnectAsync();
+
+        var longRequest = RequestOfLength(1024 * 1024);
+        var longText = JsonDocument.Parse(longRequest).RootElement.GetProperty("line").GetString()![5..^1];
+        var longReply = await SendRawAsync(client, longRequest);
+        var shortReply = await SendRawAsync(client, RequestOfLength(20));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Kind(longReply), Is.EqualTo("result"));
+            Assert.That(longReply, Does.Not.Contain("\"error\""));
+            Assert.That(Kind(shortReply), Is.EqualTo("result"));
+            Assert.That(_sink.Requests.ToList(), Has.Count.EqualTo(2));
+            Assert.That(((NoteCommand)_sink.Requests.First()).Text, Is.EqualTo(longText), "the long line's text is whole");
+        });
+    }
+
     [Test]
     public async Task Line_timeout_closes_the_connection()
     {
@@ -549,6 +880,62 @@ public class AttachSecurityTests
             input.Give("Exit()");
             await running.WaitAsync(Patience);
         }
+    }
+
+    [Test]
+    public async Task Embedded_line_waiting_for_the_session_times_out()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _log.BeforeNote = note => note.Text == "typed" ? release.Task : Task.CompletedTask;
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>(),
+            o => o.LineTimeout = TimeSpan.FromMilliseconds(200)));
+
+        var typed = session.ExecuteAsync("Note(typed)");
+        await WaitUntil(() => _log.Entries.Contains("start typed"), "the local line runs");
+
+        var releasing = Task.Delay(500).ContinueWith(_ => release.SetResult());
+        var code = await Client("-r", "Note(remote)");
+        await releasing;
+        var typedOutcome = await typed.WaitAsync(Patience);
+        await Task.Delay(200);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(70));
+            Assert.That(_error.ToString().Trim(), Is.EqualTo(AttachClient.ClosedMessage));
+            Assert.That(_log.Entries, Has.None.EqualTo("start remote"), "the waiting line never ran");
+            Assert.That(AuditEvents.Last().Fields["Outcome"], Is.EqualTo("TimedOut"));
+            Assert.That(AuditEvents.Last().Fields["Line"], Is.EqualTo("Note(remote)"));
+            Assert.That(typedOutcome.Result.IsSuccess, Is.True, "the local line is unaffected");
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("typed") }));
+        });
+    }
+
+    [Test]
+    public async Task Embedded_line_waiting_briefly_runs()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _log.BeforeNote = note => note.Text == "typed" ? release.Task : Task.CompletedTask;
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>(),
+            o => o.LineTimeout = TimeSpan.FromMilliseconds(200)));
+
+        var typed = session.ExecuteAsync("Note(typed)");
+        await WaitUntil(() => _log.Entries.Contains("start typed"), "the local line runs");
+
+        await using var client = await ConnectAsync();
+        var remote = client.SendAsync("Note(remote)");
+        await Task.Delay(50);
+        release.SetResult();
+        var reply = await remote.WaitAsync(Patience);
+        await typed.WaitAsync(Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(reply, Is.Not.Null.And.Not.Contain("\"error\""), "answered");
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("typed"), new NoteCommand("remote") }),
+                "it ran after the local line");
+            Assert.That(AuditEvents.Single().Fields["Outcome"], Is.EqualTo("Succeeded"));
+        });
     }
 
     [Test]
@@ -809,20 +1196,63 @@ public class AttachSecurityTests
     [UnsupportedOSPlatform("windows")]
     public async Task Operators_group_is_admitted_on_Linux()
     {
-        var group = CurrentUser.PrimaryGroupName;
-        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>(), o => o.OperatorsGroup = group));
+        // a secondary group, so the chown is seen; a runtime folder of the test's own, so no earlier folder counts
+        var (group, gid) = CurrentUser.SecondaryGroup;
+        var runtime = Path.Combine("/tmp", "cmdr-" + Guid.NewGuid().ToString("N")[..8]);
+        var app = CreateApp(app => app.MapAttach<NoteCommand>(), o => o.OperatorsGroup = group);
+        AttachExtensions.SetupOf(app).Listen = (name, pid) => AttachEndpoint.Listen(name, pid, group, runtime);
 
-        var path = AttachEndpoint.Describe(_appName, Environment.ProcessId);
-        var folder = Path.GetDirectoryName(path)!;
+        try
+        {
+            await using var session = await BuildAsync(app);
+            var path = AttachEndpoint.SocketPath(_appName, Environment.ProcessId, runtime, CurrentUser.UserId);
+            var folder = Path.GetDirectoryName(path)!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(File.GetUnixFileMode(folder), Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite
+                    | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute), "folder 0750");
+                Assert.That(File.GetUnixFileMode(path), Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite
+                    | UnixFileMode.GroupRead | UnixFileMode.GroupWrite), "socket 0660");
+                Assert.That(GroupOf(folder), Is.EqualTo(gid), "the folder is the operators group's");
+                Assert.That(GroupOf(path), Is.EqualTo(gid), "the socket is the operators group's");
+            });
+        }
+        finally
+        {
+            Directory.Delete(runtime, recursive: true);
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    [UnsupportedOSPlatform("windows")]
+    [NonParallelizable]
+    public async Task Client_refuses_a_socket_of_another_user()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>()));
+
+        // the client expects another uid than the socket's peer has: the socket stands for one of another user (D34)
+        var trusted = AttachEndpoint.TrustedUserId;
+        AttachEndpoint.TrustedUserId = () => CurrentUser.UserId + 1;
+        int? code;
+        try
+        {
+            code = await Client("-r", "Note(a)");
+        }
+        finally
+        {
+            AttachEndpoint.TrustedUserId = trusted;
+        }
 
         Assert.Multiple(() =>
         {
-            Assert.That(File.GetUnixFileMode(folder), Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite
-                | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute), "folder 0750");
-            Assert.That(File.GetUnixFileMode(path), Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite
-                | UnixFileMode.GroupRead | UnixFileMode.GroupWrite), "socket 0660");
-            Assert.That(GroupOf(folder), Is.EqualTo(CurrentUser.GroupId));
-            Assert.That(GroupOf(path), Is.EqualTo(CurrentUser.GroupId));
+            Assert.That(code, Is.EqualTo(70));
+            Assert.That(_error.ToString().Trim(), Is.EqualTo(
+                $"The attach pipe of {_appName} (pid {Environment.ProcessId}) is not owned by that process; nothing was sent."));
+            Assert.That(_out.ToString(), Is.Empty);
+            Assert.That(_log.Entries, Has.None.EqualTo("start a"), "Note never ran");
+            Assert.That(_sink.Outcomes, Is.Empty);
         });
     }
 
@@ -863,6 +1293,19 @@ public class AttachSecurityTests
         var app = CommandeerApp.CreateBuilder([]);
 
         Assert.Throws<ArgumentNullException>(() => app.MapAttach<NoteCommand>().Require(null!));
+    }
+
+    /// <summary>An authenticated identity that counts its disposals, standing for a caller's <see cref="WindowsIdentity"/>.</summary>
+    private sealed class DisposableIdentity(string name)
+        : ClaimsIdentity([new Claim(ClaimTypes.Name, name)], authenticationType: "test"), IDisposable
+    {
+        private int _disposals;
+
+        public int Disposals => Volatile.Read(ref _disposals);
+
+        public bool Disposed => Disposals > 0;
+
+        public void Dispose() => Interlocked.Increment(ref _disposals);
     }
 
     /// <summary>A listener that fails with an <see cref="IOException"/> unless <c>succeeds</c> says otherwise for that call.</summary>

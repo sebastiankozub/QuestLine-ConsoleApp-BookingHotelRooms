@@ -33,6 +33,9 @@ internal sealed class HandlerLog
     public ConcurrentQueue<string> Entries { get; } = new();
 
     public Func<NoteCommand, Task> BeforeNote { get; set; } = _ => Task.CompletedTask;
+
+    /// <summary>The cancellation token the last <see cref="NoteCommand"/> handler got, set before <see cref="BeforeNote"/>.</summary>
+    public CancellationToken NoteToken { get; set; }
 }
 
 internal sealed class NoteCommandHandler(HandlerLog? log = null) : ICommandHandler<NoteCommand>
@@ -41,7 +44,10 @@ internal sealed class NoteCommandHandler(HandlerLog? log = null) : ICommandHandl
     {
         log?.Entries.Enqueue($"start {request.Text}");
         if (log is not null)
+        {
+            log.NoteToken = cancellationToken;
             await log.BeforeNote(request);
+        }
         log?.Entries.Enqueue($"end {request.Text}");
 
         return Result.Success(Unit.Value);

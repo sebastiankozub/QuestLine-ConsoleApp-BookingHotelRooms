@@ -6,7 +6,9 @@ namespace Commandeer.Cmd;
 /// Who sent the line a handler is running (design 6.13, D32): for a line that came through the attach pipe the caller
 /// read from the pipe itself, for a line typed at the prompt, in a form or run with <c>-p</c> the process's own OS
 /// user. A handler takes it in its constructor; it rarely needs it, since the checks given with
-/// <see cref="AttachRequestBuilder.Require"/> run before a remote line reaches the session.
+/// <see cref="AttachRequestBuilder.Require"/> run before a remote line reaches the session. The remote caller flows with
+/// the line's async context, so a task or timer a handler starts during a remote line keeps seeing that caller after the
+/// line ended (on Windows its identity is released when the connection closes).
 /// </summary>
 public interface ICaller
 {

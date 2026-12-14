@@ -158,6 +158,10 @@ ConsoleBookingApp -r                                 # a prompt ConsoleBookingAp
 ConsoleBookingApp -r --watch RoomBooked              # streams RoomBooked events as JSON lines (R7)
 ```
 
+Decided before the M3 night run (design D34): `-r` waits up to 60 s for each reply (`--timeout <seconds>`,
+`0` for none), then writes "The running app did not reply within <n> s." and exits 70; an instance still busy
+after the 5 s connect gets a message of its own, also 70.
+
 ```
 {"event":"RoomBooked","time":"2027-01-10T09:12:03Z","data":{"hotelId":"H1","stay":"20270115-20270117","roomType":"SGL","bookingId":"B-0042"}}
 ```

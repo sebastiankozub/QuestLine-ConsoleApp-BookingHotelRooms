@@ -119,11 +119,14 @@ public class AttachClientTests
     {
         await using var session = await StartAppAsync(defaultName: true);
 
-        var code = await Client(configure: null, "--running", "Note(hi)");
+        // the default name is the test host's, which every test host on the machine shares: another one with attach on
+        // (a second test run at the same time) would make two instances, so this one is chosen by its pid (F13)
+        var code = await Client(configure: null, "--running", "Note(hi)", "--pid", Environment.ProcessId.ToString());
 
         Assert.Multiple(() =>
         {
-            Assert.That(code, Is.EqualTo(0));
+            Assert.That(code, Is.EqualTo(0), _error.ToString());
+            Assert.That(_error.ToString(), Is.Empty);
             Assert.That(Json(OutLines().Single()).GetProperty("line").GetString(), Is.EqualTo("Note(hi)"));
             Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("hi") }));
         });
@@ -285,6 +288,159 @@ public class AttachClientTests
         });
     }
 
+    private const string FailReply =
+        "{\"line\":\"Fail()\",\"kind\":\"result\",\"request\":{},\"error\":{\"code\":\"Validation\",\"message\":\"No.\"}}";
+
+    [Test]
+    public void Script_removed_after_the_check_still_sends()
+    {
+        var script = Script("Note(a)", "# a comment", "Note(b)");
+
+        var arguments = ClientArguments.Parse(["-r", "--script", script]);
+        File.Delete(script);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(arguments.Misuse, Is.Null);
+            Assert.That(arguments.Items.SelectMany(item => item.Lines()), Is.EqualTo(new[] { "Note(a)", "Note(b)" }));
+        });
+    }
+
+    [Test]
+    public async Task Unreadable_script_gives_64()
+    {
+        await using var session = await StartAppAsync();
+        var script = Script("Note(a)");
+        int? code;
+
+        using (new FileStream(script, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            code = await Client("-r", "--script", script);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().Trim().Split(Environment.NewLine), Has.Length.EqualTo(1), "one message");
+            Assert.That(_error.ToString(), Does.StartWith($"Cannot read script file {script}: "));
+            Assert.That(_error.ToString().TrimEnd(), Does.EndWith(".").And.Not.EndWith(".."));
+            Assert.That(_out.ToString(), Is.Empty);
+            Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
+        });
+    }
+
+    [Test]
+    public async Task Empty_line_gives_2()
+    {
+        await using var session = await StartAppAsync();
+
+        var code = await Client("-r", "");
+
+        var reply = Json(OutLines().Single());
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(2));
+            Assert.That(reply.GetProperty("kind").GetString(), Is.EqualTo("parseError"));
+            Assert.That(reply.GetProperty("error").GetProperty("code").GetString(), Is.EqualTo("Validation"));
+            Assert.That(_error.ToString(), Is.Empty);
+        });
+    }
+
+    [Test]
+    [Platform("Win")]
+    [SupportedOSPlatform("windows")]
+    public async Task Busy_instance_has_its_own_message()
+    {
+        // one server instance only, already taken by another client: the client's connect waits its 5 s and times out
+        var pid = Environment.ProcessId;
+        await using var busy = new System.IO.Pipes.NamedPipeServerStream(
+            AttachEndpoint.PipeName(_appName, pid), System.IO.Pipes.PipeDirection.InOut, maxNumberOfServerInstances: 1,
+            System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous);
+        var accepted = busy.WaitForConnectionAsync();
+        await using var first = new System.IO.Pipes.NamedPipeClientStream(".", AttachEndpoint.PipeName(_appName, pid),
+            System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous);
+        await first.ConnectAsync(5000);
+        await accepted;
+
+        var code = await Client("-r", "Note(hi)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(70));
+            Assert.That(_error.ToString().Trim(),
+                Is.EqualTo($"{_appName} (pid {pid}) is running but did not accept the connection within 5 s. Try again."));
+            Assert.That(_out.ToString(), Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task Continue_keeps_the_first_code_when_the_connection_closes()
+    {
+        await using var listener = AttachEndpoint.Listen(_appName, Environment.ProcessId);
+        var served = AttachStub.ServeOnceAsync(listener, FailReply);
+
+        var code = await Client("-r", "Fail()", "-r", "Note(b)", "--continue");
+        await served.WaitAsync(Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(1), "the first failure's code, not 70");
+            Assert.That(OutLines(), Is.EqualTo(new[] { FailReply }));
+            Assert.That(_error.ToString().Trim(), Is.EqualTo("The running app closed the connection."));
+        });
+    }
+
+    [Test]
+    public async Task Reply_timeout_gives_70()
+    {
+        await using var listener = AttachEndpoint.Listen(_appName, Environment.ProcessId);
+        var served = AttachStub.ServeSilentAsync(listener);
+
+        var code = await Client("-r", "Note(hi)", "--timeout", "1");
+        var request = await served.WaitAsync(Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Json(request).GetProperty("line").GetString(), Is.EqualTo("Note(hi)"));
+            Assert.That(code, Is.EqualTo(70));
+            Assert.That(_error.ToString().Trim(), Is.EqualTo("The running app did not reply within 1 s."));
+            Assert.That(_out.ToString(), Is.Empty);
+        });
+    }
+
+    [TestCase(new string[0], 60)]
+    [TestCase(new[] { "--timeout", "5" }, 5)]
+    [TestCase(new[] { "--timeout", "0" }, -1)]
+    [TestCase(new[] { "--timeout", "4294967" }, 4294967)]
+    [TestCase(new[] { "--timeout", "4294968" }, -1)]
+    [TestCase(new[] { "--timeout", "2147483647" }, -1)]
+    public void Reply_timeout_defaults_to_60_s(string[] timeout, int seconds)
+    {
+        var arguments = ClientArguments.Parse(["-r", "A()", .. timeout]);
+
+        var expected = seconds < 0 ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(seconds);
+        Assert.Multiple(() =>
+        {
+            Assert.That(arguments.Misuse, Is.Null);
+            Assert.That(arguments.ReplyTimeout, Is.EqualTo(expected));
+        });
+    }
+
+    [Test]
+    public async Task Timeout_0_waits_for_a_late_reply()
+    {
+        await using var listener = AttachEndpoint.Listen(_appName, Environment.ProcessId);
+        var served = AttachStub.ServeOnceAsync(listener, StubReply, delay: TimeSpan.FromSeconds(2));
+
+        var code = await Client("-r", "Note(hi)", "--timeout", "0");
+        await served.WaitAsync(Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0));
+            Assert.That(OutLines(), Is.EqualTo(new[] { StubReply }));
+            Assert.That(_error.ToString(), Is.Empty);
+        });
+    }
+
     // stands in a test case for a script file that exists
     private const string ExistingScript = "<existing script>";
 
@@ -299,6 +455,11 @@ public class AttachClientTests
     [TestCase(new[] { "-r", "A()", "--pid" }, "--pid")]
     [TestCase(new[] { "-r", "A()", "--script", ExistingScript }, "--script")]
     [TestCase(new[] { "--script", ExistingScript, "-r", "A()" }, "--script")]
+    [TestCase(new[] { "-r", "A()", "--timeout" }, "--timeout")]
+    [TestCase(new[] { "-r", "A()", "--timeout", "abc" }, "--timeout")]
+    [TestCase(new[] { "-r", "A()", "--timeout", "-1" }, "--timeout")]
+    [TestCase(new[] { "-r", "A()", "--timeout", "1.5" }, "--timeout")]
+    [TestCase(new[] { "-r", "A()", "--timeout", "-r" }, "--timeout")]
     public async Task Misused_switches_give_64(string[] args, string named)
     {
         var script = Script("Note(a)");
@@ -312,6 +473,51 @@ public class AttachClientTests
             Assert.That(_error.ToString().Trim().Split(Environment.NewLine), Has.Length.EqualTo(1), "one message");
             Assert.That(_error.ToString(), Does.Contain(named));
             Assert.That(_out.ToString(), Is.Empty);
+            Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
+        });
+    }
+
+    // design D34: one of Commandeer's switches written with '=' is a misuse with a hint
+    [TestCase(new[] { "-r", "A()", "--timeout=5" },
+        "--timeout takes its value after a space: write '--timeout 5', not '--timeout=5'.")]
+    [TestCase(new[] { "-r", "A()", "--pid=42" },
+        "--pid takes its value after a space: write '--pid 42', not '--pid=42'.")]
+    [TestCase(new[] { "-r", "--script=f.cmdr" },
+        "--script takes its value after a space: write '--script f.cmdr', not '--script=f.cmdr'.")]
+    [TestCase(new[] { "-r", "A()", "--output=json" },
+        "--output takes its value after a space: write '--output json', not '--output=json'.")]
+    [TestCase(new[] { "-r", "A()", "--continue=1" }, "--continue takes no value.")]
+    public async Task Switch_with_equals_gives_64(string[] args, string message)
+    {
+        await using var session = await StartAppAsync();
+
+        var code = await Client(args);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().TrimEnd(), Is.EqualTo(message));
+            Assert.That(_out.ToString(), Is.Empty);
+            Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
+        });
+    }
+
+    [TestCase(new[] { "-r", "-r", "A()", "--output", "xml" }, "-r needs a line or a script: ")]
+    [TestCase(new[] { "-r", "A()", "-r", "--output", "xml" }, "-r needs a line or a script: ")]
+    [TestCase(new[] { "-r", "--continue", "--output", "xml" }, "--continue works only with lines or a script: ")]
+    [TestCase(new[] { "--output", "xml", "-r", "-r", "A()" }, "--output takes one value, json")]
+    [TestCase(new[] { "-r", "A()", "--pid=42", "--output", "xml" }, "--pid takes its value after a space: ")]
+    public async Task Misuse_is_reported_left_to_right(string[] args, string message)
+    {
+        await using var session = await StartAppAsync();
+
+        var code = await Client(args);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().Trim().Split(Environment.NewLine), Has.Length.EqualTo(1), "one message");
+            Assert.That(_error.ToString(), Does.StartWith(message), "the first misuse, left to right");
             Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
         });
     }
@@ -431,11 +637,15 @@ public class AttachClientTests
     {
         var path = AttachEndpoint.Describe(_appName, Environment.ProcessId + 300_000);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        // .NET removes a socket's file when the socket that bound it is disposed, so a closed socket leaves nothing:
+        // bind under another name and move the file into place, as a killed process leaves its file behind
+        var bound = path + ".bound";
         using (var stale = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
         {
-            // bound and closed: the file stays behind and nothing listens on it
-            stale.Bind(new UnixDomainSocketEndPoint(path));
+            stale.Bind(new UnixDomainSocketEndPoint(bound));
+            File.Move(bound, path);
         }
+        Assert.That(File.Exists(path), Is.True, "the stale file was made");
 
         try
         {

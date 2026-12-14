@@ -11,7 +11,10 @@ approval" step in `slice-new`, `slice-implement` and `slice-close`. Everything e
   the night branch, commits each slice, and parks a failed attempt on a `failed/...` branch. Agents never
   commit, switch branches, stash, merge, reset, clean or push (a hook refuses those commands). Any agent
   may run `pwsh scripts/night/nightctl.ps1 gate` to check the build and tests the way the runner will;
-  its other verbs are the runner's.
+  its other verbs are the runner's. The gate also runs `scripts/night/style.ps1` on the lines you added
+  (doc comments and guide prose rewrapped near 120 columns, `///` not `//` above declarations, classes
+  sealed); fix what it lists. The runner's own gate adds `-Linux`: the tests run again in WSL's Ubuntu,
+  so `[Platform("Linux")]` tests count; run `gate -Linux` yourself when the slice touches Linux code.
 - **The agents** do one phase each and hand over through files: `docs/slices/<id>/slice.md` (the slice
   itself, as in a day run) and `.claude/night/` (the runner's scratch folder, not in git).
 

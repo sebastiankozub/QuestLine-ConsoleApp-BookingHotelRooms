@@ -10,12 +10,16 @@ namespace Commandeer.Cmd.Attach;
 /// The requests the attach pipe may reach, checked against the app's commands at startup: the mapped ones, each with
 /// the mappings (<see cref="AttachRequestBuilder"/>) that cover it, plus <c>Help</c> and <c>Exit</c>, which are always
 /// reachable and need no check (design D31, D32). Parsing with <see cref="Commands"/> refuses everything else as an
-/// unknown command, with "did you mean" only among the mapped ones; <see cref="For"/> gives what one caller may run.
+/// unknown command, with "did you mean" only among the mapped ones; <see cref="Admits"/> runs the checks of one line's
+/// request type, and <see cref="For"/> gives what one caller may run now. Checks run for each line, never cached (D34).
 /// </summary>
 internal sealed class AttachMap
 {
     private readonly IReadOnlyDictionary<Type, IReadOnlyList<AttachRequestBuilder>> _mappings;
     private readonly IReadOnlyDictionary<Type, string> _names;
+
+    /// <summary>Each mapped command on its own, to find the type of a line that names it but does not parse.</summary>
+    private readonly IReadOnlyDictionary<Type, ConsoleCommands> _single;
 
     private AttachMap(
         ConsoleCommands commands, IReadOnlyDictionary<Type, IReadOnlyList<AttachRequestBuilder>> mappings,
@@ -24,6 +28,7 @@ internal sealed class AttachMap
         Commands = commands;
         _mappings = mappings;
         _names = names;
+        _single = mappings.Keys.ToDictionary(type => type, type => commands.Restrict([type]));
     }
 
     /// <summary>The mapped commands with their aliases, <c>Help</c> and <c>Exit</c> included.</summary>
@@ -68,8 +73,9 @@ internal sealed class AttachMap
     }
 
     /// <summary>
-    /// What <paramref name="caller"/> may run: the mapped commands whose every covering mapping admits it, with
-    /// <c>Help</c> and <c>Exit</c>; a remote <c>Help()</c> lists these (design D31).
+    /// What <paramref name="caller"/> may run now: the mapped commands whose every covering mapping admits it, with
+    /// <c>Help</c> and <c>Exit</c>; a remote <c>Help()</c> lists these, and an unknown line's "did you mean" suggests only
+    /// among them (design D31). It runs the checks of every mapped type, so the server calls it only for those lines.
     /// </summary>
     /// <param name="caller">The connection's caller.</param>
     /// <returns>The commands, for parsing, and the list <c>Help()</c> answers with.</returns>
@@ -82,6 +88,35 @@ internal sealed class AttachMap
         var commands = Commands.Restrict(allowed);
         var help = commands.All.OrderBy(c => c.Name is "Help" ? 1 : c.Name is "Exit" ? 2 : 0).ToList().AsReadOnly();
         return (commands, help);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="caller"/> passes every check of every mapping that covers <paramref name="type"/>: the
+    /// checks of one line, run when that line arrives (design D34). <c>Help</c> and <c>Exit</c> need none.
+    /// </summary>
+    /// <param name="type">The line's request type, one of the mapped ones.</param>
+    /// <param name="caller">The connection's caller.</param>
+    /// <returns>False when the type is not mapped, or a check fails or throws.</returns>
+    public bool Admits(Type type, ClaimsPrincipal caller) =>
+        _mappings.TryGetValue(type, out var covering) && covering.All(builder => builder.Admits(caller));
+
+    /// <summary>
+    /// The mapped request type a line names, also when its arguments do not parse, so a caller who may not run it is
+    /// refused by name before it is told what is wrong with the arguments.
+    /// </summary>
+    /// <param name="line">The line as sent.</param>
+    /// <returns>The type, or null when the line names no mapped command or is malformed.</returns>
+    public Type? TypeOf(string line)
+    {
+        var parsed = Commands.Parse(line);
+        if (parsed.IsSuccess)
+            return parsed.Value.GetType();
+        if (parsed.Error.Code is ConsoleCommands.UnknownCommandCode or ConsoleCommands.InvalidFormatCode)
+            return null;
+
+        // the name is a mapped command's: the one whose own parse knows it
+        return _single.FirstOrDefault(single => single.Value.Parse(line) is var own
+            && (own.IsSuccess || own.Error.Code != ConsoleCommands.UnknownCommandCode)).Key;
     }
 
     /// <summary>The command name of a request type, as <c>Help()</c> lists it.</summary>
