@@ -12,7 +12,8 @@ namespace Commandeer.Console;
 /// each attached <see cref="IOutputSink"/>, in the order attached. Each call returns a
 /// <see cref="SessionOutcome"/> whose <see cref="SessionOutcome.Kind"/> tells what it was. Disposing the session closes
 /// it without an exit outcome; a session from <see cref="CommandeerApp.BuildSessionAsync"/> also disposes the services
-/// it was built with, while one from <see cref="ICommandSessionFactory"/> leaves them to the app.
+/// it was built with, while one from <see cref="ICommandSessionFactory"/> leaves them to the app. Disposing waits for a
+/// running line, so don't await it from inside a sink.
 /// </remarks>
 public interface ICommandSession : IAsyncDisposable
 {
@@ -33,8 +34,10 @@ public interface ICommandSession : IAsyncDisposable
     /// request; the other sinks and the caller get it unchanged. Once the request has run, its outcome reaches every
     /// sink and the caller even if <paramref name="cancellationToken"/> is cancelled meanwhile. The session stays open.
     /// One line runs at a time: a call made while another line runs waits for it, then runs. The handler's result and
-    /// the sinks continue on the context this was called from, so a UI thread's sinks may touch its controls; don't
-    /// await another <see cref="ExecuteAsync"/> from inside a sink, which would wait for itself.
+    /// the sinks continue on the context this was called from, so a UI thread's sinks may touch its controls. Don't
+    /// await <see cref="ExecuteAsync"/>, <see cref="CloseAsync"/> or <see cref="IAsyncDisposable.DisposeAsync"/> from
+    /// inside a sink: they wait for the running line, which waits for the sink. A blank line neither waits nor
+    /// is cancelled.
     /// </summary>
     /// <param name="line">The line as typed; never null. End of input is the host's business.</param>
     /// <param name="cancellationToken">Cancels the request the line became; passed on to the handler and the sinks.</param>
@@ -50,7 +53,7 @@ public interface ICommandSession : IAsyncDisposable
     /// <summary>
     /// Closes the session at the end of input: the sinks get one exit outcome with an empty line, and
     /// <see cref="IsClosed"/> becomes true. Does nothing on a session that is already closed. Waits for a line that
-    /// is running.
+    /// is running, so don't await it from inside a sink.
     /// </summary>
     /// <param name="cancellationToken">Passed on to the sinks.</param>
     /// <returns>A task that completes when every sink has the exit outcome.</returns>

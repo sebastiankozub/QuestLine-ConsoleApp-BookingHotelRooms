@@ -44,11 +44,14 @@ public partial class ForecastForm(string[] args) : Form
 handlers, fails at once on a command without a handler, builds the services and runs the `OnStart`
 actions. Then it gives you the session instead of starting a prompt loop. Nothing reads `app.Input` and
 nothing writes a prompt. With no output attached the session writes nothing anywhere: unlike the console
-host, it has no JSON default, and the outcomes are only what `ExecuteAsync` returns.
+host, it has no JSON default, and the outcomes are only what `ExecuteAsync` returns. A builder makes one
+session: a second `BuildSessionAsync` or `RunAsync` throws, so create a new builder for another one.
 
 `app.AddEventOutput()` is an output like any other (see [Output and the prompt](output-and-prompt.md)):
 it gets every outcome after the outputs attached before it. Its `Written` event hands you the
-`SessionOutcome` with the handler's C# value, so a form can draw a chart from it.
+`SessionOutcome` with the handler's C# value, so a form can draw a chart from it. Each subscriber is
+called on its own: one that throws gets the outcome again as an `Unexpected` failure without the request,
+and the other subscribers and outputs see the line once.
 
 ## From your own container
 
@@ -67,7 +70,8 @@ await session.ExecuteAsync("Forecast(Oslo, 3)");
 ```
 
 `AddCommandeer` is the registration `CommandeerApp` uses too. It checks right away that every command has
-one handler, so register any handler you add by hand before you call it. `CreateSession` takes the outputs
+one handler, so register any handler you add by hand before you call it. Call it once per container, with
+every assembly to scan; the factory then makes as many sessions as you need. `CreateSession` takes the outputs
 for that session, in order; none is fine.
 
 ## Threads and order
@@ -76,8 +80,9 @@ for that session, in order; none is fine.
   `ExecuteAsync` was called from. Called from a WinForms or WPF event handler, your outputs run on the UI
   thread and can touch controls directly.
 * **One line at a time.** A second `ExecuteAsync` while a line is running waits for it, then runs. The
-  outputs see the lines in the order they were run. Don't await `ExecuteAsync` from inside an output: it
-  would wait for itself.
+  outputs see the lines in the order they were run. Don't await `ExecuteAsync`, `CloseAsync` or
+  `DisposeAsync` from inside an output (a `Written` handler included): they wait for the running line, which
+  waits for the output. A blank line neither waits nor is cancelled.
 * **Closed is final.** After `Exit()`, `CloseAsync()` or disposing, `ExecuteAsync` throws
   `InvalidOperationException`, also for a line that was waiting when the session closed. Keep the session
   in a field and check `IsClosed` before each line.

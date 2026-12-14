@@ -292,8 +292,11 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
   handlers and an `ICommandSessionFactory` in any container, and `RunAsync` uses the same registration; the
   missing-handler check runs there. `ICommandSession` is `IAsyncDisposable`: disposing closes without an exit
   outcome. One line runs at a time: a second `ExecuteAsync` waits, and a line that waited throws
-  `InvalidOperationException` when the line before it closed the session. An `ICommandSession` you implement
-  yourself (a test fake) needs a `DisposeAsync`.
+  `InvalidOperationException` when the line before it closed the session; a blank line neither waits nor is
+  cancelled. Each `Written` subscriber is called on its own, and only one that throws gets the `Unexpected`
+  retry. A builder makes one session (`BuildSessionAsync` or `RunAsync`), and `AddCommandeer` is called once
+  per container; a second call says so. An `ICommandSession` you implement yourself (a test fake) needs a
+  `DisposeAsync`.
 
 ---
 

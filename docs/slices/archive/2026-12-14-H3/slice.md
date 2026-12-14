@@ -1,6 +1,6 @@
 # H3 Embedding
 
-Status: in progress
+Status: done
 Plan row: | H3 Embedding | `services.AddCommandeer(assemblies)` registers the command registry, dispatcher and session factory in any container, and `CommandeerApp` uses the same registration, so every host has one setup; a session can be built from any `IServiceProvider`. On top of it `app.BuildSessionAsync()` (services and `OnStart`, no console) and `app.AddEventOutput()` raising `Written`; sinks are called on the caller's context; one command at a time per session. The design's embedding example keeps the session in a field and checks `IsClosed` before each line (`ExecuteAsync` throws once the session is closed). | M | H2a | tests: a session from a plain `ServiceCollection`; a test `SynchronizationContext` sees every sink call; two overlapping `ExecuteAsync` calls run in order; the console app's tests pass unchanged. |
 
 ## Goal
@@ -97,5 +97,14 @@ Deletes nothing public; the scan and handler check leave `CommandeerApp.RunAsync
   none from the container until R4. Disposing a session closes it without an exit outcome and disposes
   the provider only when the session owns it. `AddCommandeer` checks that every command has a handler when it
   is called, so handlers added by hand must be registered before it, as with `AddCommandeerCqrs`.
+- Review (2026-12-14, /code-review): five findings, all fixed in the slice with tests where testable.
+  `EventSink` calls each subscriber on its own, so only the one that throws gets the `Unexpected` retry
+  (`EventSinkTests.ThrowingSubscriber_OnlyItGetsTheRetry`); a builder makes one session and `AddCommandeer`
+  runs once per container, each with a clear error (`BuildingTwice_Throws_NamingTheCause`,
+  `AddCommandeer_Twice_Throws_NamingTheCause`); a blank line neither waits nor is cancelled
+  (`BlankLine_WithCancelledToken_IsStillBlank`); `IsClosed` is volatile; the docs say not to await
+  `CloseAsync` or `DisposeAsync` from an output either.
+- Manual check: the smoke script was run (piped) after the implementation and after the review fixes;
+  output unchanged. Nothing else to check by hand until D2.
 - Examples approved 2026-12-14. Branch for M2 (H3, D1, D2): `feature/m2-inside-other-apps`, cut from
   `feature/s4-hotel-california`.

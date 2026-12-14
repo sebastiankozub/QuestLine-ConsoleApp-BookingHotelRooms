@@ -89,4 +89,16 @@ public class CommandeerServiceCollectionTests
             Assert.That(outcome.Result.Value, Is.EqualTo("echo again"));
         });
     }
+
+    [Test]
+    public void AddCommandeer_Twice_Throws_NamingTheCause()
+    {
+        CommandeerAppTests.RegisterOrphanHandlers(_services);
+        _services.AddCommandeer(typeof(CommandeerServiceCollectionTests).Assembly);
+
+        var failure = Assert.Throws<InvalidOperationException>(
+            () => _services.AddCommandeer(typeof(CommandeerServiceCollectionTests).Assembly));
+
+        Assert.That(failure!.Message, Does.Contain("AddCommandeer was already called"));
+    }
 }

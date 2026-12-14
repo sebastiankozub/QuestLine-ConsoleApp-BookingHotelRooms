@@ -22,6 +22,7 @@ public sealed class CommandeerApp
     private readonly IConfiguration _arguments;
     private readonly List<Func<IServiceProvider, Task>> _startup = [];
     private readonly List<IOutputSink> _outputs = [];
+    private bool _built;
 
     private CommandeerApp(string[] args) => _arguments = new ConfigurationBuilder().AddCommandLine(args).Build();
 
@@ -147,7 +148,8 @@ public sealed class CommandeerApp
     /// </param>
     /// <returns>An open session with the attached outputs.</returns>
     /// <exception cref="InvalidOperationException">
-    /// A command is declared badly, has no handler, or has two handlers; no <see cref="OnStart"/> action has run.
+    /// A command is declared badly, has no handler, or has two handlers; no <see cref="OnStart"/> action has run. Or the
+    /// app was already built: a builder makes one session, with this or <see cref="RunAsync"/>.
     /// </exception>
     public async Task<ICommandSession> BuildSessionAsync(params Assembly[] assemblies) =>
         await StartAsync(assemblies, _outputs.ToList());
@@ -163,7 +165,8 @@ public sealed class CommandeerApp
     /// </param>
     /// <returns>A task that completes after <c>Exit()</c> or the end of input.</returns>
     /// <exception cref="InvalidOperationException">
-    /// A command is declared badly, has no handler, or has two handlers; nothing has run yet.
+    /// A command is declared badly, has no handler, or has two handlers; nothing has run yet. Or the app was already
+    /// built: a builder makes one session, with this or <see cref="BuildSessionAsync"/>.
     /// </exception>
     public async Task RunAsync(params Assembly[] assemblies)
     {
@@ -180,6 +183,11 @@ public sealed class CommandeerApp
     // One setup for every host: the AddCommandeer registration, the provider, OnStart, then a session that owns the provider.
     private async Task<CommandSession> StartAsync(Assembly[] assemblies, IReadOnlyList<IOutputSink> outputs)
     {
+        if (_built)
+            throw new InvalidOperationException(
+                "The app was already built: a builder makes one session, with BuildSessionAsync or RunAsync. Create another builder for another session.");
+        _built = true;
+
         if (assemblies.Length == 0)
             assemblies = [Assembly.GetEntryAssembly()
                 ?? throw new InvalidOperationException("There is no entry assembly: pass the assemblies to scan.")];

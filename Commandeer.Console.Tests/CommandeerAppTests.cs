@@ -496,4 +496,20 @@ public class CommandeerAppTests
             Assert.That(_sink.Outcomes, Is.Empty, "no exit outcome on dispose");
         });
     }
+
+    [Test]
+    public async Task BuildingTwice_Throws_NamingTheCause()
+    {
+        var app = CreateApp([]);
+        await using var session = await app.BuildSessionAsync(typeof(CommandeerAppTests).Assembly);
+
+        var again = Assert.ThrowsAsync<InvalidOperationException>(() => app.BuildSessionAsync(typeof(CommandeerAppTests).Assembly));
+        var run = Assert.ThrowsAsync<InvalidOperationException>(() => app.RunAsync(typeof(CommandeerAppTests).Assembly));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(again!.Message, Does.Contain("already built"));
+            Assert.That(run!.Message, Does.Contain("already built"));
+        });
+    }
 }

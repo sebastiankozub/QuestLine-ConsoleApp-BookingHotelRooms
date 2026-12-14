@@ -30,7 +30,8 @@ public static class CommandeerServiceCollectionExtensions
     /// <exception cref="ArgumentNullException"><paramref name="services"/> or <paramref name="assemblies"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="assemblies"/> is empty.</exception>
     /// <exception cref="InvalidOperationException">
-    /// A command is declared badly, has no handler, or has two handlers.
+    /// A command is declared badly, has no handler, or has two handlers; or <c>AddCommandeer</c> was already called on
+    /// <paramref name="services"/>.
     /// </exception>
     public static IServiceCollection AddCommandeer(this IServiceCollection services, params Assembly[] assemblies) =>
         AddCommandeerWithAliases(services, assemblies, aliases: null);
@@ -54,6 +55,11 @@ public static class CommandeerServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(assemblies);
         if (assemblies.Length == 0)
             throw new ArgumentException("Pass at least one assembly to scan for commands and handlers.", nameof(assemblies));
+
+        // a second call would register every handler again and fail on "Two handlers", which hides the cause
+        if (services.Any(service => service.ServiceType == typeof(ICommandSessionFactory)))
+            throw new InvalidOperationException(
+                "AddCommandeer was already called on this container: call it once, with every assembly to scan.");
 
         // only public request types become commands
         var types = assemblies.Distinct()

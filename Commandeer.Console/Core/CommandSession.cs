@@ -26,14 +26,26 @@ internal sealed class CommandSession(
     public IReadOnlyList<CommandInfo> Commands { get; } =
         commands.All.OrderBy(c => c.Name is "Help" ? 1 : c.Name is "Exit" ? 2 : 0).ToList().AsReadOnly();
 
+    // volatile: DisposeAsync may close the session from another thread while a UI thread checks IsClosed
+    private volatile bool _closed;
+
     /// <inheritdoc />
-    public bool IsClosed { get; private set; }
+    public bool IsClosed
+    {
+        get => _closed;
+        private set => _closed = value;
+    }
 
     /// <inheritdoc />
     public async Task<SessionOutcome> ExecuteAsync(string line, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(line);
         ThrowIfClosed();
+
+        // a blank line sends nothing and reaches no sink: no turn to wait for, nothing to cancel
+        if (string.IsNullOrWhiteSpace(line))
+            return new SessionOutcome(line, OutcomeKind.Blank, null, Done);
+
         cancellationToken.ThrowIfCancellationRequested();
 
         // No ConfigureAwait(false) here either: after the wait the line and its sinks go on on the caller's context.
@@ -42,9 +54,6 @@ internal sealed class CommandSession(
         {
             // a line that waited may find the session closed by the one before it
             ThrowIfClosed();
-
-            if (string.IsNullOrWhiteSpace(line))
-                return new SessionOutcome(line, OutcomeKind.Blank, null, Done);
 
             var outcome = await RunAsync(line, cancellationToken);
             await DeliverAsync(outcome, cancellationToken);

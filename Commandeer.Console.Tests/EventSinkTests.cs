@@ -95,4 +95,30 @@ public class EventSinkTests
             Assert.That(outcome.Request, Is.EqualTo(new CommandeerAppTests.NoteCommand("a")));
         });
     }
+
+    [Test]
+    public async Task ThrowingSubscriber_OnlyItGetsTheRetry()
+    {
+        var output = _app.AddEventOutput();
+        var log = new List<SessionOutcome>();
+        var chart = new List<SessionOutcome>();
+        output.Written += log.Add;
+        output.Written += outcome =>
+        {
+            chart.Add(outcome);
+            if (chart.Count == 1)
+                throw new InvalidOperationException("chart failed");
+        };
+
+        await using var session = await BuildAsync();
+        var outcome = await session.ExecuteAsync("Note(a)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(log, Is.EqualTo(new[] { outcome }), "the log saw the line once, as it ran");
+            Assert.That(chart, Has.Count.EqualTo(2));
+            Assert.That(chart[1].Result.Error.Message, Is.EqualTo("chart failed"));
+            Assert.That(_sink.Outcomes, Is.EqualTo(new[] { outcome }));
+        });
+    }
 }

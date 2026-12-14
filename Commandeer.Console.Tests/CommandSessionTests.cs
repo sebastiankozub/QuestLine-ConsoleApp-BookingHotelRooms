@@ -705,4 +705,13 @@ public class CommandSessionTests
             Assert.That(_log.Select(entry => entry.Outcome.Line), Is.EqualTo(new[] { "Gate()", "Exit()" }));
         });
     }
+
+    [Test]
+    public async Task BlankLine_WithCancelledToken_IsStillBlank()
+    {
+        // a blank line sends nothing, so there is nothing to cancel
+        var outcome = await _session.ExecuteAsync("  ", new CancellationToken(canceled: true));
+
+        Assert.That(outcome.Kind, Is.EqualTo(OutcomeKind.Blank));
+    }
 }
