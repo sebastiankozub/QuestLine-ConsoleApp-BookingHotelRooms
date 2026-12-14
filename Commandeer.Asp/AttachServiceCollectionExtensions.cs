@@ -57,7 +57,9 @@ public static class AttachServiceCollectionExtensions
             return setup;
         });
         Caller.Register(services);
-        services.AddHostedService<AttachHostedService>();
+        // one instance, as hosted service and by its type, so RunOrProcessAsync can read its listen failure
+        services.AddSingleton<AttachHostedService>();
+        services.AddHostedService(provider => provider.GetRequiredService<AttachHostedService>());
 
         return services;
     }

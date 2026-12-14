@@ -120,11 +120,17 @@ internal sealed class AttachSetup : ISessionHook
             AttachEndpoint.ResolveGroup(group);
     }
 
+    /// <summary>
+    /// True when <see cref="StartAsync"/> would open the pipe: attach is <see cref="Enabled"/> and the configuration does
+    /// not switch it off with <c>false</c> under <see cref="EnabledKey"/>. Read when asked, as a session starts.
+    /// </summary>
+    internal bool IsOn => Enabled && !IsSwitchedOff();
+
     /// <inheritdoc />
     /// <exception cref="IOException">The pipe or socket exists already or cannot be created; on Linux its path is too long.</exception>
     public Task<IAsyncDisposable?> StartAsync(HostedSession hosted)
     {
-        if (!Enabled || IsSwitchedOff())
+        if (!IsOn)
             return Task.FromResult<IAsyncDisposable?>(null);
 
         var name = Options.AppName;

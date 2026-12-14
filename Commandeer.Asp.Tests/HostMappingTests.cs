@@ -36,7 +36,7 @@ public sealed class HostMappingTests
     }
 
     [Test]
-    public async Task Mapping_a_non_command_fails_before_running()
+    public void Mapping_a_non_command_fails_before_running()
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
@@ -52,7 +52,6 @@ public sealed class HostMappingTests
 
         var (third, _) = BuildWithStringMapped([]);
         var startFailure = Assert.ThrowsAsync<InvalidOperationException>(() => third.StartAsync());
-        await Task.Delay(100);
 
         Assert.Multiple(() =>
         {

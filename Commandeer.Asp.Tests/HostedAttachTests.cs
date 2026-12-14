@@ -83,6 +83,13 @@ public sealed class HostedAttachTests
 
     private bool PipeExists => AttachEndpoint.Exists(_appName, Environment.ProcessId);
 
+    private IReadOnlyList<LogEvent> AttachEvents(LogLevel level) =>
+        _loggers.Events.Where(e => e.Category == "Commandeer.Attach" && e.Level == level).ToList();
+
+    /// <summary>The test host with <paramref name="timeout"/> as its shutdown timeout.</summary>
+    private IHost BuildWithShutdownTimeout(TimeSpan timeout) =>
+        Build([], builder => builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = timeout));
+
     [Test]
     public async Task Without_p_the_host_runs_until_stopped()
     {
@@ -235,6 +242,135 @@ public sealed class HostedAttachTests
                 Assert.That(AuditEvents.Single().Fields["Outcome"], Is.EqualTo("Failed"));
                 Assert.That(PipeExists, Is.False);
             });
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    [Test]
+    public async Task Switched_off_pipe_gives_the_sinks_no_exit_outcome()
+    {
+        var sink = new RecordingSink();
+        var host = Build([], builder =>
+        {
+            builder.Configuration["Commandeer:Attach:Enabled"] = "false";
+            builder.Services.AddSingleton<IOutputSink>(sink);
+        });
+        host.MapAttach<CountQuery>();
+
+        await host.StartAsync();
+        var existed = PipeExists;
+        await host.StopAsync().WaitAsync(Wait.Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(existed, Is.False, "no pipe");
+            Assert.That(sink.Outcomes, Is.Empty, "no outcome at all, no exit outcome either");
+        });
+    }
+
+    [Test]
+    public async Task Pipe_that_cannot_listen_stops_the_host()
+    {
+        await using var taken = AttachEndpoint.Listen(_appName, Environment.ProcessId);
+        var sink = new RecordingSink();
+        var host = Build([], builder => builder.Services.AddSingleton<IOutputSink>(sink));
+        host.MapAttach<CountQuery>();
+
+        var failure = Assert.ThrowsAsync<IOException>(
+            () => CommandeerHostExtensions.RunOrProcessAsync(host, [], _out, _error).WaitAsync(Wait.Patience));
+        var errors = AttachEvents(LogLevel.Error);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure!.Message, Does.Contain("exists already"));
+            Assert.That(errors, Has.Count.EqualTo(1), "logged once in Commandeer.Attach");
+            Assert.That(errors.Select(e => e.Exception), Has.One.SameAs(failure), "naming the exception");
+            Assert.That(sink.Outcomes, Is.Empty, "no outcome reached the container's sink");
+        });
+    }
+
+    [Test]
+    public async Task Pipe_that_cannot_listen_stops_a_plain_host()
+    {
+        await using var taken = AttachEndpoint.Listen(_appName, Environment.ProcessId);
+        var host = Build([]);
+        host.MapAttach<CountQuery>();
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(stopping.SetResult);
+
+        await host.StartAsync().WaitAsync(Wait.Patience);
+        await stopping.Task.WaitAsync(Wait.Patience);
+        await host.WaitForShutdownAsync().WaitAsync(Wait.Patience);
+        var errors = AttachEvents(LogLevel.Error);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(errors, Has.Count.EqualTo(1));
+            Assert.That(errors.Single().Exception, Is.InstanceOf<IOException>());
+            Assert.That(errors.Single().Exception!.Message, Does.Contain("exists already"));
+        });
+    }
+
+    [Test]
+    public async Task Line_outliving_the_shutdown_timeout_does_not_fail_the_stop()
+    {
+        var host = BuildWithShutdownTimeout(TimeSpan.FromMilliseconds(200));
+        host.MapAttach<HoldCommand>();
+        var gate = host.Services.GetRequiredService<HoldGate>();
+        await host.StartAsync();
+
+        try
+        {
+            var remote = RemoteAsync("Hold(x)");
+            await gate.Started.WaitAsync(Wait.Patience);
+
+            Assert.DoesNotThrowAsync(() => host.StopAsync().WaitAsync(Wait.Patience), "the stop returns");
+            var endedBeforeRelease = gate.Ended.IsCompleted;
+            var warnings = AttachEvents(LogLevel.Warning);
+
+            gate.Release();
+            await remote;
+            await gate.Ended.WaitAsync(Wait.Patience);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(endedBeforeRelease, Is.False, "the stop did not wait for the line");
+                Assert.That(warnings, Has.Count.EqualTo(1), "a warning in Commandeer.Attach");
+                Assert.That(gate.RemoteAtEnd, Is.True, "the line still ended with its caller (F18)");
+            });
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    [Test]
+    public async Task Run_returns_0_when_a_line_outlives_the_shutdown_timeout()
+    {
+        var host = BuildWithShutdownTimeout(TimeSpan.FromMilliseconds(200));
+        host.MapAttach<HoldCommand>();
+        var gate = host.Services.GetRequiredService<HoldGate>();
+        var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lifetime.ApplicationStarted.Register(started.SetResult);
+
+        try
+        {
+            var running = CommandeerHostExtensions.RunOrProcessAsync(host, [], _out, _error);
+            await started.Task.WaitAsync(Wait.Patience);
+            var remote = RemoteAsync("Hold(x)");
+            await gate.Started.WaitAsync(Wait.Patience);
+
+            lifetime.StopApplication();
+            var code = await running.WaitAsync(Wait.Patience);
+            gate.Release();
+            await remote;
+
+            Assert.That(code, Is.EqualTo(0));
         }
         finally
         {

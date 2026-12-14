@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace Commandeer.Asp.Tests;
 
 // This assembly is the app the tests host (lesson "Test assemblies are scanned as apps"): its public requests become
-// the commands Count(), City(), Fail(), Boom(), Hold(text) and Secret().
+// the commands Count(), City(), Fail(), Boom(), Hold(text), Secret() and WhoAmI().
 
 /// <summary>A query that answers the value of the host's <see cref="HostCounter"/> singleton.</summary>
 public sealed record CountQuery : IQuery<int>;
@@ -28,6 +28,14 @@ public sealed record HoldCommand(string Text) : ICommand;
 
 /// <summary>A command that no test maps for the attach pipe.</summary>
 public sealed record SecretCommand : ICommand;
+
+/// <summary>A query whose handler takes <see cref="ICaller"/> in its constructor and answers who it is.</summary>
+public sealed record WhoAmIQuery : IQuery<WhoAmIAnswer>;
+
+/// <summary>What <see cref="WhoAmIQuery"/> answers.</summary>
+/// <param name="Name">The caller's name.</param>
+/// <param name="IsRemote">True for a caller read from the attach pipe.</param>
+public sealed record WhoAmIAnswer(string? Name, bool IsRemote);
 
 /// <summary>The counter <see cref="CountQuery"/> answers, a singleton of the host.</summary>
 internal sealed class HostCounter
@@ -105,6 +113,18 @@ internal sealed class HoldCommandHandler(HoldGate gate, IServiceProvider service
         gate.End();
         return Result.Success(Unit.Value);
     }
+}
+
+/// <summary>Answers the <see cref="ICaller"/> it was created with: it needs one registered.</summary>
+/// <param name="caller">The caller of the line.</param>
+internal sealed class WhoAmIQueryHandler(ICaller caller) : IQueryHandler<WhoAmIQuery, WhoAmIAnswer>
+{
+    /// <summary>Answers the caller's name and whether it is remote.</summary>
+    /// <param name="request">Not used.</param>
+    /// <param name="cancellationToken">Not used.</param>
+    /// <returns>The caller.</returns>
+    public Task<Result<WhoAmIAnswer>> HandleAsync(WhoAmIQuery request, CancellationToken cancellationToken) =>
+        Task.FromResult(Result.Success(new WhoAmIAnswer(caller.Principal.Identity?.Name, caller.IsRemote)));
 }
 
 internal sealed class SecretCommandHandler : ICommandHandler<SecretCommand>

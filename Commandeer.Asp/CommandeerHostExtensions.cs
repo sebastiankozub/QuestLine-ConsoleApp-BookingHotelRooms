@@ -94,6 +94,10 @@ public static class CommandeerHostExtensions
     /// The host's services have no <c>AddCommandeer</c>, or a mapped type is not one of the app's commands (before any
     /// line runs or the host starts).
     /// </exception>
+    /// <exception cref="IOException">
+    /// Without <c>-p</c>: the attach pipe could not listen once the host had started (it exists already, or on Linux its
+    /// socket path is too long), so the host stopped; thrown once it has stopped.
+    /// </exception>
     public static Task<int> RunOrProcessAsync(this IHost host, string[] args) =>
         RunOrProcessAsync(host, args, System.Console.Out, System.Console.Error);
 
@@ -108,6 +112,7 @@ public static class CommandeerHostExtensions
     /// <returns>The exit code.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">As for <see cref="RunOrProcessAsync(IHost, string[])"/>.</exception>
+    /// <exception cref="IOException">As for <see cref="RunOrProcessAsync(IHost, string[])"/>.</exception>
     internal static async Task<int> RunOrProcessAsync(IHost host, string[] args, TextWriter output, TextWriter error)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -135,7 +140,12 @@ public static class CommandeerHostExtensions
 
         if (!arguments.IsProcess)
         {
+            // read before the run: RunAsync disposes the host's services
+            var pipe = services.GetService<AttachHostedService>();
             await host.RunAsync();
+
+            // a pipe that could not listen stopped the host: fail as a console app fails at start (F11)
+            pipe?.ListenFailure?.Throw();
             return ExitCodes.Success;
         }
 

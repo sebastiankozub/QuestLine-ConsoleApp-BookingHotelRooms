@@ -168,4 +168,26 @@ public sealed class HostProcessTests
             Assert.That(Environment.ExitCode, Is.EqualTo(expected));
         });
     }
+
+    [Test]
+    public async Task Caller_needs_add_attach()
+    {
+        string[] args = ["-p", "WhoAmI()"];
+        var without = HostTestApp.Build(args, _appName, attach: false);
+        _hosts.Add(without);
+        var withoutCode = await RunAsync(without, args);
+
+        _out.GetStringBuilder().Clear();
+        var with = Build(args, builder => builder.Configuration["Commandeer:Attach:Enabled"] = "false");
+        var withCode = await RunAsync(with, args);
+        var answer = JsonDocument.Parse(OutputLines.Single()).RootElement.GetProperty("value");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(withoutCode, Is.EqualTo(70), "without AddAttach() the handler cannot be resolved");
+            Assert.That(withCode, Is.EqualTo(0), "AddAttach() with the pipe switched off registers ICaller");
+            Assert.That(answer.GetProperty("isRemote").GetBoolean(), Is.False);
+            Assert.That(answer.GetProperty("name").GetString(), Does.EndWith(Environment.UserName).IgnoreCase, "the process's own user");
+        });
+    }
 }

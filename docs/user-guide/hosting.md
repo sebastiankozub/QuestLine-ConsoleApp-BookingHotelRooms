@@ -35,7 +35,9 @@ await host.RunOrProcessAsync(args);                                      // -p: 
   handlers and mediator are not touched. `AddCommandeer(aliases, assemblies)` takes aliases too, as
   `app.Aliases` does for a console app.
 * **`AddAttach(o => ...)`** registers the attach pipe as a hosted service and `ICaller`. It takes the same
-  `AttachOptions` as `app.EnableAttach(...)`: the app's name, the operators group and the limits.
+  `AttachOptions` as `app.EnableAttach(...)`: the app's name, the operators group and the limits. A host without
+  `AddAttach()` has no `ICaller`, for `-p` too: a handler that takes one cannot be created and its line gives 70. An
+  app that wants `ICaller` but no pipe calls `AddAttach()` and sets `Commandeer:Attach:Enabled = false`.
 * **`host.MapAttach<T>()`**, `host.MapAttachQueries()` and `host.MapAttachAll()` choose what the pipe may reach,
   with `.Require(...)` checks, as in [Attaching from another window](attach.md). Calling them on a host without
   `AddAttach()` throws.
@@ -47,7 +49,7 @@ await host.RunOrProcessAsync(args);                                      // -p: 
 | `app -p "PendingOrders()"` | the line runs with the host's container and configuration; the host is **not** started | 0, 1, 2 or 70 |
 | `app -p --script s.cmdr --continue` | the lines of the file, as in [Runs and scripts](runs-and-scripts.md) | the first failure's code |
 | `app -p=X()` | nothing runs; the hint goes to stderr | 64 |
-| `app` | `host.RunAsync()`: the host runs until it stops (Ctrl+C, `StopApplication()`) | 0 |
+| `app` | `host.RunAsync()`: the host runs until it stops (Ctrl+C, `StopApplication()`) | 0, or throws the pipe's `IOException` when it could not listen |
 
 The codes are a console app's (see [Runs and scripts](runs-and-scripts.md)). For `-p` and for misuse,
 `RunOrProcessAsync` also sets `Environment.ExitCode`, so a top-level `await host.RunOrProcessAsync(args);` that
@@ -73,22 +75,29 @@ builder.Services.AddSingleton<IOutputSink>(new TextSink(Console.Out, new MyForma
   stdout and the exit outcome is left out. With `--output json`, a `TextSink` on `Console.Out` is replaced by that
   JSON line and the other outputs still run.
 * The attach pipe's lines run in a session of their own, whose outputs are the same registered sinks. With none, the
-  reply over the pipe is the only output.
+  reply over the pipe is the only output. When the host stops, that session is disposed: its outputs get no exit
+  outcome (unlike a console app at the end of its input).
 
 ## The attach pipe in a host
 
 * **It listens once the host has started.** The hosted service waits for `IHostApplicationLifetime.ApplicationStarted`
   before it opens the pipe, so no line is taken while hosted services are still starting.
+* **A pipe that cannot open stops the host.** When the pipe exists already or, on Linux, its socket path is too long,
+  the `IOException` is logged as an error (category `Commandeer.Attach`) and the hosted service calls
+  `StopApplication()`, so the host does not run on without its pipe. `RunOrProcessAsync` then throws that
+  `IOException` once the host has stopped, as a console app fails at start; a host run with `RunAsync()` only stops.
 * **It stops with the host.** When the host stops, a client waiting for a reply sees the connection close without one
   (`-r` gives "The running app closed the connection." and 70). A line already running ends with its caller and is
   audited `Failed`, and a line still waiting for its turn is dropped and audited `Refused`. The host's stop waits for
-  the running line, up to its shutdown timeout.
+  the running line up to its shutdown timeout (`HostOptions.ShutdownTimeout`). Then it logs a warning (category
+  `Commandeer.Attach`) and returns, so `RunOrProcessAsync` still returns 0; the line goes on until it ends.
 * **Configuration switches it off.** `Commandeer:Attach:Enabled = false` in the host's configuration (appsettings,
-  environment, command line) leaves the pipe closed; `-p` still works. Configuration never switches it on.
+  environment, command line) leaves the pipe closed and creates no session for it; `-p` still works. Configuration
+  never switches it on.
 * **Lines run on the thread pool**, one at a time, with the host's root services. The audit goes through the host's
   `ILoggerFactory` (category `Commandeer.Attach`).
 * **There is no `HttpContext`** in a handler a line reaches: a line from `-r` or `-p` is not an HTTP request. A
-  handler that needs the caller takes `ICaller`.
+  handler that needs the caller takes `ICaller`, which `AddAttach()` registers.
 
 ## Logging in a `-p` run
 
