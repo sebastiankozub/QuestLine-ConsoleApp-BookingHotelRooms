@@ -48,16 +48,14 @@ A parameter can be any of these types. Each argument is trimmed and parsed with 
 A parameter with a default value is optional: `record Top(int Count = 10)` accepts `Top()` and `Top(3)`.
 Only trailing arguments can be left out, and an empty argument such as `Top(, 3)` is an error.
 
-If the constructor throws an `ArgumentException`, the user gets a `Validation` error that names the
-parameter. Simple invariants can therefore live in the request:
+Rules about a request's values (ranges, lengths, "must exist") belong in a validator, not in the
+request's constructor: see [Validators](#validators). A validator runs for every caller, the prompt, a
+form or a test, and returns a `Validation` result; a constructor that throws is a `Validation` error only
+at the prompt, and an exception everywhere else.
 
-```csharp
-public record TopQuery(int Count) : IQuery<IReadOnlyList<string>>
-{
-    public int Count { get; } = Count > 0 ? Count : throw new ArgumentOutOfRangeException(nameof(Count), "must be positive");
-}
-// Top(0) → [Validation] 'count': must be positive Usage: Top(count)
-```
+A constructor that throws an `ArgumentException` anyway is caught at the prompt as a safety net: the user
+gets a `Validation` error that names the parameter, instead of an `Unexpected` one. Keep constructors for
+what makes a value a value at all, such as your own `IParsable<T>` types (a bad one is a `Parse` error).
 
 ## Handlers
 
@@ -89,8 +87,9 @@ public class SearchHandler(IHotelService hotels) : IQueryHandler<SearchQuery, Se
 
 ## Validators
 
-Validators keep rules out of handlers. Any number of them can exist for one request type. They run in
-registration order before the handler, and the first failure stops the request.
+Validators are the one place for a request's rules: they keep rules out of handlers and out of request
+constructors. Any number of them can exist for one request type. They run in registration order before
+the handler, and the first failure stops the request.
 
 ```csharp
 public class SearchQueryValidator : IValidator<SearchQuery>
@@ -100,7 +99,19 @@ public class SearchQueryValidator : IValidator<SearchQuery>
             ? Result.Success()
             : Error.Validation("hotelId must be at most 10 characters.");
 }
+
+public record TopQuery(int Count) : IQuery<IReadOnlyList<string>>;   // no rules in the request
+
+public class TopQueryValidator : IValidator<TopQuery>
+{
+    public Result Validate(TopQuery query) =>
+        query.Count > 0 ? Result.Success() : Error.Validation("count must be positive.");
+}
 ```
+
+FluentValidation's `AbstractValidator<T>` replaces `IValidator<T>` (plan C4): every failure at once, each
+with its field, async rules and DI services. Validators then move over one for one; there is still only
+one kind.
 
 Validators are found by the same assembly scan and are transient.
 

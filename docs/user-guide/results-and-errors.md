@@ -42,7 +42,7 @@ An `Error` is a `Code` that code can match on, a `Message` for the user, and opt
 | Code | Created with | Who produces it |
 |---|---|---|
 | `Parse` | `Error.Parse(msg)` | the binder: wrong number of arguments, or a value of the wrong type |
-| `Validation` | `Error.Validation(msg)` | your validators; the binder when a request's constructor throws `ArgumentException` |
+| `Validation` | `Error.Validation(msg)` | your validators (the place for a request's rules); the binder as a safety net when a request's constructor throws `ArgumentException` |
 | `NotFound` | `Error.NotFound(msg)` | your handlers |
 | `Conflict` | `Error.Conflict(msg)` | your handlers: the request clashes with the current state (room already booked) |
 | `Forbidden` | `Error.Forbidden(msg)` | your handlers: the caller may not do this |

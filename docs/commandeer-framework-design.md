@@ -238,7 +238,8 @@ public class ListOrdersQueryValidator : AbstractValidator<ListOrdersQuery>    //
 ```
 
 Validators are found by scanning, like handlers, and may take services from DI (for example to check
-that a customer exists). Every failure comes back in one `Validation` error.
+that a customer exists). Every failure comes back in one `Validation` error. Validators are the only place for a request's rules
+(D23): a request's constructor keeps none.
 
 ### 3.3 The app's presentation
 
@@ -798,6 +799,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D21 | Securing attach | **Like a REST API in ASP.NET:** requests are mapped (`MapAttach<T>()`), each with its own authorization (`RequireAuthorization(policy)`, or `Require(...)` without ASP.NET); unmapped means unreachable; every caller identified (pipe identity by default, tokens opt-in); every attempt audited; local only; only deployed code runs (6.13). `-p`, the prompt and CI are out of scope | Attach is the one feature a security review could call unsafe. Reusing the model every ASP.NET developer and reviewer already knows makes it one more API surface, and a smaller one, instead of a new kind of access to argue about. |
 | D17 | Samples | **The booking app is a sample only**; framework docs use a neutral example | Keeps the framework free of one business, and shows that an app's text is its own formatter. |
 | D22 | The JSON line's shape | **One object per line: `line`, `kind`, `request`, then `value` or `error`; `Unit` is null; `error.details` always present; the default goes to the prompt's writer (`app.Console.Output`)** (H2b, 2026-12-14) | Scripts read `.value` or `.error.code` without checking for missing keys, and tests capture the default by setting one writer. The prompt then shares that writer, so a clean JSON stream needs an empty prompt (the default). |
+| D23 | Where a request's rules live | **Only in validators** (`IValidator<T>`, from C4 FluentValidation's `AbstractValidator<T>`); a request's constructor keeps no rules, and F6's mapping of a constructor's `ArgumentException` to `Validation` is a safety net, not a second way (2026-12-14) | One abstraction for app developers. Validators run for every host and return a `Result` with all failures and their fields (C4); a constructor's throw is a `Validation` result only at the prompt and an exception for any caller that builds the request in code, stops at the first failure, and cannot use services. |
 
 ### Open questions for the owner
 
