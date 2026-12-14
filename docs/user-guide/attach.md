@@ -271,7 +271,7 @@ app -r                                            # a prompt in this window (bel
 | 70 | `The running app closed the connection.` (before a line's reply; with `--continue` after a failed line, the run keeps that line's code) |
 | 70 | `The running app did not reply within <n> s.` (`--timeout`) |
 | 70 | `The attach pipe of <app> (pid <pid>) is not owned by that process; nothing was sent.` |
-| 64 | misused switches, nothing connected: a bare `-r` next to `-r "line"` or another `-r`, `--continue` with `-r` alone, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number, `--timeout` without a whole number of seconds (0 or more) |
+| 64 | misused switches, nothing connected: one of Commandeer's switches written with `=` (`--timeout=5` gives `--timeout takes its value after a space: write '--timeout 5', not '--timeout=5'.`, `--continue=1` gives `--continue takes no value.`), a bare `-r` next to `-r "line"` or another `-r`, `--continue` with `-r` alone, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number, `--timeout` without a whole number of seconds (0 or more) |
 
 An empty line (`-r ""`) is sent, and the running app refuses it as a parse error (2).
 

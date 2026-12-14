@@ -78,7 +78,9 @@ internal sealed class ClientArguments
     /// <c>-r</c> and <c>-r -r A() --output xml</c> names the bare <c>-r</c>. Each <c>-r</c> takes a line (an argument
     /// that does not start with <c>-</c>) or <c>--script</c> with a file that exists, read whole here
     /// (<see cref="ProcessItem.TryReadScript"/>); an <c>-r</c> with neither, when it is the only <c>-r</c>, is the prompt
-    /// (<see cref="IsPrompt"/>). Misuse: a bare <c>-r</c> next to another <c>-r</c> (found at the second of the two),
+    /// (<see cref="IsPrompt"/>). Misuse: one of Commandeer's switches written with <c>=</c>, also right after an
+    /// <c>-r</c> (<see cref="CommandeerSwitches.EqualsMisuse"/>, design D34), a bare <c>-r</c> next to another
+    /// <c>-r</c> (found at the second of the two),
     /// <c>--continue</c> with the prompt (found at the later of the two), a missing script or one that cannot be read,
     /// <c>--script</c> without a file or not straight after an <c>-r</c>, <c>-p</c> anywhere, <c>--output</c> not
     /// followed by exactly <c>json</c>, <c>--pid</c> not followed by a process id, and <c>--timeout</c> not followed by a
@@ -100,8 +102,15 @@ internal sealed class ClientArguments
             var argument = args[i];
             var next = i + 1 < args.Count ? args[i + 1] : null;
 
+            if (CommandeerSwitches.EqualsMisuse(argument) is { } equals)
+                return Misused(equals);
+
             if (CommandeerSwitches.IsRunning(argument))
             {
+                // the '=' form right after -r names the real fix, not the prompt
+                if (next is not null && CommandeerSwitches.EqualsMisuse(next) is { } nextEquals)
+                    return Misused(nextEquals);
+
                 var isBare = next != CommandeerSwitches.Script && (next is null || next.StartsWith('-'));
 
                 // a bare -r is the prompt only when it is the only -r: next to lines it has no defined place

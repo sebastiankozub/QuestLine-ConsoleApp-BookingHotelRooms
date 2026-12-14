@@ -477,10 +477,36 @@ public class AttachClientTests
         });
     }
 
+    // design D34: one of Commandeer's switches written with '=' is a misuse with a hint
+    [TestCase(new[] { "-r", "A()", "--timeout=5" },
+        "--timeout takes its value after a space: write '--timeout 5', not '--timeout=5'.")]
+    [TestCase(new[] { "-r", "A()", "--pid=42" },
+        "--pid takes its value after a space: write '--pid 42', not '--pid=42'.")]
+    [TestCase(new[] { "-r", "--script=f.cmdr" },
+        "--script takes its value after a space: write '--script f.cmdr', not '--script=f.cmdr'.")]
+    [TestCase(new[] { "-r", "A()", "--output=json" },
+        "--output takes its value after a space: write '--output json', not '--output=json'.")]
+    [TestCase(new[] { "-r", "A()", "--continue=1" }, "--continue takes no value.")]
+    public async Task Switch_with_equals_gives_64(string[] args, string message)
+    {
+        await using var session = await StartAppAsync();
+
+        var code = await Client(args);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().TrimEnd(), Is.EqualTo(message));
+            Assert.That(_out.ToString(), Is.Empty);
+            Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
+        });
+    }
+
     [TestCase(new[] { "-r", "-r", "A()", "--output", "xml" }, "-r needs a line or a script: ")]
     [TestCase(new[] { "-r", "A()", "-r", "--output", "xml" }, "-r needs a line or a script: ")]
     [TestCase(new[] { "-r", "--continue", "--output", "xml" }, "--continue works only with lines or a script: ")]
     [TestCase(new[] { "--output", "xml", "-r", "-r", "A()" }, "--output takes one value, json")]
+    [TestCase(new[] { "-r", "A()", "--pid=42", "--output", "xml" }, "--pid takes its value after a space: ")]
     public async Task Misuse_is_reported_left_to_right(string[] args, string message)
     {
         await using var session = await StartAppAsync();

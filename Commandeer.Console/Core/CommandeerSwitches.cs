@@ -28,6 +28,12 @@ internal static class CommandeerSwitches
     /// <summary>How long the <c>-r</c> client waits for each reply, in seconds; <c>0</c> for no limit (design D34).</summary>
     public const string Timeout = "--timeout";
 
+    /// <summary>
+    /// The switches that take their value in the next argument: <c>-p</c> and <c>-r</c> (a line), <c>--script</c>,
+    /// <c>--output</c>, <c>--pid</c> and <c>--timeout</c>, each spelling. <see cref="Continue"/> takes none.
+    /// </summary>
+    private static readonly string[] WithValue = [.. Process, .. Running, Script, Output, Pid, Timeout];
+
     /// <summary>True for <c>-p</c> and <c>--process</c>.</summary>
     /// <param name="argument">One command-line argument.</param>
     /// <returns>Whether it asks for a <c>-p</c> run.</returns>
@@ -39,10 +45,41 @@ internal static class CommandeerSwitches
     public static bool IsRunning(string argument) => Running.Contains(argument);
 
     /// <summary>
+    /// Recognises one of Commandeer's switches written with <c>=</c> (<c>--script=f.cmdr</c>, <c>-p=A()</c>), which is
+    /// not accepted: the switches take their value in the next argument (design D34). The switch before the first
+    /// <c>=</c> is matched exactly, so the app's own <c>--name=value</c> arguments and other spellings are not
+    /// Commandeer's. Used by <c>Commandeer.Cmd</c>'s <c>ProcessArguments</c> and <c>ClientArguments</c> to report the
+    /// misuse with exit code 64, and by <see cref="RemoveFrom"/> to keep it out of the app's arguments.
+    /// </summary>
+    /// <param name="argument">One command-line argument.</param>
+    /// <returns>
+    /// <c>&lt;switch&gt; takes its value after a space: write '&lt;switch&gt; &lt;value&gt;', not
+    /// '&lt;switch&gt;=&lt;value&gt;'.</c>, <c>--continue takes no value.</c> for <c>--continue=...</c>, or null when
+    /// <paramref name="argument"/> is not one of Commandeer's switches written with <c>=</c>.
+    /// </returns>
+    public static string? EqualsMisuse(string argument)
+    {
+        var separator = argument.IndexOf('=');
+        if (separator < 0)
+            return null;
+
+        var name = argument[..separator];
+        var value = argument[(separator + 1)..];
+
+        if (name == Continue)
+            return $"{Continue} takes no value.";
+        if (WithValue.Contains(name))
+            return $"{name} takes its value after a space: write '{name} {value}', not '{argument}'.";
+
+        return null;
+    }
+
+    /// <summary>
     /// The arguments without Commandeer's switches and their values, so the app's <c>--name value</c> pairs read as if
     /// the switches were not there. <c>--script</c>, <c>--output</c>, <c>--pid</c> and <c>--timeout</c> always take the next
     /// argument; <c>-p</c> and <c>-r</c> take it when it is a line (does not start with <c>-</c>); <c>--continue</c> takes
-    /// none.
+    /// none. A switch written with <c>=</c> (<see cref="EqualsMisuse"/>) is left out too, so it never reaches the app's
+    /// configuration (and <c>-p=A()</c> does not make the configuration throw); the run reports it as misuse.
     /// </summary>
     /// <param name="args">The process's command-line arguments.</param>
     /// <returns>The app's own arguments, in order.</returns>
@@ -61,7 +98,7 @@ internal static class CommandeerSwitches
                 if (i + 1 < args.Count && !args[i + 1].StartsWith('-'))
                     i++;
             }
-            else if (argument != Continue)
+            else if (argument != Continue && EqualsMisuse(argument) is null)
                 kept.Add(argument);
         }
 

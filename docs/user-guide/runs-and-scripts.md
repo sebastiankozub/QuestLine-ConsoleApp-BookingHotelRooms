@@ -35,16 +35,24 @@ The app's own arguments stay where they are (`app --orders o.json -p "ListOrders
 `app.RequiredArgument("orders")` reads them as before: Commandeer's switches (`-p`, `--process`, `-r`,
 `--running`, `--script`, `--continue`, `--output`, `--pid`, `--timeout`) and their values are left out of them.
 
-Give Commandeer's switches as separate arguments (`--script f.cmdr`); the `--script=f.cmdr` and
-`/script f.cmdr` forms are not recognised. The switches are found anywhere on the command line, so an app
-value must not be spelled like one of them (`--title -p` takes `-p` as Commandeer's switch).
+Give Commandeer's switches as separate arguments (`--script f.cmdr`). One of them written with `=` is misuse (64)
+with a hint, before anything is built: `app --script=f.cmdr` gives "--script takes its value after a space: write
+'--script f.cmdr', not '--script=f.cmdr'." and `--continue=yes` gives "--continue takes no value." (also for `-p=`,
+`--output=`, `--pid=`, `--timeout=` and `-r=`, with `-r` see [Attaching from another
+window](attach.md#from-the-terminal--r)). The app's own `--name=value` arguments are not Commandeer's and stay the
+app's. An app that ends `Main` with `RunAsync` only checks none of this: there a switch written with `=`
+(`--output=json`) is left out of the app's arguments without a word and the prompt opens. The `/script f.cmdr` form
+is not recognised. The switches are found anywhere on the command line, so an app value must not be spelled like one
+of them (`--title -p` takes `-p` as Commandeer's switch).
 
 ## Script files
 
 Any extension works (the booking sample uses `.cmdr`). One line per command, as typed at the prompt.
-Blank lines and lines starting with `#` (spaces before it allowed) are skipped. `Exit()` ends the script;
-the lines after it don't run. The file is read whole while the switches are checked, before anything is built
-and before the first line runs, so changing or deleting it during the run changes nothing.
+Blank lines and lines starting with `#` (spaces before it allowed) are skipped. `Exit()` ends the whole run, not only
+the script: the lines after it and any later `-p` items don't run (`app -p --script f.cmdr -p "B()"` does not run `B()`
+when the file has `Exit()`), and the same holds for a `-p "Exit()"` line. The file is read whole while the switches are
+checked, before anything is built and before the first line runs, so changing or deleting it during the run changes
+nothing.
 
 ```
 # orders.cmdr
@@ -66,15 +74,16 @@ CancelOrder(1001)
 Lines stop at the first failure and the run exits with its code. With `--continue` every line runs and the
 run exits with the **first** failure's code; `Exit()` after a failed line keeps that code.
 
-Misuse (64): `-p` without a line or `--script <file>`, `--script` without a file or not straight after a `-p` (so
-`app -p "A()" --script f.cmdr` is misuse; write `-p --script f.cmdr` for each script), a script file that doesn't
-exist, or that exists but cannot be read (`Cannot read script file <path>: <reason>.`), `--continue` without
-`-p`, `--output` without `json` after it (another value such as `xml` or `JSON`, a switch, or nothing:
-`app --output -p "A()"` is misuse) or without `-p`, `-p` together with `-r`, and `--pid` or `--timeout` without
-`-r`. These switch names are Commandeer's: an app cannot read its own `--pid <value>` or `--timeout <value>`
-pair from the command line, since without `-r` it is misuse. `-r` drives the running app instead, and `-r` alone opens a prompt there
-([Attaching from another window](attach.md#from-the-terminal--r));
-an app without `if (await CommandeerAttach.TryRunClientAsync(args)) return;` first in `Main` exits 64 on `-r`.
+Misuse (64): one of Commandeer's switches written with `=` (above), `-p` without a line or `--script <file>`
+(a line that starts with `-`, such as `-p "-Note(a)"`, counts as no line), `--script` without a file or not straight
+after a `-p` (so `app -p "A()" --script f.cmdr` is misuse; write `-p --script f.cmdr` for each script), a script file
+that doesn't exist, or that exists but cannot be read (`Cannot read script file <path>: <reason>.`), `--continue`
+without `-p`, `--output` without `json` after it (another value such as `xml` or `JSON`, a switch, or nothing:
+`app --output -p "A()"` is misuse) or without `-p`, `-p` together with `-r`, and `--pid` or `--timeout` without `-r`.
+These switch names are Commandeer's: an app cannot read its own `--pid <value>` or `--timeout <value>` pair from the
+command line, since without `-r` it is misuse. `-r` drives the running app instead, and `-r` alone opens a prompt
+there ([Attaching from another window](attach.md#from-the-terminal--r)); an app without
+`if (await CommandeerAttach.TryRunClientAsync(args)) return;` first in `Main` exits 64 on `-r`.
 
 An exception while building the app (a command without a handler, a failing `OnStart`) is thrown from
 `RunOrProcessAsync` as from `RunAsync`; catch it in `Main` and return your own code, as the booking sample

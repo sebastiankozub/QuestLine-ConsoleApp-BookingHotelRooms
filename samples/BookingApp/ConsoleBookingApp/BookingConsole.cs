@@ -15,7 +15,9 @@ internal static class BookingConsole
     /// when the app starts at the prompt (<see cref="RunMode.Prompt"/>, not in a <c>-p</c> run), and attaches the
     /// booking text to <see cref="ConsoleHostOptions.Output"/>.
     /// </summary>
-    /// <param name="app">The app being built; set <see cref="ConsoleHostOptions.Output"/> first to write elsewhere.</param>
+    /// <param name="app">
+    /// The app being built; set <see cref="ConsoleHostOptions.Output"/> first to write elsewhere.
+    /// </param>
     /// <param name="ui">The user interface settings.</param>
     /// <exception cref="InvalidOperationException">No prompt is configured.</exception>
     public static void Configure(CommandeerApp app, UserInterfaceOptions ui)

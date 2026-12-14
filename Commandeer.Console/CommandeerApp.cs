@@ -174,12 +174,13 @@ public sealed class CommandeerApp
     /// the UI thread; the outputs, an <see cref="AddEventOutput">event output</see> included, are called back on it.
     /// </remarks>
     /// <param name="assemblies">
-    /// Where requests, handlers and validators are. Public request types become commands. Defaults to the entry assembly.
+    /// Where requests, handlers and validators are. Public request types become commands. Defaults to the entry
+    /// assembly.
     /// </param>
     /// <returns>An open session with the attached outputs.</returns>
     /// <exception cref="InvalidOperationException">
-    /// A command is declared badly, has no handler, or has two handlers; no <see cref="OnStart"/> action has run. Or the
-    /// app was already built: a builder makes one session, with this or <see cref="RunAsync"/>.
+    /// A command is declared badly, has no handler, or has two handlers; no <see cref="OnStart"/> action has run. Or
+    /// the app was already built: a builder makes one session, with this or <see cref="RunAsync"/>.
     /// </exception>
     public async Task<ICommandSession> BuildSessionAsync(params Assembly[] assemblies) =>
         await StartAsync(assemblies, _outputs.ToList(), RunMode.Embedded);
@@ -198,15 +199,16 @@ public sealed class CommandeerApp
         await StartAsync(assemblies, outputs, mode);
 
     /// <summary>
-    /// Registers commands and handlers, checks that every command has a handler, registers
-    /// <see cref="RunMode.Prompt"/>, runs the <see cref="OnStart"/> actions and then reads lines from
-    /// <see cref="Input"/> until the user leaves. Each outcome goes to the attached outputs; at the end of input
-    /// they get one exit outcome with an empty line. With no output attached, each
-    /// outcome is written as JSON (<see cref="JsonFormatter"/>) to <see cref="ConsoleHostOptions.Output"/>. This is
-    /// the prompt only: <c>-p</c> runs come with <c>RunOrProcessAsync</c> from <c>Commandeer.Cmd</c>.
+    /// Registers commands and handlers, checks that every command has a handler, registers <see cref="RunMode.Prompt"/>,
+    /// runs the <see cref="OnStart"/> actions and then reads lines from <see cref="Input"/> until the user leaves. Each
+    /// outcome goes to the attached outputs; at the end of input they get one exit outcome with an empty line. With no
+    /// output attached, each outcome is written as JSON (<see cref="JsonFormatter"/>) to
+    /// <see cref="ConsoleHostOptions.Output"/>. This is the prompt only: <c>-p</c> runs come with
+    /// <c>RunOrProcessAsync</c> from <c>Commandeer.Cmd</c>.
     /// </summary>
     /// <param name="assemblies">
-    /// Where requests, handlers and validators are. Public request types become commands. Defaults to the entry assembly.
+    /// Where requests, handlers and validators are. Public request types become commands. Defaults to the entry
+    /// assembly.
     /// </param>
     /// <returns>A task that completes after <c>Exit()</c> or the end of input.</returns>
     /// <exception cref="InvalidOperationException">
