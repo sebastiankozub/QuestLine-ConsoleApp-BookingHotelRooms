@@ -21,6 +21,12 @@ public class CommandSessionTests
 
     private sealed record SlowQuery : IQuery<Unit>;
 
+    // binds and runs, but one of its properties can't be read, so JSON can't write it
+    private sealed record TrapCommand(string Text) : ICommand
+    {
+        public string Trap => throw new InvalidOperationException("nope");
+    }
+
     private sealed record PositiveQuery : IQuery<int>
     {
         public PositiveQuery(int value)
@@ -87,6 +93,12 @@ public class CommandSessionTests
             throw exception;
     }
 
+    private sealed class TrapHandler : ICommandHandler<TrapCommand>
+    {
+        public Task<Result<Unit>> HandleAsync(TrapCommand request, CancellationToken cancellationToken) =>
+            Task.FromResult(Result.Success(Unit.Value));
+    }
+
     private sealed class PositiveHandler(Recorder recorder) : IQueryHandler<PositiveQuery, int>
     {
         public Task<Result<int>> HandleAsync(PositiveQuery request, CancellationToken cancellationToken)
@@ -148,6 +160,7 @@ public class CommandSessionTests
             .AddTransient<IRequestHandler<WaitQuery, Unit>, WaitHandler>()
             .AddTransient<IRequestHandler<PositiveQuery, int>, PositiveHandler>()
             .AddTransient<IRequestHandler<SlowQuery, Unit>, SlowHandler>()
+            .AddTransient<IRequestHandler<TrapCommand, Unit>, TrapHandler>()
             .BuildServiceProvider();
 
         _session = new CommandSession(Commands(), _services.GetRequiredService<IDispatcher>());
@@ -459,7 +472,7 @@ public class CommandSessionTests
     }
 
     [Test]
-    public async Task ThrowingSink_GetsUnexpected_OthersGoOn()
+    public async Task ThrowingSink_GetsUnexpectedWithoutRequest_OthersGoOn()
     {
         var a = new RecordingSink("A", _log, failures: 1);
         var b = new RecordingSink("B", _log);
@@ -468,12 +481,34 @@ public class CommandSessionTests
         var first = await session.ExecuteAsync("Note(x)");
         var second = await session.ExecuteAsync("Note(y)");
 
-        var unexpected = first with { Result = Result.Failure<object>(Error.Unexpected("disk full")) };
+        // the retry carries no request: the request may be what the sink failed on
+        var unexpected = first with { Request = null, Result = Result.Failure<object>(Error.Unexpected("disk full")) };
         Assert.Multiple(() =>
         {
             Assert.That(first.Result.Value, Is.EqualTo("noted x"));
             Assert.That(a.Outcomes, Is.EqualTo(new[] { first, unexpected, second }));
             Assert.That(b.Outcomes, Is.EqualTo(new[] { first, second }));
+        });
+    }
+
+    [Test]
+    public async Task JsonOutput_RequestItCannotWrite_StillWritesTheLine()
+    {
+        var json = new StringWriter();
+
+        var session = new CommandSession(
+            new ConsoleCommands([typeof(TrapCommand)], new Dictionary<string, string>()),
+            _services.GetRequiredService<IDispatcher>(),
+            [new TextSink(json, new JsonFormatter())]);
+
+        var outcome = await session.ExecuteAsync("Trap(x)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome.Result.IsSuccess, Is.True);
+            Assert.That(json.ToString(), Is.EqualTo(
+                """{"line":"Trap(x)","kind":"result","request":null,"error":{"code":"Unexpected","message":"nope","details":[]}}"""
+                + Environment.NewLine));
         });
     }
 

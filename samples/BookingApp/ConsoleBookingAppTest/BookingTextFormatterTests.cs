@@ -134,6 +134,25 @@ public class BookingTextFormatterTests
         });
     }
 
+    // what an output gets when its first write of the exit outcome threw
+    [Test]
+    public void FailedExit_ShowsTheFailure()
+    {
+        var formatter = new BookingTextFormatter();
+        var exit = new SessionOutcome("Exit()", OutcomeKind.Exit, null, Result.Success<object>(Unit.Value));
+
+        var failed = formatter.Format(exit with { Result = Result.Failure<object>(Error.Unexpected("disk full")) });
+        var closing = formatter.Format(exit);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failed, Does.StartWith("Failed to execute given command  [Exit()]"));
+            Assert.That(failed, Does.Contain("disk full"));
+            Assert.That(failed, Does.Not.Contain("Application is closing..."));
+            Assert.That(closing, Does.Contain("Application is closing..."));
+        });
+    }
+
     [TestCase("")]
     [TestCase("   ")]
     public async Task BlankLine_KeepsTheSession(string line)

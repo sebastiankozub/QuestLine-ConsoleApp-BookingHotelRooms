@@ -36,3 +36,9 @@ Python here reads and writes cp1252 by default. A doc with `│` or `▼` then f
 has already emptied the file (H2a lost `docs/user-guide/README.md` that way; `git checkout` restored it).
 Pass `encoding='utf-8'` (or set `PYTHONUTF8=1`), and write bytes only after every replacement succeeded.
 Also compute slice indices after any replacement that changes the text's length.
+
+## Unicode escapes in edits: check the bytes
+
+In F8 the edit tool wrote the text `\uFFFD` as the character itself, in a raw C# string (the test failed
+on length) and in an XML doc. Test output on the console then looked right, which hid it. When an escape
+must stay text, write it with a script and check with `git grep -n $'\xef\xbf\xbd'`.

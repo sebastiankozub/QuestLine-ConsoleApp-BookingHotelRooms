@@ -18,12 +18,19 @@ internal sealed class BookingTextFormatter : IOutputFormatter
         "Type Help() for quick help or use favorite known command!",
         "");
 
+    /// <summary>
+    /// The text for one outcome: a failure (of any kind, an exit included) with its error, the closing message
+    /// for an exit, the command names for help, and the handler's value for a result.
+    /// </summary>
+    /// <param name="outcome">What a line led to.</param>
+    /// <returns>The text, without a trailing newline; empty for an outcome with nothing to show.</returns>
     public string Format(SessionOutcome outcome) => outcome.Kind switch
     {
+        // first, so that an output that failed to write the exit still says so
+        _ when outcome.Result.IsFailure => Failure(outcome.Line, outcome.Result.Error),
         OutcomeKind.Exit => string.Join(Environment.NewLine,
             $"Command: [{outcome.Line}] executed succesfully.", "", "Message: ", "",
             "Exit() command received. Application is closing...", ""),
-        _ when outcome.Result.IsFailure => Failure(outcome.Line, outcome.Result.Error),
         OutcomeKind.Help => Success(outcome.Line,
             "Available commands:" + Environment.NewLine + Lines(((IReadOnlyList<CommandInfo>)outcome.Result.Value).Select(c => $"{c.Name}()"))),
         OutcomeKind.Result => Success(outcome.Line, Describe(outcome.Request!, outcome.Result.Value)),

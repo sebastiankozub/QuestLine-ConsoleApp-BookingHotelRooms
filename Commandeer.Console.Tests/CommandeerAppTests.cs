@@ -283,6 +283,46 @@ public class CommandeerAppTests
     }
 
     [Test]
+    [NonParallelizable]
+    public async Task ConsoleSetOut_AfterCreateBuilder_GetsThePrompt()
+    {
+        var original = System.Console.Out;
+        var console = new StringWriter();
+        var explicitOutput = new StringWriter();
+
+        try
+        {
+            var app = CommandeerApp.CreateBuilder([]);
+            var other = CommandeerApp.CreateBuilder([]);
+            System.Console.SetOut(console);
+
+            foreach (var a in new[] { app, other })
+            {
+                a.Input = new StringReader("");
+                a.Console.Prompt = "> ";
+                a.AddOutput(new RecordingSink());
+                foreach (var orphan in Orphans)
+                    RegisterHandlerFactory(a.Services, orphan);
+            }
+
+            other.Console.Output = explicitOutput;
+
+            await app.RunAsync(typeof(CommandeerAppTests).Assembly);
+            await other.RunAsync(typeof(CommandeerAppTests).Assembly);
+        }
+        finally
+        {
+            System.Console.SetOut(original);
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(console.ToString(), Is.EqualTo("> "));
+            Assert.That(explicitOutput.ToString(), Is.EqualTo("> "));
+        });
+    }
+
+    [Test]
     public void AddJsonOutput_NullWriter_Throws()
     {
         var app = CommandeerApp.CreateBuilder([]);
@@ -301,7 +341,7 @@ public class CommandeerAppTests
         Assert.Multiple(() =>
         {
             Assert.That(lines[0], Does.StartWith(
-                """{"line":"Loop()","kind":"result","request":{},"error":{"code":"Unexpected","message":"""));
+                """{"line":"Loop()","kind":"result","request":null,"error":{"code":"Unexpected","message":"""));
             Assert.That(lines[1], Does.StartWith("""{"line":"Note(x)","kind":"result","""));
             Assert.That(sink.Results[0].Value, Is.TypeOf<Loop>());
             Assert.That(sink.Requests, Is.EqualTo(new object[] { new LoopQuery(), new NoteCommand("x") }));

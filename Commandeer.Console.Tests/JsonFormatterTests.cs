@@ -50,6 +50,17 @@ public class JsonFormatterTests
         Assert.That(json, Is.EqualTo("""{"line":"Find(A)","kind":"result","request":{"name":"A"},"value":null}"""));
     }
 
+    [Test]
+    public void LoneSurrogates_AreReplaced()
+    {
+        var json = _formatter.Format(Failure("Note(\uD800)", OutcomeKind.ParseError, null,
+            Error.Validation("bad \uDC00 text", new ErrorDetail("f\uD800", "m\uDC00"))));
+
+        // the writer replaces each lone surrogate with U+FFFD, written as its escape
+        Assert.That(json, Is.EqualTo(
+            """{"line":"Note(\uFFFD)","kind":"parseError","request":null,"error":{"code":"Validation","message":"bad \uFFFD text","details":[{"field":"f\uFFFD","message":"m\uFFFD"}]}}"""));
+    }
+
     private sealed record Batch(Unit Saved, int Count);
 
     [Test]
