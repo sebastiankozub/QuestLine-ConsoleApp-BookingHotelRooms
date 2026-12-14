@@ -9,7 +9,7 @@ framework code may depend on their types.
 | `WeatherSample` | the shared library: requests, handlers and validators, and a generated in-memory weather store |
 | `WeatherSampleTest` | its tests |
 | `WeatherDesktop` | a WinForms window that hosts the session and draws a forecast as a chart (Windows only) |
-| `WeatherDesktopTest` | its tests: the chart series, the log lines and auto-complete, without a window |
+| `WeatherDesktopTest` | its tests: the chart series, the log lines and auto-complete, and `-r` from a terminal, without a window |
 | `WeatherWeb` | planned (plan W1–W3): an ASP.NET app with a chart page on the same handlers |
 
 ## The library
@@ -48,11 +48,62 @@ axis). Every line goes to the log on the right, a failure with its error, such a
 `✗ Forecast(Atlantis, 3): Unknown city Atlantis.`; a failure or another value (`Cities()`) leaves the chart
 as it is. The box auto-completes command names, and `Exit()` or closing the window ends the app.
 
-The window is an ordinary WinForms form that hosts the session itself (`ForecastForm`): it builds it with
-`app.BuildSessionAsync`, attaches `app.AddEventOutput()` and handles each outcome in its `Written` handler,
-on the UI thread. The chart is drawn with [ScottPlot](https://scottplot.net) 5 (MIT), referenced by this
-sample only. The series come from `ForecastChartModel`, a plain class tested without a window.
+The window is an ordinary WinForms form that hosts the session itself (`ForecastForm`): it builds the app of
+`WeatherDesktopApp.Create` with `app.BuildSessionAsync`, attaches `app.AddEventOutput()` and handles each
+outcome in its `Written` handler, on the UI thread. The chart is drawn with [ScottPlot](https://scottplot.net) 5
+(MIT), referenced by this sample only. The series come from `ForecastChartModel`, a plain class tested without a window.
 
 The project targets `net8.0-windows`, so it builds and runs on Windows only. The Linux CI builds
 `Commandeer.Ci.slnf`, the solution without `WeatherDesktop` and `WeatherDesktopTest`. Close the window
 before building: a running app locks its `bin` folder.
+
+### Driven from a terminal
+
+While the window is open, a second terminal can drive it with `-r` (`Commandeer.Cmd`): each line runs in the
+window as if it had been typed there, so the chart redraws and the log shows the line, and the terminal prints
+the JSON reply. `Program.Main` runs the client before anything else, so `-r` never opens a second window. The app
+maps every command (`app.EnableAttach()` and `app.MapAttachAll()` in `WeatherDesktopApp`) with no extra check:
+only processes of the same Windows user can open its pipe. `docs/user-guide/attach.md` describes `-r` in full.
+
+Start the window as above, then, in another PowerShell, go to the build output and send a line:
+
+```powershell
+cd samples/Weather/WeatherDesktop/bin/Debug/net8.0-windows
+.\WeatherDesktop.exe -r "Forecast(Bergen, 5)" | Out-Host; $LASTEXITCODE
+```
+
+The terminal shows one JSON line and `0`, and the window draws Bergen for five days. `WeatherDesktop.exe` is a
+Windows (WinExe) app, and PowerShell does not wait for those: `| Out-Host` makes it wait for the reply and set
+`$LASTEXITCODE` (0 success, 1 a failure such as an unknown city, 2 a line that does not parse, 70 no window
+running).
+
+A reading sent from the terminal changes the next forecast. Send one for today at noon, then type
+`Forecast(Bergen, 1)` in the window: the chart shows 3.5 °C, 0.2 mm and 80 % at 12:00.
+
+```powershell
+.\WeatherDesktop.exe -r "AddReading(Bergen, $(Get-Date -Format yyyy-MM-dd)T12:00, 3.5, 0.2, 80)" | Out-Host
+```
+
+`-r` alone opens a prompt, `WeatherDesktop[<pid>]> `, that reads lines in this terminal and sends each to the
+window, printing its JSON reply, until `Exit()`:
+
+```text
+PS> .\WeatherDesktop.exe -r | Out-Host
+WeatherDesktop[12345]> Help()
+WeatherDesktop[12345]> Forecast(Oslo, 3)
+WeatherDesktop[12345]> Forecast(Atlantis, 3)
+WeatherDesktop[12345]> Exit()
+PS>
+```
+
+`Forecast(Oslo, 3)` redraws the chart; `Forecast(Atlantis, 3)` fails and the chart keeps Oslo. `Exit()` sent
+from the terminal ends only the terminal's client and returns to PowerShell: the window stays open (close it
+there, or type `Exit()` in its own box). Once the window is closed, `-r` says no instance is running and exits
+with 70:
+
+```powershell
+.\WeatherDesktop.exe -r "Cities()" | Out-Host; $LASTEXITCODE
+```
+
+With several windows open, `-r` lists their pids and asks for `--pid <pid>` to pick one (exit code 64), for
+example `.\WeatherDesktop.exe -r "Cities()" --pid 12345 | Out-Host`.
