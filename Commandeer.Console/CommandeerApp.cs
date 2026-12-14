@@ -1,28 +1,28 @@
 using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Commandeer.Cqrs.Abstractions;
-using Commandeer.Console.Commands;
 using Commandeer.Console.Core;
-using Commandeer.Cqrs;
 
 namespace Commandeer.Console;
 
 /// <summary>
-/// Builds and runs a console app: startup arguments, services, CQRS handlers and the prompt loop.
+/// Builds and runs an app: startup arguments, services, CQRS handlers, and the prompt loop or a session of its own.
 /// </summary>
 /// <remarks>
 /// Typical use: <c>var app = CommandeerApp.CreateBuilder(args);</c>, register services in
 /// <see cref="Services"/>, add work with <see cref="OnStart"/>, attach outputs with <see cref="AddTextOutput"/>,
-/// <see cref="AddJsonOutput"/> or <see cref="AddOutput"/> (none: JSON on the console), then <c>await app.RunAsync();</c>. Requests, handlers and validators are found by scanning,
-/// as by <see cref="Cqrs.CqrsServiceCollectionExtensions.AddCommandeerCqrs"/>; every outcome goes to each attached
-/// <see cref="IOutputSink"/>.
+/// <see cref="AddJsonOutput"/> or <see cref="AddOutput"/> (none: JSON on the console), then <c>await app.RunAsync();</c>.
+/// An app that hosts the session itself, such as a form, attaches <see cref="AddEventOutput"/> and calls
+/// <see cref="BuildSessionAsync"/> instead. Requests, handlers and validators are found by scanning, with the same
+/// registration as <see cref="CommandeerServiceCollectionExtensions.AddCommandeer"/>; every outcome goes to each
+/// attached <see cref="IOutputSink"/>.
 /// </remarks>
 public sealed class CommandeerApp
 {
     private readonly IConfiguration _arguments;
     private readonly List<Func<IServiceProvider, Task>> _startup = [];
     private readonly List<IOutputSink> _outputs = [];
+    private bool _built;
 
     private CommandeerApp(string[] args) => _arguments = new ConfigurationBuilder().AddCommandLine(args).Build();
 
@@ -98,6 +98,19 @@ public sealed class CommandeerApp
         return AddOutput(new TextSink(writer, new JsonFormatter()));
     }
 
+    /// <summary>
+    /// Attaches an event output: an <see cref="EventSink"/> that raises <see cref="EventSink.Written"/> for every
+    /// outcome, after the outputs attached before it. For an app that hosts the session itself
+    /// (<see cref="BuildSessionAsync"/>): subscribe to show each outcome's C# value, for example in a chart.
+    /// </summary>
+    /// <returns>The event output, to subscribe to.</returns>
+    public EventSink AddEventOutput()
+    {
+        var output = new EventSink();
+        AddOutput(output);
+        return output;
+    }
+
     /// <summary>The value of <c>--name value</c> on the command line; throws when it is missing.</summary>
     /// <param name="name">The argument's name without the leading dashes.</param>
     /// <returns>The non-empty value.</returns>
@@ -120,6 +133,28 @@ public sealed class CommandeerApp
     }
 
     /// <summary>
+    /// Builds the session for an app that hosts it itself, such as a form: registers commands and handlers
+    /// (<see cref="CommandeerServiceCollectionExtensions.AddCommandeer"/>), checks that every command has a handler,
+    /// builds the services and runs the <see cref="OnStart"/> actions. There is no console: nothing reads
+    /// <see cref="Input"/> or writes a prompt, and with no output attached the outcomes are only returned by
+    /// <see cref="ICommandSession.ExecuteAsync"/>.
+    /// </summary>
+    /// <remarks>
+    /// The session owns the services: disposing it disposes them. Call <see cref="ICommandSession.ExecuteAsync"/> from
+    /// the UI thread; the outputs, an <see cref="AddEventOutput">event output</see> included, are called back on it.
+    /// </remarks>
+    /// <param name="assemblies">
+    /// Where requests, handlers and validators are. Public request types become commands. Defaults to the entry assembly.
+    /// </param>
+    /// <returns>An open session with the attached outputs.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// A command is declared badly, has no handler, or has two handlers; no <see cref="OnStart"/> action has run. Or the
+    /// app was already built: a builder makes one session, with this or <see cref="RunAsync"/>.
+    /// </exception>
+    public async Task<ICommandSession> BuildSessionAsync(params Assembly[] assemblies) =>
+        await StartAsync(assemblies, _outputs.ToList());
+
+    /// <summary>
     /// Registers commands and handlers, checks that every command has a handler, runs the <see cref="OnStart"/>
     /// actions and then reads lines from <see cref="Input"/> until the user leaves. Each outcome goes to the attached
     /// outputs; at the end of input they get one exit outcome with an empty line. With no output attached, each
@@ -130,80 +165,47 @@ public sealed class CommandeerApp
     /// </param>
     /// <returns>A task that completes after <c>Exit()</c> or the end of input.</returns>
     /// <exception cref="InvalidOperationException">
-    /// A command is declared badly, has no handler, or has two handlers; nothing has run yet.
+    /// A command is declared badly, has no handler, or has two handlers; nothing has run yet. Or the app was already
+    /// built: a builder makes one session, with this or <see cref="BuildSessionAsync"/>.
     /// </exception>
     public async Task RunAsync(params Assembly[] assemblies)
     {
-        if (assemblies.Length == 0)
-            assemblies = [Assembly.GetEntryAssembly()
-                ?? throw new InvalidOperationException("There is no entry assembly: pass the assemblies to scan to RunAsync.")];
-
-        // only public request types become commands
-        var types = assemblies.Distinct()
-            .SelectMany(a => a.GetExportedTypes())
-            .Append(typeof(HelpCommand))
-            .Append(typeof(ExitCommand));
-
-        // built now, so that bad command declarations stop the app before it starts
-        var commands = new ConsoleCommands(types, new Dictionary<string, string>(Aliases));
-        Services.AddSingleton(commands);
-        Services.AddCommandeerCqrs(assemblies);
-
-        EnsureEveryCommandHasAHandler(commands);
-
-        await using var provider = Services.BuildServiceProvider();
-
-        foreach (var action in _startup)
-            await action(provider);
-
         // the JSON standard is the default: an app that attached nothing still shows every outcome
         IReadOnlyList<IOutputSink> outputs = _outputs.Count > 0
             ? _outputs.ToList()
             : [new TextSink(Console.Output, new JsonFormatter())];
 
-        var session = new CommandSession(commands, provider.GetRequiredService<IDispatcher>(), outputs);
+        await using var session = await StartAsync(assemblies, outputs);
         var host = new ConsoleHost(Input, session, Console);
         await host.RunAsync();
     }
 
-    // Scanned handlers and the ones the app registered itself both count. Help and Exit are answered by the session.
-    private void EnsureEveryCommandHasAHandler(ConsoleCommands commands)
+    // One setup for every host: the AddCommandeer registration, the provider, OnStart, then a session that owns the provider.
+    private async Task<CommandSession> StartAsync(Assembly[] assemblies, IReadOnlyList<IOutputSink> outputs)
     {
-        var missing = commands.Descriptors
-            .Where(command => command.RequestType != typeof(HelpCommand) && command.RequestType != typeof(ExitCommand))
-            .Where(command => !Services.Any(service => service.ServiceType == HandlerContract(command)))
-            .OrderBy(command => command.Name, StringComparer.Ordinal)
-            .Select(command => $"Command '{command.Name}' has no handler: add a class implementing {HandlerToWrite(command)}.")
-            .ToList();
+        if (_built)
+            throw new InvalidOperationException(
+                "The app was already built: a builder makes one session, with BuildSessionAsync or RunAsync. Create another builder for another session.");
+        _built = true;
 
-        if (missing.Count > 0)
-            throw new InvalidOperationException(string.Join(Environment.NewLine, missing));
+        if (assemblies.Length == 0)
+            assemblies = [Assembly.GetEntryAssembly()
+                ?? throw new InvalidOperationException("There is no entry assembly: pass the assemblies to scan.")];
+
+        CommandeerServiceCollectionExtensions.AddCommandeerWithAliases(Services, assemblies, new Dictionary<string, string>(Aliases));
+
+        var provider = Services.BuildServiceProvider();
+        try
+        {
+            foreach (var action in _startup)
+                await action(provider);
+
+            return provider.GetRequiredService<CommandSessionFactory>().Create(outputs, owned: provider);
+        }
+        catch
+        {
+            await provider.DisposeAsync();
+            throw;
+        }
     }
-
-    private static Type HandlerContract(CommandDescriptor command) =>
-        typeof(IRequestHandler<,>).MakeGenericType(command.RequestType, command.ResponseType);
-
-    // the contract the developer would write, by the request's kind
-    private static string HandlerToWrite(CommandDescriptor command)
-    {
-        var (request, response) = (command.RequestType, command.ResponseType);
-
-        if (typeof(ICommand).IsAssignableFrom(request))
-            return $"ICommandHandler<{DisplayName(request)}>";
-
-        var kind = Implements(request, typeof(ICommand<>)) ? "ICommandHandler"
-            : Implements(request, typeof(IQuery<>)) ? "IQueryHandler"
-            : "IRequestHandler";
-
-        return $"{kind}<{DisplayName(request)}, {DisplayName(response)}>";
-    }
-
-    // List<int> instead of List`1
-    private static string DisplayName(Type type) =>
-        type.IsGenericType
-            ? $"{type.Name[..type.Name.IndexOf('`')]}<{string.Join(", ", type.GetGenericArguments().Select(DisplayName))}>"
-            : type.Name;
-
-    private static bool Implements(Type type, Type genericInterface) =>
-        type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == genericInterface);
 }

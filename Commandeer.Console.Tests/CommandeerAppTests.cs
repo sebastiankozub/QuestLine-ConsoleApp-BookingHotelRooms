@@ -110,10 +110,16 @@ public class CommandeerAppTests
         app.Input = new StringReader(string.Join(Environment.NewLine, lines));
         app.Console.Output = _console;
 
-        foreach (var orphan in Orphans.Except(withoutHandler))
-            RegisterHandlerFactory(app.Services, orphan);
+        RegisterOrphanHandlers(app.Services, withoutHandler);
 
         return app;
+    }
+
+    // this assembly is scanned as an app: every orphan command needs a handler, but the ones a test leaves out
+    internal static void RegisterOrphanHandlers(IServiceCollection services, params Type[] withoutHandler)
+    {
+        foreach (var orphan in Orphans.Except(withoutHandler))
+            RegisterHandlerFactory(services, orphan);
     }
 
     // the app registers the handler itself, as a factory: there is no handler class to scan
@@ -435,6 +441,75 @@ public class CommandeerAppTests
             Assert.That(app.RequiredArgument("hotels"), Is.EqualTo("h.json"));
             var missing = Assert.Throws<ArgumentException>(() => app.RequiredArgument("bookings"));
             Assert.That(missing!.Message, Does.Contain("--bookings"));
+        });
+    }
+
+    // a service the app's provider owns: disposed with it
+    private sealed class Store : IAsyncDisposable
+    {
+        public bool Disposed { get; private set; }
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    [Test]
+    public async Task BuildSessionAsync_RunsOnStart_WritesNoConsole()
+    {
+        var app = CreateApp([]);
+        app.Console.Prompt = "> ";
+        var started = false;
+        app.OnStart(_ => { started = true; return Task.CompletedTask; });
+
+        await using var session = await app.BuildSessionAsync(typeof(CommandeerAppTests).Assembly);
+        var startedBeforeReturn = started;
+        var outcome = await session.ExecuteAsync("Note(x)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(startedBeforeReturn, Is.True);
+            Assert.That(outcome.Request, Is.EqualTo(new NoteCommand("x")));
+            Assert.That(outcome.Result.IsSuccess, Is.True);
+            Assert.That(_console.ToString(), Is.Empty, "no prompt and no JSON default");
+        });
+    }
+
+    [Test]
+    public async Task DisposingABuiltSession_DisposesItsServices()
+    {
+        var app = CreateApp([]);
+        app.AddOutput(_sink);
+        app.Services.AddSingleton<Store>();
+        Store? store = null;
+        app.OnStart(services => { store = services.GetRequiredService<Store>(); return Task.CompletedTask; });
+
+        var session = await app.BuildSessionAsync(typeof(CommandeerAppTests).Assembly);
+        await session.DisposeAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(store!.Disposed, Is.True);
+            Assert.That(session.IsClosed, Is.True);
+            Assert.That(_sink.Outcomes, Is.Empty, "no exit outcome on dispose");
+        });
+    }
+
+    [Test]
+    public async Task BuildingTwice_Throws_NamingTheCause()
+    {
+        var app = CreateApp([]);
+        await using var session = await app.BuildSessionAsync(typeof(CommandeerAppTests).Assembly);
+
+        var again = Assert.ThrowsAsync<InvalidOperationException>(() => app.BuildSessionAsync(typeof(CommandeerAppTests).Assembly));
+        var run = Assert.ThrowsAsync<InvalidOperationException>(() => app.RunAsync(typeof(CommandeerAppTests).Assembly));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(again!.Message, Does.Contain("already built"));
+            Assert.That(run!.Message, Does.Contain("already built"));
         });
     }
 }

@@ -6,79 +6,85 @@ using Commandeer.Cqrs.Abstractions;
 namespace ConsoleBookingApp;
 
 /// <summary>
-/// The booking app's own text for each outcome, written to the console by a <see cref="TextSink"/>. The banner
-/// and prompt before each line are the console host's (<see cref="ConsoleHostOptions.Prompt"/>), see <see cref="Banner"/>.
+/// The booking app's own text for each outcome, written to the console by a <see cref="TextSink"/>: <c>✓</c> and the
+/// value for a success (a short value on the same line, a table or list on the lines below), <c>✗</c> and the error
+/// for a failure, nothing on exit. <see cref="BookingConsole"/> attaches it and writes <see cref="Banner"/> once.
 /// </summary>
-internal sealed class BookingTextFormatter : IOutputFormatter
+/// <param name="aliases">Command name to alias, shown next to each command in help.</param>
+internal sealed class BookingTextFormatter(IReadOnlyDictionary<string, string>? aliases = null) : IOutputFormatter
 {
-    /// <summary>Shown before every prompt.</summary>
+    private const string Done = "✓";
+    private const string Failed = "✗";
+
+    private readonly IReadOnlyDictionary<string, string> _aliases = aliases ?? new Dictionary<string, string>();
+
+    /// <summary>Written once, before the first prompt.</summary>
     public static readonly string Banner = Lines(
         "CONSOLE BOOKING APP",
         "-------------------",
-        "Type Help() for quick help or use favorite known command!",
+        "Type Help() for the commands.",
         "");
 
     /// <summary>
-    /// The text for one outcome: a failure (of any kind, an exit included) with its error, the closing message
-    /// for an exit, the command names for help, and the handler's value for a result.
+    /// The text for one outcome: a failure (of any kind, an exit included) with its error, nothing for an exit, the
+    /// commands with usage and alias for help, and the handler's value for a result.
     /// </summary>
     /// <param name="outcome">What a line led to.</param>
     /// <returns>The text, without a trailing newline; empty for an outcome with nothing to show.</returns>
     public string Format(SessionOutcome outcome) => outcome.Kind switch
     {
         // first, so that an output that failed to write the exit still says so
-        _ when outcome.Result.IsFailure => Failure(outcome.Line, outcome.Result.Error),
-        OutcomeKind.Exit => string.Join(Environment.NewLine,
-            $"Command: [{outcome.Line}] executed succesfully.", "", "Message: ", "",
-            "Exit() command received. Application is closing...", ""),
-        OutcomeKind.Help => Success(outcome.Line,
-            "Available commands:" + Environment.NewLine + Lines(((IReadOnlyList<CommandInfo>)outcome.Result.Value).Select(c => $"{c.Name}()"))),
-        OutcomeKind.Result => Success(outcome.Line, Describe(outcome.Request!, outcome.Result.Value)),
+        _ when outcome.Result.IsFailure => Failure(outcome.Result.Error),
+        OutcomeKind.Help => Block(Help((IReadOnlyList<CommandInfo>)outcome.Result.Value)),
+        OutcomeKind.Result => Describe(outcome.Request!, outcome.Result.Value),
         _ => string.Empty,
     };
 
-    private static string Failure(string line, Error error)
-    {
-        var message = error.Code is ConsoleCommands.UnknownCommandCode or ConsoleCommands.InvalidFormatCode
-            ? $"{error.Message} Try Help() to check for existing commands."
-            : error.ToString();
+    private static string Failure(Error error) =>
+        error.Code is ConsoleCommands.UnknownCommandCode or ConsoleCommands.InvalidFormatCode
+            ? $"{Failed} {error.Message} Try Help()."
+            : $"{Failed} {error}";
 
-        return $"Failed to execute given command  [{line}]" + Environment.NewLine + $"Error message: {message}";
+    // a short value goes after the check mark
+    private static string Inline(string text) => $"{Done} {text}";
+
+    // lines and tables go below it
+    private static string Block(string text)
+    {
+        text = text.TrimEnd('\r', '\n');
+        return text.Length == 0 ? Done : Done + Environment.NewLine + text;
     }
 
-    // the text goes out with one more newline (TextSink): a blank line after the header and after the result
-    private static string Success(string line, string text)
-    {
-        var done = $"Command: [{line}] executed succesfully." + Environment.NewLine;
-
-        return text.Length == 0
-            ? done
-            : done + Environment.NewLine + "Command result: " + Environment.NewLine + Environment.NewLine + text + Environment.NewLine;
-    }
+    private string Help(IReadOnlyList<CommandInfo> commands) => TextTable.Of(
+        commands.Select(c => (IReadOnlyList<string>)[c.Usage, _aliases.TryGetValue(c.Name, out var alias) ? alias : ""])
+            .Prepend(["Usage", "Alias"]));
 
     private static string Describe(object request, object response) => (request, response) switch
     {
-        (_, SearchResponse search) => Periods(search.Periods),
+        (_, SearchResponse search) => Block(Periods(search.Periods)),
         (_, AvailabilityResponse availability) =>
-            Lines(availability.Days.Select(a => $"{a.Day:yyyyMMdd} - {a.RoomAvailabilityCount}")),
-        (_, IReadOnlyList<HotelSummary> hotels) =>
-            Lines(hotels.Select(h => $"{h.Id} {h.Name}: {h.Rooms} rooms ({string.Join(", ", h.RoomTypes)})")),
-        (_, IReadOnlyList<RoomTypeSummary> types) =>
-            Lines(types.Select(t => $"{t.Code} {t.Description}: {t.Rooms} rooms; {string.Join(", ", t.Amenities)}; {string.Join(", ", t.Features)}")),
-        (_, IReadOnlyList<BookingSummary> bookings) =>
-            Lines(bookings.Select(b => $"{b.Arrival:yyyyMMdd} - {b.Departure:yyyyMMdd} {b.RoomType} {b.RoomRate}".TrimEnd())),
-        (SaveCommand, _) => "Saved",
-        (_, Unit) => "OK",
-        (_, string[] lines) => Lines(lines),
-        _ => response.ToString() ?? string.Empty,
+            Block(Lines(availability.Days.Select(a => $"{a.Day:yyyyMMdd}  {a.RoomAvailabilityCount}"))),
+        (_, IReadOnlyList<HotelSummary> hotels) => Table(hotels, ["Id", "Name", "Rooms", "Types"],
+            h => [h.Id, h.Name, $"{h.Rooms}", string.Join(", ", h.RoomTypes)]),
+        (_, IReadOnlyList<RoomTypeSummary> types) => Table(types, ["Code", "Description", "Rooms", "Amenities", "Features"],
+            t => [t.Code, t.Description, $"{t.Rooms}", string.Join(", ", t.Amenities), string.Join(", ", t.Features)]),
+        (_, IReadOnlyList<BookingSummary> bookings) => Table(bookings, ["Arrival", "Departure", "Type", "Rate"],
+            b => [$"{b.Arrival:yyyyMMdd}", $"{b.Departure:yyyyMMdd}", b.RoomType, b.RoomRate ?? ""]),
+        (SaveCommand, _) => Inline("Saved"),
+        (_, Unit) => Done,
+        (_, string[] lines) => Block(Lines(lines)),
+        _ => Inline(response.ToString() ?? string.Empty),
     };
+
+    private static string Table<T>(IReadOnlyList<T> items, IReadOnlyList<string> header, Func<T, IReadOnlyList<string>> row) =>
+        items.Count == 0 ? Inline("none") : Block(TextTable.Of(items.Select(row).Prepend(header)));
 
     private static string Lines(params string[] lines) => Lines(lines.AsEnumerable());
 
     private static string Lines(IEnumerable<string> lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
 
     /// <summary>"(from - to,count)," for each period with free rooms, one blank line for each sold out gap.</summary>
-    private static string Periods(IReadOnlyList<RoomAvaialabilityServiceResult> roomAvailabilities)
+    private static string Periods(IReadOnlyList<RoomAvailabilityServiceResult> roomAvailabilities)
     {
         var lines = new List<string>();
         var emptyLineAdded = false;

@@ -3,10 +3,10 @@ using System.Text.Json;
 
 namespace BookingUtils.FrameworkExtensions;
 
-public class ConstrainedLenghtStringConverter(uint min, uint max) : JsonConverter<string>
+public class ConstrainedLengthStringConverter(uint min, uint max) : JsonConverter<string>
 {
-    private readonly uint _minimumLenght = min;
-    private readonly uint _maximumLenght = max;
+    private readonly uint _minimumLength = min;
+    private readonly uint _maximumLength = max;
 
     public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
@@ -15,18 +15,18 @@ public class ConstrainedLenghtStringConverter(uint min, uint max) : JsonConverte
 
         string value = reader.GetString() ?? throw new JsonException("String cannot be empty.");  // null is never a valid identifier
 
-        if (_minimumLenght != 0)
+        if (_minimumLength != 0)
         {
             if (string.IsNullOrEmpty(value))
-                throw new JsonException($"String has to have minimum lenght {_minimumLenght}.");
-            if (value.Length < _minimumLenght)
-                throw new JsonException($"String has to have minimum lenght {_minimumLenght}.");
+                throw new JsonException($"String has to have minimum lenght {_minimumLength}.");
+            if (value.Length < _minimumLength)
+                throw new JsonException($"String has to have minimum lenght {_minimumLength}.");
         }
 
-        if (_maximumLenght != 0)
+        if (_maximumLength != 0)
         {
-            if (value.Length > _maximumLenght)
-                throw new JsonException($"String has to have maximum lenght {_maximumLenght}.");
+            if (value.Length > _maximumLength)
+                throw new JsonException($"String has to have maximum lenght {_maximumLength}.");
         }
 
         return value;

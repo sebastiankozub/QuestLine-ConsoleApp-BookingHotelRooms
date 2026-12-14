@@ -71,7 +71,7 @@ public class RoomAvailabilityServiceTests
         Assert.That(result, Is.Not.Null);
         Assert.That(result.Count(), Is.EqualTo(7));
 
-        var expectedAvailability = new List<RoomAvaialabilityServiceResult>
+        var expectedAvailability = new List<RoomAvailabilityServiceResult>
         {
             new () { Day = new DateOnly(2022, 1, 1), SameCountPeriod = 1, RoomAvailabilityCount = 1 },
             new () { Day = new DateOnly(2022, 1, 2), SameCountPeriod = 1, RoomAvailabilityCount = 0 },
@@ -136,7 +136,7 @@ public class RoomAvailabilityServiceTests
         Assert.That(result, Is.Not.Null);
         Assert.That(result.Count(), Is.EqualTo(7));
 
-        var expectedAvailability = new List<RoomAvaialabilityServiceResult>
+        var expectedAvailability = new List<RoomAvailabilityServiceResult>
         {
             new () { Day = new DateOnly(2022, 1, 1), SameCountPeriod = 1, RoomAvailabilityCount = 1 },
             new () { Day = new DateOnly(2022, 1, 2), SameCountPeriod = 5, RoomAvailabilityCount = 0 },

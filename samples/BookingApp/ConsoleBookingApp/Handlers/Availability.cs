@@ -8,7 +8,7 @@ namespace ConsoleBookingApp.Handlers;
 [ConsoleCommand(Usage = "Availability(hotelId, yyyyMMdd | yyyyMMdd-yyyyMMdd, roomType)")]
 public record AvailabilityQuery(string HotelId, DateRange Period, string RoomType) : IQuery<AvailabilityResponse>;
 
-public record AvailabilityResponse(IReadOnlyList<RoomAvaialabilityServiceResult> Days);
+public record AvailabilityResponse(IReadOnlyList<RoomAvailabilityServiceResult> Days);
 
 public class AvailabilityQueryValidator : IValidator<AvailabilityQuery>
 {

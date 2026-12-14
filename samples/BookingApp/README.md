@@ -20,15 +20,25 @@ dotnet run --launch-profile ConsoleBookingApp-With-Args
 ```
 
 Then type, for example, `Help()`, `Search(H1, 30, SGL)`, `Availability(H1, 20240901-20240903, DBL)`,
-`Exit()`.
+`Exit()`. The banner shows once, then each line gets `✓` and its value, or `✗` and the error:
+
+```
+booking> Availa(H1, 20240901-20240902, DBL)
+✓
+20240901  3
+20240902  3
+booking> Search(ZZ, 5, SGL)
+✗ [NotFound] Hotel with given id ZZ not found
+```
 
 ## What it shows
 
 * Typed queries and commands with handlers that hold only logic, and rules in validators.
-* The app's own text: `BookingTextFormatter`, attached with `app.AddTextOutput(Console.Out, ...)`; its
-  banner and prompt are the console host's `app.Console.Prompt`. The built-in JSON output comes with
-  plan slice H2b.
-* Planned polish (sample track 3.5.1): one consistent output layout (S4), Ctrl+C, colours, history and
+* The app's own text: `BookingTextFormatter`, attached in `BookingConsole.Configure` (shared by `Main` and the
+  tests) with `app.AddTextOutput(...)`. Lists are aligned columns (`TextTable`), help shows each command's
+  usage and alias, the banner is written once in `OnStart`, and the prompt (`booking> `) comes from
+  `config.json`. Without a formatter an app would print the built-in JSON.
+* Planned polish (sample track 3.5.1): Ctrl+C, colours, history and
   completion (S5), the smoke script as a `-p` script and driving the running app from another window
   with `-r` (S6), and a walkthrough (S7).
 * A fuller CQRS write and read side with events (S1–S3).

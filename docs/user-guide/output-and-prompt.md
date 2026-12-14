@@ -122,6 +122,10 @@ public sealed class AuditSink(IAuditLog log) : IOutputSink
 }
 ```
 
+An app that hosts the session itself (a form) can take the outcomes as an event instead of writing a sink:
+`app.AddEventOutput()` attaches an `EventSink` and returns it, and its `Written` event is raised for every
+outcome. See [Hosting the session in your own app](embedding.md).
+
 ### Failures in an output
 
 If an output throws, it gets the outcome again with the same line and kind, no request (the request may be

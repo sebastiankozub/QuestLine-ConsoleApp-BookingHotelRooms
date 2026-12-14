@@ -178,7 +178,25 @@ in the formatter if the default text is not enough.
 Handlers and validators are plain classes. To test what the user sees, set `app.Input` to a
 `StringReader` and attach the formatter to a `StringWriter` (`app.AddTextOutput(writer, formatter)`), as in
 `samples/BookingApp/ConsoleBookingAppTest/BookingTextFormatterTests.cs`; or attach a sink that keeps the
-outcomes.
+outcomes. To run lines one by one, build the session without a prompt (2.6).
+
+### 2.6 Inside your own app
+
+A form, a service or a test hosts the session itself instead of the prompt loop:
+
+```csharp
+var output = app.AddEventOutput();                              // an EventSink: Written for every outcome
+output.Written += outcome => log.Items.Add(outcome.Line);       // called on the caller's (UI) thread
+await using var session = await app.BuildSessionAsync();       // services and OnStart; no console
+
+if (!session.IsClosed) await session.ExecuteAsync(input.Text);
+```
+
+An app with its own container registers the same setup with `services.AddCommandeer(assemblies)` and
+creates sessions with `ICommandSessionFactory.CreateSession(outputs)`. One line runs at a time per session;
+outputs run on the context `ExecuteAsync` was called from. Disposing a session closes it without an exit
+outcome; one from `BuildSessionAsync` also disposes its services. See
+[the user guide](../docs/user-guide/embedding.md).
 
 ---
 
@@ -190,13 +208,14 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 |---|---|
 | Line parser `Name(a, b)` | ✅ positional arguments only; no quoted values |
 | Command registry, argument binder, aliases | ✅ works |
-| Requests, handlers, dispatcher, validators | ✅ works; a command without a handler stops `RunAsync` at startup |
+| Requests, handlers, dispatcher, validators | ✅ works; a command without a handler stops `RunAsync`, `BuildSessionAsync` and `AddCommandeer` at startup |
 | Command and query dispatch | ✅ `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher`, one instance |
 | API docs | ✅ XML docs on every public member, generated with the build |
 | Package graph | ✅ projects named after their packages; `Commandeer.Architecture.Tests` checks that each assembly references only those below it (design 2.2) |
 | Errors | ✅ codes `Parse`, `Validation`, `NotFound`, `Conflict`, `Forbidden`, `Cancelled`, `Unexpected`; optional per-field details; errors, results and `SessionOutcome`s compare by value (a result's value with its own `Equals`) |
 | Pipeline behaviours, logging | ❌ not started |
 | Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; built-in JSON (`JsonFormatter`, `AddJsonOutput`), the default when no output is attached |
+| Embedding | ✅ `app.BuildSessionAsync()` and `app.AddEventOutput()` for a form or service; `services.AddCommandeer(assemblies)` and `ICommandSessionFactory` in any container, the same registration `RunAsync` uses; one line at a time, outputs on the caller's context |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
@@ -267,6 +286,17 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
   JSON text is written as `\uFFFD`. `app.Console.Output` reads `Console.Out` when the prompt is written, so a
   `Console.SetOut` after `CreateBuilder` counts. The prompt goes to the same writer as the JSON default:
   leave it empty when a program reads the JSON.
+* **Embedding (H3).** `app.BuildSessionAsync(assemblies)` builds the services, runs `OnStart` and returns the
+  session without a console (no prompt, no JSON default); `app.AddEventOutput()` attaches an `EventSink` whose
+  `Written` event gets every outcome. `services.AddCommandeer(assemblies)` registers commands, dispatcher,
+  handlers and an `ICommandSessionFactory` in any container, and `RunAsync` uses the same registration; the
+  missing-handler check runs there. `ICommandSession` is `IAsyncDisposable`: disposing closes without an exit
+  outcome. One line runs at a time: a second `ExecuteAsync` waits, and a line that waited throws
+  `InvalidOperationException` when the line before it closed the session; a blank line neither waits nor is
+  cancelled. Each `Written` subscriber is called on its own, and only one that throws gets the `Unexpected`
+  retry. A builder makes one session (`BuildSessionAsync` or `RunAsync`), and `AddCommandeer` is called once
+  per container; a second call says so. An `ICommandSession` you implement yourself (a test fake) needs a
+  `DisposeAsync`.
 
 ---
 
@@ -277,13 +307,15 @@ of the first four ends in a sample you can run:
 
 1. **Output as data (M1):** results reach any number of outputs as C# objects; JSON is the built-in
    default and apps inject their own formatters (done: outputs and formatters, H2a; JSON, H2b). The booking console
-   gets polished output, and the projects are renamed to the `Commandeer.*` packages.
-2. **Inside other apps (M2):** the session hosted in another app; the weather WinForms sample draws a
-   typed query result as a chart.
+   has polished output (done, S4), and the projects carry the `Commandeer.*` package names (done, N1).
+2. **Inside other apps (M2):** the session hosted in another app (done: `BuildSessionAsync`,
+   `AddEventOutput`, `AddCommandeer`, H3); the weather WinForms sample draws a typed query result as a chart.
 3. **From another window (M3):** `app -p "line"` and scripts with exit codes, and `app -r "line"` to drive
    a running app from a second terminal.
 4. **ASP.NET (M4):** the `Commandeer.Asp` package added to an existing DI stack, questioned with `-r` and `-p`;
    the weather web sample with a chart page.
 5. Then the pipeline behaviours (M5), startup configuration in `Commandeer.App` (M6), richer command parameters
    (M7), NuGet packages and a template (M8), events with `-r --watch` (M9), and a polished booking console
-   (M10).
+   (M10). Optional: live views that redraw the console (`Watch`, `Tail`, an app's own view, A12).
+6. Outside the milestones: Hotel California, a second console sample in docker compose where a background
+   service keeps extending your stay (S4b), and its own live view (S4c).

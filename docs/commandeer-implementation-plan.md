@@ -15,9 +15,9 @@ formatter makes text of it: JSON is the built-in standard, and apps inject their
 The work is split into a track of fixes from the December 2026 review (closed), one track per segment
 (**cqrs**, **params**, split into startup arguments and command parameters, **app**), a **hosts** track
 that puts the session inside any app, an **attach** track that drives a running app from another window
-and covers ASP.NET, a cross-cutting track, and a packages track that ships the framework as layered NuGet packages, and a sample track with three sample apps (the booking
-console, a weather WinForms app with a chart, and a weather ASP.NET app), which show the framework in use
-but are not part of it. Tracks say *what* a slice belongs to; the milestones in section 4
+and covers ASP.NET, a cross-cutting track, and a packages track that ships the framework as layered NuGet packages, and a sample track with five sample apps, which show the framework in use
+but are not part of it: three MVP demo apps (the booking console, a weather WinForms app with a chart, and a
+weather ASP.NET app), the smallest starting point Hello Commandeer (X2), and Hotel California, a playful test app. Tracks say *what* a slice belongs to; the milestones in section 4
 say *when*, each ending in something a user can do that they could not do before.
 
 ## 1. How the work is organised
@@ -58,7 +58,9 @@ say *when*, each ending in something a user can do that they could not do before
 | app (H2a) | outputs: the session passes every `SessionOutcome` but blank ones to each attached `IOutputSink`, in order (`app.AddOutput(sink)`); `TextSink` with the app's own `IOutputFormatter` (`app.AddTextOutput(writer, formatter)`), several at once. `Help()`'s value is the command list; `CloseAsync()` sends one exit outcome at the end of input. An output that throws gets the outcome again as `Unexpected`; once a line has run its outcome reaches every output, even if the caller cancels. `IConsoleShell` and `RunAsync<TShell>` are gone: `RunAsync(assemblies)` (the entry assembly by default), the prompt is `app.Console.Prompt` written to `app.Console.Output`, and the console host no longer catches (a session fault ends `RunAsync`). No output attached fails at startup until H2b. The booking shell is `BookingTextFormatter`, its output byte for byte unchanged |
 | app (H2b) | the JSON standard: `JsonFormatter` writes each outcome as one JSON object per line (`line`, `kind`, `request`, then `value` or `error` with code, message and `details`, always present); camelCase, enums as names, `DateOnly` ISO, `Unit` null wherever it appears, text escaped only where JSON needs. `app.AddJsonOutput(writer)` attaches it anywhere; with no output attached the console host writes it to `app.Console.Output`, replacing H2a's startup failure. A value it can't write (a cycle) gives that output `Unexpected` by H2a's rule |
 | output fixes (F8) | an output that throws gets its `Unexpected` retry without the request, so a JSON output that can't write the request still writes the line (`"request":null`); a lone surrogate in JSON text is `\uFFFD` (it already was); `app.Console.Output` reads `Console.Out` when used, so a `Console.SetOut` before `RunAsync` counts; the booking and doc formatters check failure before `Exit`; the doc examples handle `Help` and `Exit` by kind, `AuditSink` covers `ICommand<T>`; a test that a session fault ends `RunAsync`. Dropped: failing `RunAsync` when no command is found (an app with only `Help`/`Exit` stays legal) |
+| app (H3) | embedding: `services.AddCommandeer(assemblies)` registers the commands, the CQRS pipeline and an `ICommandSessionFactory` in any container and checks there that every command has a handler (once per container); `CommandeerApp` uses the same registration for `RunAsync` and the new `app.BuildSessionAsync()` (services and `OnStart`, no console, no JSON default; one session per builder); `app.AddEventOutput()` attaches an `EventSink` whose `Written` subscribers are each called on their own; one line at a time per session (a waiting line is refused once the line before it closed the session, or cancelled by its token; a blank line never waits), outputs on the caller's context; `ICommandSession` is `IAsyncDisposable`: closing without an exit outcome, disposing the services only when it owns them. User guide page `embedding.md` |
 | sample | `Hotels()`, `RoomTypes(hotelId)`, `Bookings(hotelId, roomType?)` and `AddRoom(hotelId, roomId, roomType)`, all record structs, on the in-memory data |
+| sample output (S4) | the booking console's one layout: the banner once at startup (written in `OnStart`), the prompt `booking> ` from `config.json`, `✓` with the value (short values on the same line, lists and tables below, `✓ none` for an empty list), `✗ [Code] message` with indented details, nothing on exit; aligned columns (the sample's `TextTable`) for `Hotels`, `RoomTypes`, `Bookings` and help, help with usage and alias; `BookingConsole.Configure` wires `Main` and the tests the same way; `Search` starts on the local tomorrow through `TimeProvider`; misspelled type names fixed. Every M1 slice is done; MVP 1.4's `Book` lines wait for S4b and S1 |
 
 Plus the review fixes F1 and F3–F8 (3.0).
 
@@ -81,6 +83,7 @@ P8, next to the other startup-argument work. F8 was added on 2026-12-14 from the
 | F5 Struct requests | A public `record struct` request becomes a command, like a class. | S | – | registry test. |
 | F6 Constructor rejection is validation | An `ArgumentException` thrown by a request's constructor becomes `Error.Validation`; anything else stays `Unexpected`. | S | – | tests for both. |
 | F7 "Did you mean" | Unknown command reports the name, not the whole line, and suggests the closest name or alias by edit distance, with its usage. | S | – | tests: typo, no close match. |
+| F10 Booking console review leftovers | Minor findings from the S4 review (2026-12-14), sample only. Help shows an alias only when its key in `config.json` has the command's exact case (names match ignoring case, F3): compare aliases ignoring case. `Main` sets `Console.OutputEncoding` to UTF-8 and leaves the parent console on code page 65001: restore it on exit. `BookingConsole.Configure` takes the writer when it runs, while the prompt reads `Console.Out` each time: document it or resolve the writer late. At end of input the output ends after `booking> ` with no newline. The test fakes `FakeTimeProvider` and `TestData.Ritz` lack XML docs. | S | S4 | tests: an alias with a different case shows in help; manual: `chcp` unchanged after the app exits. |
 | F8 Output review leftovers | Minor findings from the H2a and H2b reviews (2026-12-14). H2a: design 3.3's and MVP 1.3's example formatters print a type name for `Help()` and `Unit` for `Exit()`; the user guide's `AuditSink` misses `ICommand<T>`; `IOutputSink.WriteAsync`'s doc says "once per line" (not for blank lines, twice when it throws, nothing at close after `Exit()`); formatters that match `Exit` before `IsFailure` hide a failed exit write (booking and doc formatters); `ConsoleHostOptions.Output` takes `Console.Out` when the builder is created, so a later `Console.SetOut` misses the prompt; `RunAsync()` in a test scans the test host (fail when no command is found?); no test that a session fault ends `RunAsync`; `BookingTextFormatter.Format` has no XML doc; the README's "Changed" list still describes `ShowError`. H2b: with a prompt set and no output attached, the prompt prefixes every default JSON line, so stdout is not clean JSON lines (document it, or leave the prompt out under the JSON default); when the line (an unpaired surrogate) or the request can't be written, the `Unexpected` retry throws too and the JSON output writes nothing for that line (write `request` as null and replace invalid text on the retry). | S | H2a, H2b | each item fixed or dropped with a reason; build and tests green. |
 
 Two review findings are covered by existing slices: lost exception details go into C3 and C5, and
@@ -156,6 +159,7 @@ the app.
 | A9 `--output json` | For `-p`: `--output json` replaces the app's own console text (such as the booking sample's formatter) with the JSON standard, so any app can be scripted. `-r` always answers in JSON. | S | A3 | tests: the switch, exit codes unchanged. |
 | A11 Session variables | Values passed between lines (design 6.12): `$name = Line` keeps the line's value; `$name`, `$name.Property` and `$_` (the previous line's value) can stand for an argument. A value is passed by turning it back into text (`IFormattable`, invariant culture) and binding it like a typed argument, so types, validation and errors stay the same. Assigning a failed result is a failure, and it stops a script. Variables live in one session, which can be the prompt, a `-p` script or an `-r` client (each client has its own); `Vars()` lists them. No pipes, loops or conditions: those belong to the shell around `-p` and `-r`. | M | H2b, A3 | tests: assign and reuse; a property; `$_`; an unknown variable or property is a parse error naming it; a failed assignment stops a script; two `-r` clients don't share variables; JSON output carries the variable name. |
 | A10 Prompt for missing arguments | When required arguments are missing in interactive use, the session asks for each one (name, type, enum choices) through an `IArgumentPrompter` the host provides; the console host reads the next lines. Off in run and script modes and in hosts without a prompter. | M | P7, H1 | tests against a fake prompter; console host test with fake input. |
+| A12 Live views (optional) | Console host only: built-in views that redraw a part of the console until a key or Ctrl+C ends them and the prompt returns. `Watch(line, seconds)` re-runs a query line on an interval and redraws what the app's own outputs make of it (commands are refused, so a view never changes state); `Tail(EventType)` shows events as they are published in the process (C6); `Status()` keeps a one-line summary of the session at the bottom. An app adds its own view by implementing `IConsoleView` and registering it like a command. In place with cursor moves only when interactive; when output is redirected, each refresh is appended after a separator. In the Console layer, on the existing session and sinks: no third-party UI library (unlike H5), and the CQRS core is unchanged. Added 2026-12-14 at the user's request. | M | A2, C6 | tests with a fake clock and console: `Watch` re-runs on each tick, a command is refused, cancellation ends the view and the prompt returns, redirected output appends; an app's own view is found and run; manual check in Windows Terminal. |
 
 ### 3.3a Hosts track
 
@@ -187,7 +191,7 @@ REST API: requests are mapped, each with its own authorization, and anything not
 | R2 `-r` client | `app -r "line"` (repeatable), `app -r --script <file> [--continue]`: the arguments are checked before anything is built (`CommandeerApp.CreateBuilder`, or `CommandeerAttach.TryRunClientAsync(args)` in other apps), so the client connects, prints the JSON reply and exits with A3's codes without starting a second copy of the app. Finds the instance by app name, or `--pid` when several run; a clear error when none listens. | M | R1, A3 | tests: the client never builds the app; `--pid` needed with two instances; no instance gives a clear error and exit code 70. |
 | R3 Interactive attach | `app -r` without a line opens a prompt in this window that drives the running app; Help lists the commands reachable over the pipe. | S | R2 | tests with fake input over a pipe; manual: the booking console in one window driven from another (S6), and the weather desktop app driven from a terminal (D4). |
 | R0 ASP.NET spike | Answers the open points in [commandeer-aspnet.md](commandeer-aspnet.md) section 4 (argument parsing, IIS identity, containers, App Service, shutdown, startup order) with small tests or manual runs, and records them there. | S | R1 | each open point has an answer in the doc; R4 and R5 adjusted to them. |
-| R4 Generic host package | Built in the Asp package (N4; adds only `Microsoft.Extensions.Hosting`): `services.AddCommandeer(assemblies).AddAttach()` in a host app, scanning only the named assemblies with Commandeer's own dispatcher; the pipe server as a hosted service that listens after `ApplicationStarted` and stops with the host; `CommandeerAttach.WithoutOwnArguments(args)`; `app.RunOrProcessAsync(args)`: `-p` runs with the app's DI and configuration without starting the host (no Kestrel, no hosted services), otherwise `app.RunAsync()`. | M | R0, R2 | tests on a generic host: `-p` runs a query and no hosted service starts; exit codes; the app's own arguments still bind; `-r` reaches the hosted pipe. |
+| R4 Generic host package | Built in the Asp package (N4; adds only `Microsoft.Extensions.Hosting`): `services.AddCommandeer(assemblies).AddAttach()` in a host app, scanning only the named assemblies with Commandeer's own dispatcher; the pipe server as a hosted service that listens after `ApplicationStarted` and stops with the host; `CommandeerAttach.WithoutOwnArguments(args)`; H3 left two things for here: an options overload of `AddCommandeer` for aliases (`CommandeerApp.Aliases` uses an internal one) and sinks taken from the container (`IOutputSink` services) for a hosted session; `app.RunOrProcessAsync(args)`: `-p` runs with the app's DI and configuration without starting the host (no Kestrel, no hosted services), otherwise `app.RunAsync()`. | M | R0, R2 | tests on a generic host: `-p` runs a query and no hosted service starts; exit codes; the app's own arguments still bind; `-r` reaches the hosted pipe. |
 | R5 ASP.NET sample | Moved to the sample track as the weather web app, W1–W3 (3.5.3): Commandeer added to an existing DI stack, `-r` and `-p` tested, and a chart page. | – | – | – |
 | R6 Connect tool (optional) | `dotnet commandeer connect <app> "line"` (the X6 dotnet tool) does what `-r` does without the app's binaries. | S | R2, X6 | tests against a test pipe server. |
 | R7 Watch events | `app -r --watch [EventType ...]` keeps the pipe open and prints each domain event the running app publishes (C6) as one JSON line (event type, time, the event as data) until Ctrl+C or the app stops. Optional filtering by event type name. Events also reach the app's own sinks, so a form or a log sees them like results. Each event type is mapped for watching separately from attach (`app.MapWatch<TEvent>()`, or explicitly `MapWatchAll()`), with the same checks as R8; every watch is audited with its caller and filter. Several watchers at once; a slow watcher drops events with a notice rather than slowing the app. The CQRS core is unchanged: watching subscribes to events after publication like any event handler. | M | C6, R8 | tests over a real pipe: a watcher sees events raised by a command sent from another client, in order; the filter; an unmapped event type is not delivered; a stopped watcher leaves the app running; a slow watcher gets a drop notice. Manual: in the weather samples, `AddReading(...)` raises `ReadingAdded` and a watching terminal shows it. |
@@ -243,8 +247,9 @@ reserved before the first release (N6).
 
 ### 3.5 Sample track
 
-**Goal:** three sample apps, one per kind of host, each showing what the framework gives at that point in
-the plan. Samples are not part of the framework: nothing here goes into it, and no framework slice may
+**Goal:** five sample apps. Three are the MVP demo apps, one per kind of host, each showing what the
+framework gives at that point in the plan. Two are outside the MVP: Hello Commandeer, the smallest app to start
+from (X2, the source of the `dotnet new` template, X3), and Hotel California, a playful test app. Samples are not part of the framework: nothing here goes into it, and no framework slice may
 depend on sample types. Chart and UI libraries are allowed in samples only.
 
 | Sample | Folder | Host | Shows |
@@ -252,6 +257,8 @@ depend on sample types. Chart and UI libraries are allowed in samples only.
 | Booking console | `samples/BookingApp` | console host | a polished custom console: the app's own text, prompt, scripts, a full CQRS write and read side |
 | Weather desktop | `samples/Weather/WeatherDesktop` | embedded session in WinForms | a query typed in a text box, the result drawn as a chart in another control |
 | Weather web | `samples/Weather/WeatherWeb` | ASP.NET | Commandeer added to an existing DI stack, questioned with `-r` and `-p`, a chart page fed by the same handlers |
+| Hello Commandeer | `samples/HelloCommandeer` | console host | the smallest app: one query, one command and one test in about 30 lines; the source of `dotnet new commandeer` (X2, X3, packages track) |
+| Hotel California | `samples/HotelCalifornia` | console host in docker compose | a creepy test app for long-running hosts: a background service changes state while you watch, and the only way out is stopping the container |
 
 The two weather apps share one library of requests and handlers (D1), so the same `Forecast(...)` query
 runs in a text box, a terminal and a web page.
@@ -306,6 +313,16 @@ it. The app is questioned from a terminal with `-r` and `-p`, and a chart page u
 | W2 Chart page | `GET /api/forecast?city=&days=` sends `ForecastQuery` through `IDispatcher`: the same handler as the desktop app, with a failed `Result` mapped to a problem response. `/` is a static page using Chart.js (vendored in `wwwroot`, no CDN) that draws temperature, rain and cloud cover like D2, and refreshes every few seconds so changes made with `-r` appear. | M | W1 | endpoint tests for success, validation failure and an unknown city; manual chart check. |
 | W3 `-r` and `-p` tests | Integration tests start the web app on a free port and drive it from outside. `-r "AddReading(Oslo, ...)"` followed by `GET /api/forecast` shows the reading. `-r "Requests()"` sees an in-memory counter that the HTTP calls changed. `-p "Cities()"` works with the app down and starts no web server, so the port stays free. Exit codes follow A3. The README shows the two-window commands. | M | W2, R2 | the integration tests pass on Windows and Linux; manual check with the README's commands. |
 
+#### 3.5.4 Hotel California
+
+**Goal:** a test app that shows the framework in a long-running host, and has some fun doing it: you can book, but
+you can never check out. It is not one of the MVP demo apps, and no milestone check depends on it.
+
+| Slice | Content | Size | Depends on | Done when |
+|---|---|---|---|---|
+| S4b Hotel California | A second console sample next to the booking sample, which stays as it is. `samples/HotelCalifornia` has its own projects, `HotelCalifornia.Console` and `HotelCalifornia.Console.Tests`. It reuses the booking sample's data and availability libraries (`BookingData`, `BookingApp`) by project reference and has its own handlers, formatter, `hotels.json` and banner. A simple `Book(hotelId, stay, roomType)` returns a booking id; there is no `Cancel` or `CheckOut`. A background service started in `OnStart` extends every open stay by a night on a fixed interval and saves it. `Exit()` still closes the console (no framework change), but the stays keep growing in a container started with `docker compose up` (a `Dockerfile` and `compose.yaml` in the sample folder), and stopping the compose project is the only way to stop them. Added 2026-12-14 at the user's request; changed the same day from a rename of the booking sample to a sample of its own. | M | S4 | `Book` tests, including that no cancel command exists; the extender tested with a fake time source; `docker compose up` shows stays growing and `docker compose down` stops it (manual). |
+| S4c Creepy view (optional) | Hotel California turns on live views (A12) and adds its own `Lobby()` view: the guest register redrawn every second, each stay growing night by night as the background service (S4b) extends it, and a clock that never reaches checkout time. `Watch(Bookings(H1), 2)` shows the same growth with the built-in view. It is the example of an app's own `IConsoleView`. Added 2026-12-14 at the user's request. | S | A12, S4b | view tests with a fake clock: each tick shows one more night; manual check in `docker compose up` with an attached terminal. |
+
 ---
 
 ## 4. Milestones
@@ -326,8 +343,8 @@ are collected in M11 and can be picked up at any time once their dependencies ar
 | M7 | Comfortable commands | type quoted, named and rest arguments, read per-command help, be asked for what is missing | P3, P4, P7, A1, A10, A11, P5, P6 | `Help(Name)` shows described parameters; a command with missing arguments prompts for them; a script books a room into `$b` and cancels it with `Cancel($b)` |
 | M8 | A new app in minutes | start from `dotnet new`, test a command in five lines, read results as plain text without a formatter, install from NuGet | X1, A7, X2, X3, N5, N6, A8, X6, R6 | a fresh template app with one query and one test builds and passes in CI; each of the four packages installs from nuget.org into a fresh project |
 | M9 | Full CQRS sample | see, in the booking sample, a write side with events and a read model kept current by them | C6, S1, S2, R7, S3 | book a room, then `Availability` shows one less, from the read model, and a terminal running `-r --watch` shows the `RoomBooked` event; [MVP samples 1.2 and 1.6](commandeer-mvp-samples.md#12-a-command-with-an-event) work as written |
-| M10 | Polished booking console | use the booking console as a showcase: Ctrl+C, colours, history and completion, and a walkthrough | A4, A6, S5, S7 | the walkthrough's steps run as written, and every row of the [MVP table](commandeer-mvp-samples.md#5-what-the-mvp-must-provide) is done |
-| M11 | Optional polish | – | C7, X5, X7, H5, R10 | per slice |
+| M10 | Polished booking console | use the booking console as a showcase: Ctrl+C, colours, history and completion, and a walkthrough | F10, A4, A6, S5, S7 | the walkthrough's steps run as written, and every row of the [MVP table](commandeer-mvp-samples.md#5-what-the-mvp-must-provide) is done |
+| M11 | Optional polish | – | C7, X5, X7, H5, R10, A12, S4c | per slice |
 
 Why this order: the four directions come first. M1 fixes the public shape of output (objects, JSON,
 own formatters) before anything builds on it; M2 puts the session inside other apps; M3 drives them from
@@ -390,11 +407,12 @@ M1 Output as data
 - [x] H2a Output sinks and text output
 - [x] F8 Output review leftovers
 - [x] H2b JSON standard
-- [ ] S4 Polished console output
+- [x] S4 Polished console output
+- [ ] S4b Hotel California (taken right after S4, outside the milestone's check)
 
 M2 Inside other apps
 
-- [ ] H3 Embedding
+- [x] H3 Embedding
 - [ ] D1 Weather sample library
 - [ ] D2 Desktop shell and chart
 
@@ -470,6 +488,7 @@ M9 Full CQRS sample
 
 M10 Polished booking console
 
+- [ ] F10 Booking console review leftovers
 - [ ] A4 Coloured console output
 - [ ] A6 Line editing
 - [ ] S5 Console comfort
@@ -482,6 +501,8 @@ M11 Optional polish
 - [ ] X7 Spectre add-on (optional)
 - [ ] H5 Terminal window host (optional)
 - [ ] R10 Token sign-in for attach (optional)
+- [ ] A12 Live views (optional)
+- [ ] S4c Creepy view (optional)
 
 ## 8. Smoke script for the sample app
 
@@ -502,13 +523,15 @@ dotnet run --launch-profile ConsoleBookingApp-With-Args
 Commands to type:
 
 ```
-Help()
-Search(H1, 30, SGL)                          -> (<tomorrow> - <+29 days>,2),
-Availability(H1, 20270115, SGL)              -> 20270115 - 2
-Availa(H1, 20240901-20240903, DBL)           -> three lines, 3 free each
-Availability(H1, 2027, SGL)                  -> failed, Parse error with usage
-Search(ZZ, 5, SGL)                           -> failed, NotFound: hotel not found
-NoSuchCommand()                              -> not found
-Serch(H1, 30, SGL)                           -> not found, Did you mean Search? with its usage
-Exit()
+                                             (banner once, then the prompt booking> )
+Help()                                       -> ✓, then a table of usage and alias (Availa next to Availability)
+Search(H1, 30, SGL)                          -> ✓, then (<local tomorrow> - <+29 days>,2),
+Availability(H1, 20270115, SGL)              -> ✓, then 20270115  2
+Availa(H1, 20240901-20240903, DBL)           -> ✓, then three lines, 3 free each
+Availability(H1, 2027, SGL)                  -> ✗ [Parse] not a valid date or date range, with usage
+Search(ZZ, 5, SGL)                           -> ✗ [NotFound] Hotel with given id ZZ not found
+NoSuchCommand()                              -> ✗ Command 'NoSuchCommand' not found. Try Help().
+Serch(H1, 30, SGL)                           -> ✗ not found, Did you mean Search? with its usage
+Hotels()                                     -> ✓, then an aligned table with a header
+Exit()                                       -> nothing; the app closes
 ```

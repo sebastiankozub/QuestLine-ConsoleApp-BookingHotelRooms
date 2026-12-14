@@ -52,17 +52,14 @@ internal class ConsoleBookingAppEntry
         // BOOKING APP DOMAIN
         app.Services.AddSingleton<IDataContext>(_ => new DataContext(hotelsFilename, bookingsFilename));
         app.Services.AddTransient<IRoomAvailabilityService, RoomAvailabilityService>();
+        app.Services.AddSingleton(TimeProvider.System);
 
         // USER INTERFACE
-        var userInterface = app.Configuration.GetSection(UserInterfaceOptions.SectionName).Get<UserInterfaceOptions>();
-        if (string.IsNullOrEmpty(userInterface?.CommandPrompt))
-            throw new InvalidOperationException($"{UserInterfaceOptions.SectionName}:CommandPrompt is not configured.");
-
-        foreach (var (command, alias) in userInterface.CommandsAliases)
-            app.Aliases[command] = alias;
-
-        app.Console.Prompt = BookingTextFormatter.Banner + userInterface.CommandPrompt;
-        app.AddTextOutput(Console.Out, new BookingTextFormatter());
+        // the formatter writes check marks and crosses, which the default Windows code page shows as "?"
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        var userInterface = app.Configuration.GetSection(UserInterfaceOptions.SectionName).Get<UserInterfaceOptions>()
+            ?? new UserInterfaceOptions();
+        BookingConsole.Configure(app, userInterface);
 
         // loading finishes before the first prompt
         app.OnStart(services => services.GetRequiredService<IDataContext>().Initialization);

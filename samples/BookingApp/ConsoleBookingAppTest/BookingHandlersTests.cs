@@ -6,20 +6,22 @@ namespace ConsoleBookingAppTest;
 
 public class BookingHandlersTests
 {
-    private static DateOnly Tomorrow => DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1));
+    // midday in UTC, so the local and the UTC date agree
+    private static readonly FakeTimeProvider Noon = new(new DateTimeOffset(2027, 1, 10, 12, 0, 0, TimeSpan.Zero), TimeSpan.Zero);
+    private static readonly DateOnly Tomorrow = new(2027, 1, 11);
 
-    private static Result<IEnumerable<RoomAvaialabilityServiceResult>> Ok(params RoomAvaialabilityServiceResult[] items)
-        => Result.Success<IEnumerable<RoomAvaialabilityServiceResult>>(items);
+    private static Result<IEnumerable<RoomAvailabilityServiceResult>> Ok(params RoomAvailabilityServiceResult[] items)
+        => Result.Success<IEnumerable<RoomAvailabilityServiceResult>>(items);
 
     // ---- Search ----------------------------------------------------------------
 
     [Test]
     public async Task Search_AsksForTheNextDays_Aggregated()
     {
-        var period = new RoomAvaialabilityServiceResult(new DateOnly(2027, 1, 1), 1, 3);
+        var period = new RoomAvailabilityServiceResult(new DateOnly(2027, 1, 1), 1, 3);
         var service = new FakeAvailabilityService(Ok(period));
 
-        var result = await new SearchQueryHandler(service).HandleAsync(new SearchQuery("H1", 5, "SGL"));
+        var result = await new SearchQueryHandler(service, Noon).HandleAsync(new SearchQuery("H1", 5, "SGL"));
 
         Assert.Multiple(() =>
         {
@@ -32,11 +34,23 @@ public class BookingHandlersTests
     [Test]
     public async Task Search_ServiceFailure_IsPassedThrough()
     {
-        var service = new FakeAvailabilityService(Result.Failure<IEnumerable<RoomAvaialabilityServiceResult>>(Error.NotFound("Hotel X not found")));
+        var service = new FakeAvailabilityService(Result.Failure<IEnumerable<RoomAvailabilityServiceResult>>(Error.NotFound("Hotel X not found")));
 
-        var result = await new SearchQueryHandler(service).HandleAsync(new SearchQuery("X1", 3, "SGL"));
+        var result = await new SearchQueryHandler(service, Noon).HandleAsync(new SearchQuery("X1", 3, "SGL"));
 
         Assert.That(result.Error, Is.EqualTo(Error.NotFound("Hotel X not found")));
+    }
+
+    [Test]
+    public async Task Search_StartsTomorrowInLocalTime()
+    {
+        // 00:30 on the 10th in UTC+2, still the 9th in UTC
+        var time = new FakeTimeProvider(new DateTimeOffset(2027, 1, 9, 22, 30, 0, TimeSpan.Zero), TimeSpan.FromHours(2));
+        var service = new FakeAvailabilityService(Ok());
+
+        await new SearchQueryHandler(service, time).HandleAsync(new SearchQuery("H1", 3, "SGL"));
+
+        Assert.That(service.LastCall!.Value.period, Is.EqualTo((new DateOnly(2027, 1, 11), new DateOnly(2027, 1, 13))));
     }
 
     // ---- Availability ----------------------------------------------------------
@@ -45,7 +59,7 @@ public class BookingHandlersTests
     public async Task Availability_AsksForThePeriod_PerDay()
     {
         var day = new DateOnly(2027, 1, 15);
-        var service = new FakeAvailabilityService(Ok(new RoomAvaialabilityServiceResult(day, 1, 2)));
+        var service = new FakeAvailabilityService(Ok(new RoomAvailabilityServiceResult(day, 1, 2)));
 
         var query = new AvailabilityQuery("H1", new DateRange(day, day.AddDays(1)), "DBL");
         var result = await new AvailabilityQueryHandler(service).HandleAsync(query);

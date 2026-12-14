@@ -4,14 +4,14 @@ namespace BookingUtils.FrameworkExtensions;
 
 /// <summary>
 /// Limits the length of an identifier read from the sample's JSON files, through
-/// <see cref="ConstrainedLenghtStringConverter"/>. A limit of 0 means no limit on that side.
+/// <see cref="ConstrainedLengthStringConverter"/>. A limit of 0 means no limit on that side.
 /// </summary>
 /// <param name="min">The shortest allowed length; 0 for none.</param>
 /// <param name="max">The longest allowed length; 0 for none.</param>
-public class BookingAppIdentifierLenght(uint min, uint max) : JsonConverterAttribute
+public class BookingAppIdentifierLength(uint min, uint max) : JsonConverterAttribute
 {
-    private readonly uint _minimumLenght = min;
-    private readonly uint _maximumLenght = max;
+    private readonly uint _minimumLength = min;
+    private readonly uint _maximumLength = max;
 
     public override JsonConverter CreateConverter(Type typeToConvert)
     {
@@ -21,6 +21,6 @@ public class BookingAppIdentifierLenght(uint min, uint max) : JsonConverterAttri
                 $"This converter only works with string type but it was used on {typeToConvert.Name}.");
         }
 
-        return new ConstrainedLenghtStringConverter(_minimumLenght, _maximumLenght);
+        return new ConstrainedLengthStringConverter(_minimumLength, _maximumLength);
     }
 }
