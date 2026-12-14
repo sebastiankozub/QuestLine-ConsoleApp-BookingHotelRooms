@@ -32,10 +32,8 @@ file's line endings (`sed -i` in Git Bash writes LF too): convert the replacemen
 
 ## `dotnet sln add` into a solution folder fails for the second project
 
-Adding two projects to `samples` (`--solution-folder samples`), in one call or two, adds the first and then
-refuses the second ("already contains a project with the filename …"), writing nothing for it. Add the
-second with `--in-root` and move it under the folder by adding its line to `NestedProjects`; check with
-`dotnet sln list`.
+The second project into the same folder is refused ("already contains a project …"). Add it with
+`--in-root`, move it with a `NestedProjects` line and check with `dotnet sln list`.
 
 ## Unicode escapes in edits: check the bytes
 
@@ -48,3 +46,9 @@ must stay text, write it with a script and check with `git grep -n $'\xef\xbf\xb
 In D2 the computer-use screenshot of the WinForms chart showed no grey cloud area and SteelBlue as cyan, and
 a correct chart looked broken. Before changing plot code, capture the window with .NET
 (`Graphics.CopyFromScreen` after `SetProcessDPIAware`) and look at that.
+
+## Windows pipes: read before impersonating, read while writing
+
+In R8 `RunAsClient` (`ImpersonateNamedPipeClient`) failed on a fresh connection: the server must read
+from the pipe first, so the caller is read with the first request. A Windows pipe has no buffer, so a client
+writing a long request blocks while the server writes its refusal: start reading the reply before writing.

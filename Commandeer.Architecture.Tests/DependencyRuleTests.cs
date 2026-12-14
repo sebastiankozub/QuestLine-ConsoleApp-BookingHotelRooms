@@ -44,6 +44,34 @@ public class DependencyRuleTests
     }
 
     [Test]
+    public void Cmd_references_only_console_and_below()
+    {
+        var assembly = System.Reflection.Assembly.Load("Commandeer.Cmd");
+
+        Assert.That(assembly.GetName().Name, Is.EqualTo("Commandeer.Cmd"));
+        Assert.That(DependencyRule.Check(GraphOf(assembly)), Is.Empty);
+    }
+
+    [Test]
+    public void Console_has_no_pipe_code()
+    {
+        var references = typeof(Commandeer.Console.CommandeerApp).Assembly.GetReferencedAssemblies().Select(r => r.Name);
+
+        Assert.That(references, Has.None.EqualTo("System.IO.Pipes").And.None.EqualTo("System.Net.Sockets"));
+    }
+
+    [Test]
+    public void Console_shows_its_internals_to_cmd()
+    {
+        var friends = typeof(Commandeer.Console.CommandeerApp).Assembly
+            .GetCustomAttributes(typeof(System.Runtime.CompilerServices.InternalsVisibleToAttribute), inherit: false)
+            .Cast<System.Runtime.CompilerServices.InternalsVisibleToAttribute>()
+            .Select(a => a.AssemblyName);
+
+        Assert.That(friends, Has.One.EqualTo("Commandeer.Cmd"));
+    }
+
+    [Test]
     public void Forbidden_reference_is_reported()
     {
         var violations = DependencyRule.Check(Graph(
@@ -61,11 +89,29 @@ public class DependencyRuleTests
     }
 
     [Test]
+    public void Cmd_may_reference_console_and_below()
+    {
+        var violations = DependencyRule.Check(Graph(
+            ("Commandeer.Cmd", ["Commandeer.Console", "Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"])));
+
+        Assert.That(violations, Is.Empty);
+    }
+
+    [Test]
+    public void Console_must_not_reference_cmd()
+    {
+        var violations = DependencyRule.Check(Graph(
+            ("Commandeer.Console", ["Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions", "Commandeer.Cmd"])));
+
+        Assert.That(violations, Is.EqualTo(new[] { "Commandeer.Console must not reference Commandeer.Cmd" }));
+    }
+
+    [Test]
     public void Unknown_framework_assembly_is_reported()
     {
-        var violations = DependencyRule.Check(Graph(("Commandeer.Cmd", ["Commandeer.Console"])));
+        var violations = DependencyRule.Check(Graph(("Commandeer.Unknown", ["Commandeer.Console"])));
 
-        Assert.That(violations, Is.EqualTo(new[] { "Commandeer.Cmd has no row in the dependency rule" }));
+        Assert.That(violations, Is.EqualTo(new[] { "Commandeer.Unknown has no row in the dependency rule" }));
     }
 
     [Test]

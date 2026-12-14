@@ -18,8 +18,8 @@ layers above it**, and each can be used on its own:
 The layers don't each reinvent things. They reuse the same components: **text into handlers** (one
 parser, one binder, one session, so a line behaves the same at a prompt, in a text box, in a script and
 over `-r`) and **outputs** (every result as a typed object to every attached sink: JSON, your own
-formatter, a chart, a log, a watching terminal). The code is in the three `Commandeer.*` projects below, named
-after their planned packages (`Commandeer.App`, `Commandeer.Cmd` and `Commandeer.Asp` come later). More in the
+formatter, a chart, a log, a watching terminal). The code is in the four `Commandeer.*` projects below, named
+after their planned packages (`Commandeer.App` and `Commandeer.Asp` come later). More in the
 [design](docs/commandeer-framework-design.md#positioning-where-the-value-is).
 
 Where it is going (see the [design](docs/commandeer-framework-design.md#direction)):
@@ -38,6 +38,7 @@ Where it is going (see the [design](docs/commandeer-framework-design.md#directio
 | [Commandeer.Cqrs.Abstractions](Commandeer.Cqrs.Abstractions) | contracts shared by everything: requests, handlers, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Error` |
 | [Commandeer.Cqrs](Commandeer.Cqrs) | the cqrs segment: dispatcher and handler registration |
 | [Commandeer.Console](Commandeer.Console) | the app and params segments: app builder, session, console host, parser, binder |
+| `Commandeer.Cmd` | running from another window: the `-p` runner, the attach pipe and the `-r` client, coming with plan slices A3 and R1–R3 (empty so far; Console stays free of them) |
 | `*Tests` | the framework's tests; `Commandeer.Architecture.Tests` checks the package graph |
 | [samples/BookingApp](samples/BookingApp) | a sample only: a hotel-booking console app built on Commandeer, with its own tests |
 | `samples/Weather` | planned (plan 3.5.2, 3.5.3): a shared weather library, a WinForms app that draws a typed query as a chart, and an ASP.NET app questioned with `-r` and `-p` |

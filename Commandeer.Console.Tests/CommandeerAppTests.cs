@@ -444,6 +444,40 @@ public class CommandeerAppTests
         });
     }
 
+    [Test]
+    public void RequiredArgument_SkipsCommandeerSwitches()
+    {
+        var app = CommandeerApp.CreateBuilder(["--hotels", "h", "-p", "--script", "f", "--continue", "--output", "json", "--bookings", "b"]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(app.RequiredArgument("bookings"), Is.EqualTo("b"));
+            Assert.That(app.RequiredArgument("hotels"), Is.EqualTo("h"));
+        });
+    }
+
+    [Test]
+    public async Task RunMode_IsRegisteredForTheHost()
+    {
+        var modes = new List<RunMode>();
+
+        await Run([], app => app.OnStart(services =>
+        {
+            modes.Add(services.GetRequiredService<RunMode>());
+            return Task.CompletedTask;
+        }));
+
+        var embedded = CreateApp([]);
+        embedded.OnStart(services =>
+        {
+            modes.Add(services.GetRequiredService<RunMode>());
+            return Task.CompletedTask;
+        });
+        await using var session = await embedded.BuildSessionAsync(typeof(CommandeerAppTests).Assembly);
+
+        Assert.That(modes, Is.EqualTo(new[] { RunMode.Prompt, RunMode.Embedded }));
+    }
+
     // a service the app's provider owns: disposed with it
     private sealed class Store : IAsyncDisposable
     {

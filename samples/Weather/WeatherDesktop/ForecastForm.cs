@@ -1,5 +1,4 @@
 using Commandeer.Console;
-using WeatherSample;
 
 namespace WeatherDesktop;
 
@@ -88,17 +87,17 @@ internal sealed class ForecastForm(string[] args) : Form
         _input.Focus();
     }
 
-    /// <summary>The session with the weather requests, its outcomes going to <see cref="Show"/>; no console.</summary>
+    /// <summary>
+    /// The session of <see cref="WeatherDesktopApp.Create"/>, its outcomes going to <see cref="Show"/>; no console.
+    /// Built on the UI thread, so lines from a terminal (<c>-r</c>) run there too and are shown like typed ones.
+    /// </summary>
     /// <returns>The open session.</returns>
     private async Task<ICommandSession> BuildSessionAsync()
     {
-        var app = CommandeerApp.CreateBuilder(args);
-        app.Services.AddWeatherSample();
-
-        var output = app.AddEventOutput();
+        var (app, output) = WeatherDesktopApp.Create(args);
         output.Written += Show;                                         // called on the UI thread
 
-        return await app.BuildSessionAsync(typeof(ForecastQuery).Assembly);
+        return await app.BuildSessionAsync(WeatherDesktopApp.Requests);
     }
 
     /// <summary>

@@ -96,9 +96,18 @@ for that session, in order; none is fine.
 * **Cancelling.** A cancelled token stops a line that is still waiting with `OperationCanceledException`,
   and it reaches no output. Once a line has run, its outcome reaches every output.
 
+## Attaching from another window
+
+A session from `BuildSessionAsync` can be reached from another process too: call `app.EnableAttach()` and map
+what may be reached before building it. Lines from the pipe then run in this session on the UI thread it was
+built on, and your outputs (an event output included) see them like a line typed in the form. See
+[Attaching from another window](attach.md).
+
 ## Disposing
 
 Disposing a session closes it without an exit outcome, so a form that is closing gets no late call. It
 waits for a running line. A form disposes it in `FormClosing`, as in the example above: an `async void`
 handler returns at its first `await`, so disposing in `FormClosed` may let the app end before the dispose
 finishes. A session from `BuildSessionAsync` owns the services it was built with and disposes them too. A session from `ICommandSessionFactory` leaves the container to you.
+
+Next: [Using the CQRS core without a console](dispatcher-only.md).

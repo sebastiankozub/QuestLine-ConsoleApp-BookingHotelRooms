@@ -42,6 +42,7 @@ public sealed class ConsoleCommands
 
     private readonly LineCommandParser _lineParser = new();
     private readonly CommandRegistry _registry;
+    private readonly IReadOnlyDictionary<string, string> _aliases;
 
     /// <summary>
     /// Builds the commands from <paramref name="types"/>. Bad declarations fail here, at startup, rather than
@@ -55,7 +56,8 @@ public sealed class ConsoleCommands
     /// </exception>
     public ConsoleCommands(IEnumerable<Type> types, IReadOnlyDictionary<string, string>? aliases = null)
     {
-        _registry = new CommandRegistry(types, aliases);
+        _aliases = aliases ?? new Dictionary<string, string>();
+        _registry = new CommandRegistry(types, _aliases);
         All = _registry.Names.Order().Select(name => new CommandInfo(name, _registry.Find(name)!.Usage)).ToList();
     }
 
@@ -64,6 +66,24 @@ public sealed class ConsoleCommands
 
     /// <summary>The commands with their request types, for the app's checks at startup.</summary>
     internal IEnumerable<CommandDescriptor> Descriptors => _registry.Commands;
+
+    /// <summary>
+    /// The same commands, limited to <paramref name="requestTypes"/> with their aliases, so that parsing knows only
+    /// those: an unknown name gets <see cref="UnknownCommandCode"/> and "did you mean" only among them. The attach pipe
+    /// parses with the mapped commands this way (design D32).
+    /// </summary>
+    /// <param name="requestTypes">Request types of commands among <see cref="Descriptors"/>; others are ignored.</param>
+    /// <returns>A new instance with only those commands.</returns>
+    internal ConsoleCommands Restrict(IEnumerable<Type> requestTypes)
+    {
+        var kept = requestTypes.ToHashSet();
+        var commands = Descriptors.Where(command => kept.Contains(command.RequestType)).ToList();
+        var names = commands.Select(command => command.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return new ConsoleCommands(
+            commands.Select(command => command.RequestType),
+            _aliases.Where(alias => names.Contains(alias.Key)).ToDictionary(alias => alias.Key, alias => alias.Value));
+    }
 
     /// <summary>
     /// Turns <paramref name="line"/>, such as <c>Search(H1, 30, SGL)</c>, into the request it names. Names and

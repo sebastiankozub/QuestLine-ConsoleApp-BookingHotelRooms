@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\WeatherSample\WeatherSample.csproj" />
+    <ProjectReference Include="..\..\..\Commandeer.Cmd\Commandeer.Cmd.csproj" />
     <ProjectReference Include="..\..\..\Commandeer.Console\Commandeer.Console.csproj" />
   </ItemGroup>
 

@@ -33,9 +33,12 @@ walkthrough). **Slices:** S1–S7, plus the framework slices named below.
 ### 1.1 Program
 
 ```csharp
+using Commandeer.Cmd;
 using Commandeer.Console;
 
 public record BookingArgs(string Hotels, string Bookings);                  // --hotels <file> --bookings <file>
+
+if (await CommandeerAttach.TryRunClientAsync(args)) return Environment.ExitCode;  // R2: -r, nothing built (D26)
 
 var app = CommandeerApp.CreateBuilder(args);
 var files = app.Arguments<BookingArgs>();                                   // N2, P2: fails with usage when missing
@@ -47,14 +50,16 @@ app.Services.AddSingleton<IDataContext>(_ => new DataContext(files.Hotels, files
 app.Services.AddSingleton<IBookingStore, FileBookingStore>();               // S1: write port
 app.Services.AddSingleton<IAvailabilityReader, AvailabilityReadModel>();    // S2: read model kept current by events
 app.OnStart(services => services.GetRequiredService<IDataContext>().Initialization);
+app.OnStart(services => services.GetRequiredService<RunMode>() == RunMode.Prompt    // A3: the banner only at the prompt (D28)
+    ? Console.Out.WriteAsync(BookingTextFormatter.Banner) : Task.CompletedTask);
 
 app.AddTextOutput(Console.Out, new BookingTextFormatter());                  // H2a, S4: the app's own text
 app.Console.Prompt = "booking> ";                                           // H2a; colours and history: A4, A6, S5
 app.EnableAttach();                                                         // R1: reachable from another window
-app.MapAttachAll().Require(c => c.IsInRole("booking"));                   // R8: a local tool maps everything
+app.MapAttachAll().Require(AttachChecks.SameUser);                         // R8: a local tool maps everything (D32)
 app.MapWatchAll();                                                          // R7: and its events
 
-await app.RunAsync();                                                       // prompt, or -p / -r (A3, R2)
+return await app.RunOrProcessAsync();                                       // -p runs and exits, else the prompt (A3, D26)
 ```
 
 ### 1.2 A command with an event
@@ -129,11 +134,14 @@ Tab completes names, aliases and enum values, arrows recall history, and Ctrl+C 
 ### 1.5 From a script, in CI
 
 ```powershell
-ConsoleBookingApp --hotels hotels.json --bookings bookings.json -p --script scripts/smoke.qc
-echo $LASTEXITCODE        # 0 all succeeded; 1 a failed result; 2 a parse error; 70 unexpected (A3)
+ConsoleBookingApp --hotels hotels.json --bookings bookings.json -p --script scripts/smoke.cmdr --continue
+echo $LASTEXITCODE        # 0 all succeeded; 1 a failed result; 2 a parse error; 70 unexpected;
+                          # 64 Commandeer's switches misused (A3, D27)
 ```
 
-`scripts/smoke.qc` replaces the manual smoke list (S6), and a test runs it in CI:
+`scripts/smoke.cmdr` replaces the manual smoke list (S6), and a test runs it in CI. It holds all ten lines
+of the plan's section 8, error cases included, so the test runs it with `--continue`, compares the output
+with `smoke.expected.txt` and expects exit 2, the first failure's code (D27, D33). Some of its lines:
 
 ```
 Search(H1, 30, SGL)
@@ -146,6 +154,7 @@ Hotels()
 ```powershell
 # window 2, while the booking console runs in window 1
 ConsoleBookingApp -r "Bookings(H1)"                  # runs inside window 1's process, prints JSON (R2)
+ConsoleBookingApp -r                                 # a prompt ConsoleBookingApp[<pid>]> driving window 1 (R3)
 ConsoleBookingApp -r --watch RoomBooked              # streams RoomBooked events as JSON lines (R7)
 ```
 
@@ -227,6 +236,20 @@ public static class WeatherServices
 ### 3.1 The form
 
 ```csharp
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        // D4: -r runs as a client before any form exists; Cmd attaches to the parent console (D26, D33)
+        if (CommandeerAttach.TryRunClientAsync(args).GetAwaiter().GetResult()) return Environment.ExitCode;
+
+        ApplicationConfiguration.Initialize();
+        Application.Run(new ForecastForm(args));
+        return 0;
+    }
+}
+
 public partial class ForecastForm(string[] args) : Form
 {
     private ICommandSession? _session;
@@ -238,7 +261,8 @@ public partial class ForecastForm(string[] args) : Form
         var app = CommandeerApp.CreateBuilder(args);
         app.Services.AddWeatherSample();
         app.EnableAttach();                                             // D4: reachable from a terminal
-        app.MapAttachAll();                                             // R1: every request, explicitly
+        app.MapAttachAll();                                             // R1: every request, explicitly; the pipe
+                                                                        //     admits only this account (D32)
         app.MapWatchAll();                                              // R7
 
         var output = app.AddEventOutput();                              // H3: a sink raising Written
@@ -299,9 +323,18 @@ WeatherDesktop.exe -r "AddReading(Bergen, 2027-01-10T12:00, 3.5, 0.2, 80)"   # a
 WeatherDesktop.exe -r --watch ReadingAdded
 ```
 
-Open point for D4: a WinForms exe (`WinExe`) has no console of its own. In client mode it must attach to
-the parent terminal's console (`AttachConsole`) so that the JSON reply appears there. The alternative is
-the connect tool (R6).
+Decided before the M3 night run (design D33): a WinForms exe (`WinExe`) has no console of its own, so in
+client mode `CommandeerAttach.TryRunClientAsync` attaches to the parent terminal's console
+(`AttachConsole(ATTACH_PARENT_PROCESS)`), for every WinForms or WPF app, and the JSON reply appears there.
+A shell doesn't wait for a GUI exe, so the README shows piping it, which makes the shell wait and set the
+exit code:
+
+```powershell
+WeatherDesktop.exe -r "Forecast(Bergen, 5)" | Out-Host; $LASTEXITCODE
+```
+
+The remote line runs on the form's UI thread (the context captured when the session was built, D30), so
+`Show` draws the chart as it does for a typed line.
 
 ---
 

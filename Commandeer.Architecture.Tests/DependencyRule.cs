@@ -12,13 +12,14 @@ internal static class DependencyRule
 
     /// <summary>
     /// Each framework assembly and the framework assemblies it may reference. A new package adds its row
-    /// here (N2 App, N3 Cmd, N4 Asp).
+    /// here (N3 added Cmd; N2 App and N4 Asp are still to come).
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string[]> Allowed = new Dictionary<string, string[]>
     {
         ["Commandeer.Cqrs.Abstractions"] = [],
         ["Commandeer.Cqrs"] = ["Commandeer.Cqrs.Abstractions"],
         ["Commandeer.Console"] = ["Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"],
+        ["Commandeer.Cmd"] = ["Commandeer.Console", "Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"],
     };
 
     /// <summary>

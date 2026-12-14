@@ -29,6 +29,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\scripts\smoke.cmdr" Link="scripts\smoke.cmdr" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\scripts\smoke.expected.txt" Link="scripts\smoke.expected.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="NUnit.Framework" />
   </ItemGroup>
 

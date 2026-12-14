@@ -56,6 +56,7 @@
   <ItemGroup>
     <ProjectReference Include="..\BookingApp\BookingApp.csproj" />
     <ProjectReference Include="..\BookingData\BookingData.csproj" />
+    <ProjectReference Include="..\..\..\Commandeer.Cmd\Commandeer.Cmd.csproj" />
     <ProjectReference Include="..\..\..\Commandeer.Console\Commandeer.Console.csproj" />
     <ProjectReference Include="..\..\..\Commandeer.Cqrs.Abstractions\Commandeer.Cqrs.Abstractions.csproj" />
   </ItemGroup>

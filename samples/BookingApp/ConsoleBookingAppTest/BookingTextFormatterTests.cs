@@ -3,6 +3,7 @@ using BookingData;
 using ConsoleBookingApp;
 using ConsoleBookingApp.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Commandeer.Cmd;
 using Commandeer.Console;
 using Commandeer.Cqrs.Abstractions;
 
@@ -16,9 +17,17 @@ public class BookingTextFormatterTests
     [SetUp]
     public void SetUp() => _dataContext = new FakeDataContext();
 
-    private async Task<string> Run(string typed, Result<IEnumerable<RoomAvailabilityServiceResult>>? availability = null)
+    private Task<string> Run(string typed, Result<IEnumerable<RoomAvailabilityServiceResult>>? availability = null) =>
+        Run([], typed, availability, app => app.RunAsync(typeof(BookingTextFormatter).Assembly));
+
+    // a run from the command line, such as -p "Hotels()": nothing is typed
+    private Task<string> RunProcess(params string[] args) =>
+        Run(args, "", null, app => app.RunOrProcessAsync(typeof(BookingTextFormatter).Assembly));
+
+    private async Task<string> Run(string[] args, string typed,
+        Result<IEnumerable<RoomAvailabilityServiceResult>>? availability, Func<CommandeerApp, Task> run)
     {
-        var app = CommandeerApp.CreateBuilder([]);
+        var app = CommandeerApp.CreateBuilder(args);
         app.Input = new StringReader(typed);
 
         var output = new StringWriter();
@@ -34,7 +43,7 @@ public class BookingTextFormatterTests
             .AddSingleton<IRoomAvailabilityService>(new FakeAvailabilityService(
                 availability ?? Result.Success(Enumerable.Empty<RoomAvailabilityServiceResult>())));
 
-        await app.RunAsync(typeof(BookingTextFormatter).Assembly);
+        await run(app);
 
         return output.ToString();
     }
@@ -220,6 +229,37 @@ public class BookingTextFormatterTests
         {
             Assert.That(text, Does.StartWith(BookingTextFormatter.Banner + "booking> "));
             Assert.That(text.Split(BookingTextFormatter.Banner).Length - 1, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public async Task Banner_IsNotWrittenForAProcessRun()
+    {
+        _dataContext.Hotels.Add(TestData.HotelCalifornia());
+
+        var text = await RunProcess("-p", "Hotels()");
+
+        Assert.That(text, Is.EqualTo(Lines(
+            "✓",
+            "Id  Name             Rooms  Types",
+            "H1  HotelCalifornia  4      SGL, DBL")));
+    }
+
+    [Test]
+    public async Task OutputJson_ReplacesTheTable()
+    {
+        _dataContext.Hotels.Add(TestData.HotelCalifornia());
+
+        var text = await RunProcess("-p", "Hotels()", "--output", "json");
+        var lines = text.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(lines, Has.Length.EqualTo(1));
+            Assert.That(lines[0], Does.StartWith("{\"line\":\"Hotels()\",\"kind\":\"result\""));
+            Assert.That(lines[0], Does.Contain("\"value\":[").And.Contain("\"H1\""));
+            Assert.That(text, Does.Not.Contain("✓").And.Not.Contain("HotelCalifornia  4"));
+            Assert.That(text, Does.Not.Contain(BookingTextFormatter.Banner));
         });
     }
 }

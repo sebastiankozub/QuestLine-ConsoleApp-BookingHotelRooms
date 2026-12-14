@@ -20,6 +20,7 @@
     <ProjectReference Include="..\Commandeer.Cqrs.Abstractions\Commandeer.Cqrs.Abstractions.csproj" />
     <ProjectReference Include="..\Commandeer.Cqrs\Commandeer.Cqrs.csproj" />
     <ProjectReference Include="..\Commandeer.Console\Commandeer.Console.csproj" />
+    <ProjectReference Include="..\Commandeer.Cmd\Commandeer.Cmd.csproj" />
   </ItemGroup>
 
   <ItemGroup>

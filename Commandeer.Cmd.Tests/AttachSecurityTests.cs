@@ -1,0 +1,888 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Claims;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using Commandeer.Cmd.Attach;
+using Commandeer.Console;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Commandeer.Cmd.Tests;
+
+/// <summary>
+/// Who may attach and how far (R8, design 6.13, D30-D33): the caller read from the pipe, checks per mapping, the limits
+/// of a connection, the audit of every attempt and the client's trust in the pipe. The server is a test app in this
+/// process, each test with its own app name; the slice's <c>Echo(a)</c> is this assembly's <c>Note(a)</c>. The caller
+/// reader is replaced (<see cref="AttachSetup.ReadCaller"/>) where a test needs an anonymous or foreign caller.
+/// </summary>
+public class AttachSecurityTests
+{
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+    private RecordingSink _sink = null!;
+    private RecordingLoggerFactory _loggers = null!;
+    private HandlerLog _log = null!;
+    private CallerProbe _probe = null!;
+    private StringWriter _out = null!;
+    private StringWriter _error = null!;
+    private string _appName = null!;
+    private string _folder = null!;
+
+    [SetUp]
+    public void SetUp()
+    {
+        _sink = new RecordingSink();
+        _loggers = new RecordingLoggerFactory();
+        _log = new HandlerLog();
+        _probe = new CallerProbe();
+        _out = new StringWriter();
+        _error = new StringWriter();
+        _appName = "attach-security-tests-" + Guid.NewGuid().ToString("N")[..12];
+        _folder = Path.Combine(Path.GetTempPath(), "commandeer-security-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_folder);
+    }
+
+    [TearDown]
+    public void TearDown()
+    {
+        _loggers.Dispose();
+        _out.Dispose();
+        _error.Dispose();
+        Directory.Delete(_folder, recursive: true);
+    }
+
+    // an embedded app with the test's output, loggers, handler log and caller probe; attach on with the test's name
+    private CommandeerApp CreateApp(Action<CommandeerApp> map, Action<AttachOptions>? options = null)
+    {
+        var app = CommandeerApp.CreateBuilder([]);
+        app.AddOutput(_sink);
+        app.Services.AddSingleton<ILoggerFactory>(_loggers);
+        app.Services.AddSingleton(_log);
+        app.Services.AddSingleton(_probe);
+        app.EnableAttach(o =>
+        {
+            o.AppName = _appName;
+            options?.Invoke(o);
+        });
+        map(app);
+        return app;
+    }
+
+    private static Task<ICommandSession> BuildAsync(CommandeerApp app) =>
+        app.BuildSessionAsync(typeof(AttachSecurityTests).Assembly);
+
+    private Task<AttachConnection> ConnectAsync() =>
+        AttachConnection.ConnectAsync(_appName, Environment.ProcessId).WaitAsync(Patience);
+
+    private static async Task<string> SendAsync(AttachConnection client, string line) =>
+        await client.SendAsync(line).WaitAsync(Patience) ?? throw new AssertionException($"No reply to {line}.");
+
+    private static async Task<string> SendRawAsync(AttachConnection client, string request) =>
+        await client.SendRawAsync(request).WaitAsync(Patience) ?? throw new AssertionException("No reply.");
+
+    // the -r client, as TryRunClientAsync runs it, with the test's writers
+    private Task<int?> Client(TextReader input, params string[] args) =>
+        CommandeerAttach.RunClientAsync(args, o => o.AppName = _appName, input, _out, _error).WaitAsync(Patience);
+
+    private Task<int?> Client(params string[] args) => Client(TextReader.Null, args);
+
+    private static JsonElement Json(string reply) => JsonDocument.Parse(reply).RootElement;
+
+    private static string Code(string reply) => Json(reply).GetProperty("error").GetProperty("code").GetString()!;
+
+    private static string Message(string reply) => Json(reply).GetProperty("error").GetProperty("message").GetString()!;
+
+    private static string Kind(string reply) => Json(reply).GetProperty("kind").GetString()!;
+
+    private IReadOnlyList<LogEvent> AuditEvents => _loggers.Events.Where(e => e.Category == "Commandeer.Attach").ToList();
+
+    private static async Task WaitUntil(Func<bool> condition, string what)
+    {
+        var deadline = DateTime.UtcNow + Patience;
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+                throw new AssertionException($"Timed out waiting until {what}.");
+            await Task.Delay(10);
+        }
+    }
+
+    // an authenticated principal with a name and roles, as a caller reader could give it
+    private static ClaimsPrincipal Principal(string name, params string[] roles) =>
+        new(new ClaimsIdentity(
+            roles.Select(role => new Claim(ClaimTypes.Role, role)).Prepend(new Claim(ClaimTypes.Name, name)),
+            authenticationType: "test"));
+
+    // a request {"line":"Note(aaa...)"} of exactly the given number of UTF-8 bytes
+    private static string RequestOfLength(int bytes)
+    {
+        var empty = JsonSerializer.Serialize(new { line = "Note()" });
+        return JsonSerializer.Serialize(new { line = $"Note({new string('a', bytes - empty.Length)})" });
+    }
+
+    [Test]
+    public async Task Configuration_cannot_widen_attach()
+    {
+        var app = CreateApp(app => app.MapAttach<NoteCommand>());
+        app.Configuration["Commandeer:Attach:Enabled"] = "true";
+        app.Configuration["Commandeer:Attach:MapAll"] = "true";
+        app.Configuration["Commandeer:Attach:MaxLineLength"] = "999999";
+        app.Configuration["Commandeer:Attach:OperatorsGroup"] = "x";
+        await using var session = await BuildAsync(app);
+        await using var client = await ConnectAsync();
+
+        var secret = await SendAsync(client, "Secret()");
+        var tooLong = await SendRawAsync(client, RequestOfLength(100 * 1024));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Code(secret), Is.EqualTo("UnknownCommand"), "MapAll in configuration mapped nothing");
+            Assert.That(Kind(tooLong), Is.EqualTo("parseError"));
+            Assert.That(Message(tooLong), Is.EqualTo("The request is longer than 65536 bytes."), "the limit is the code's");
+            Assert.That(_sink.Outcomes, Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task Handler_sees_the_caller()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<WhoAmIQuery>()));
+        await using var client = await ConnectAsync();
+
+        var remote = Json(await SendAsync(client, "WhoAmI()")).GetProperty("value").GetString();
+        var typed = (await session.ExecuteAsync("WhoAmI()")).Result.Value;
+
+        var process = CommandeerApp.CreateBuilder(["-p", "WhoAmI()"]);
+        var output = new StringWriter();
+        process.Console.Output = output;
+        var code = await CommandeerAppExtensions.RunOrProcessAsync(process, new StringWriter(), [typeof(AttachSecurityTests).Assembly]);
+        var processed = Json(output.ToString().Trim()).GetProperty("value").GetString();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(remote, Is.EqualTo($"{CurrentUser.Name}|True"), "through the pipe: the caller read from it");
+            Assert.That(typed, Is.EqualTo($"{CurrentUser.Name}|False"), "typed: the process's own user");
+            Assert.That(code, Is.EqualTo(0));
+            Assert.That(processed, Is.EqualTo($"{CurrentUser.Name}|False"), "-p: the process's own user");
+        });
+    }
+
+    [Test]
+    [Platform("Linux")]
+    [UnsupportedOSPlatform("windows")]
+    public async Task Linux_caller_has_its_uid_as_name_identifier()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<WhoAmIQuery>()));
+        await using var client = await ConnectAsync();
+
+        await SendAsync(client, "WhoAmI()");
+
+        Assert.That(_probe.Caller!.Principal.FindFirst(ClaimTypes.NameIdentifier)?.Value, Is.EqualTo(CurrentUser.UserId.ToString()));
+    }
+
+    [Test]
+    [Platform("Win")]
+    [SupportedOSPlatform("windows")]
+    public async Task Windows_caller_has_its_groups_as_roles()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<WhoAmIQuery>()));
+        await using var client = await ConnectAsync();
+
+        await SendAsync(client, "WhoAmI()");
+        var principal = _probe.Caller!.Principal;
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null).Translate(typeof(NTAccount)).Value;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(principal, Is.InstanceOf<WindowsPrincipal>());
+            Assert.That(principal.IsInRole(users), Is.True, users);
+            Assert.That(_probe.Caller.IsRemote, Is.True);
+        });
+    }
+
+    [Test]
+    [Platform("Linux")]
+    [UnsupportedOSPlatform("windows")]
+    public async Task Linux_caller_has_its_groups_as_roles()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<WhoAmIQuery>()));
+        await using var client = await ConnectAsync();
+
+        await SendAsync(client, "WhoAmI()");
+        var principal = _probe.Caller!.Principal;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(principal.IsInRole(CurrentUser.PrimaryGroupName), Is.True, CurrentUser.PrimaryGroupName);
+            Assert.That(principal.FindAll(ClaimTypes.Role).Select(c => c.Value), Does.Contain(CurrentUser.PrimaryGroupName));
+        });
+    }
+
+    [TestCase("none")]
+    [TestCase("throws")]
+    [TestCase("unauthenticated")]
+    public async Task Anonymous_caller_is_refused(string reader)
+    {
+        var app = CreateApp(app => app.MapAttachAll());
+        AttachExtensions.SetupOf(app).ReadCaller = reader switch
+        {
+            "none" => _ => null,
+            "throws" => _ => throw new IOException("The client cannot be impersonated."),
+            _ => _ => new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "nobody")])),
+        };
+        await using var session = await BuildAsync(app);
+        await using var client = await ConnectAsync();
+
+        var note = await SendAsync(client, "Note(a)");
+        var help = await SendAsync(client, "Help()");
+        var code = await Client("-r", "Note(b)");
+
+        Assert.Multiple(() =>
+        {
+            foreach (var reply in new[] { note, help })
+            {
+                Assert.That(Kind(reply), Is.EqualTo("result"));
+                Assert.That(Code(reply), Is.EqualTo("Forbidden"));
+                Assert.That(Message(reply), Is.EqualTo("The caller could not be identified."));
+            }
+
+            Assert.That(code, Is.EqualTo(1), "the -r client exits 1");
+            Assert.That(_sink.Outcomes, Is.Empty, "nothing reached the session");
+            Assert.That(AuditEvents.Select(e => e.Fields["Outcome"]), Is.EqualTo(new[] { "Anonymous", "Anonymous", "Anonymous" }));
+            Assert.That(AuditEvents.Select(e => e.Fields["Caller"]), Has.All.Null);
+        });
+    }
+
+    [TestCase("one by one")]
+    [TestCase("queries")]
+    [TestCase("all")]
+    public async Task Caller_failing_the_check_is_refused(string mapping)
+    {
+        var caller = Principal("alice");
+        var app = CreateApp(app =>
+        {
+            var builder = mapping switch
+            {
+                "one by one" => app.MapAttach<CountQuery>(),
+                "queries" => app.MapAttachQueries(),
+                _ => app.MapAttachAll(),
+            };
+            builder.Require(p => p.IsInRole("ops"));
+        });
+        AttachExtensions.SetupOf(app).ReadCaller = _ => caller;
+        await using var session = await BuildAsync(app);
+
+        string refused;
+        await using (var client = await ConnectAsync())
+            refused = await SendAsync(client, "Count()");
+        var refusedEvent = AuditEvents.Single();
+
+        caller = Principal("bob", "ops");
+        string admitted;
+        await using (var client = await ConnectAsync())
+            admitted = await SendAsync(client, "Count()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Kind(refused), Is.EqualTo("result"));
+            Assert.That(Code(refused), Is.EqualTo("Forbidden"));
+            Assert.That(Message(refused), Is.EqualTo("Count is not allowed for alice."));
+            Assert.That(refusedEvent.Fields["Outcome"], Is.EqualTo("Refused"));
+            Assert.That(refusedEvent.Fields["Caller"], Is.EqualTo("alice"));
+            Assert.That(refusedEvent.Fields["RequestType"], Is.EqualTo(nameof(CountQuery)));
+            Assert.That(Json(admitted).GetProperty("value").GetInt32(), Is.EqualTo(1), "a caller with the role runs it");
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new CountQuery() }), "only the admitted line reached the session");
+        });
+    }
+
+    [Test]
+    public async Task Every_check_that_applies_must_pass()
+    {
+        var caller = Principal("alice", "ops");
+        var app = CreateApp(app =>
+        {
+            app.MapAttach<CountQuery>().Require(p => p.IsInRole("ops")).Require(p => p.IsInRole("night"));
+            app.MapAttach<NoteCommand>();
+            app.MapAttachAll().Require(p => p.IsInRole("ops"));
+            app.MapAttach<FailCommand>().Require(_ => throw new InvalidOperationException("The check broke."));
+        });
+        AttachExtensions.SetupOf(app).ReadCaller = _ => caller;
+        await using var session = await BuildAsync(app);
+
+        await using var opsClient = await ConnectAsync();
+        var countWithOps = await SendAsync(opsClient, "Count()");
+        var noteWithOps = await SendAsync(opsClient, "Note(a)");
+        var failWithOps = await SendAsync(opsClient, "Fail()");
+
+        caller = Principal("bob");
+        await using var plainClient = await ConnectAsync();
+        var noteWithout = await SendAsync(plainClient, "Note(b)");
+        var help = Json(await SendAsync(plainClient, "Help()"));
+        var exit = await plainClient.SendAsync("Exit()").WaitAsync(Patience);
+
+        caller = Principal("carol", "ops", "night");
+        await using var bothClient = await ConnectAsync();
+        var countWithBoth = await SendAsync(bothClient, "Count()");
+        var helpWithBoth = Json(await SendAsync(bothClient, "Help()"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Message(countWithOps), Is.EqualTo("Count is not allowed for alice."), "both checks of one mapping");
+            Assert.That(Kind(noteWithOps), Is.EqualTo("result"));
+            Assert.That(noteWithOps, Does.Not.Contain("\"error\""), "Note passes its own mapping and MapAttachAll's check");
+            Assert.That(Message(failWithOps), Is.EqualTo("Fail is not allowed for alice."), "a check that throws refuses");
+            Assert.That(Message(noteWithout), Is.EqualTo("Note is not allowed for bob."), "mapped twice: MapAttachAll's check applies too");
+            Assert.That(help.GetProperty("kind").GetString(), Is.EqualTo("help"), "Help() needs no check");
+            Assert.That(help.GetProperty("value").EnumerateArray().Select(c => c.GetProperty("name").GetString()),
+                Is.EqualTo(new[] { "Help", "Exit" }), "Help() lists only what the caller may run");
+            Assert.That(exit, Is.Null, "Exit() needs no check");
+            Assert.That(countWithBoth, Does.Not.Contain("\"error\""));
+            Assert.That(helpWithBoth.GetProperty("value").EnumerateArray().Select(c => c.GetProperty("name").GetString()),
+                Is.SupersetOf(new[] { "Boom", "Count", "Note", "Secret", "WhoAmI" }).And.Not.Contains("Fail"));
+        });
+    }
+
+    [Test]
+    public void SameUser_admits_only_the_apps_account()
+    {
+        var (type, own, other) = OperatingSystem.IsWindows()
+            ? (ClaimTypes.PrimarySid, WindowsIdentity.GetCurrent().User!.Value, "S-1-5-21-1111111111-2222222222-3333333333-1001")
+            : (ClaimTypes.NameIdentifier, CurrentUser.UserId.ToString(), (CurrentUser.UserId + 1).ToString());
+
+        var ownPrincipal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(type, own)], "test"));
+        var otherPrincipal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(type, other)], "test"));
+        var unauthenticated = new ClaimsPrincipal(new ClaimsIdentity([new Claim(type, own)]));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(AttachChecks.SameUser(ownPrincipal), Is.True);
+            Assert.That(AttachChecks.SameUser(otherPrincipal), Is.False);
+            Assert.That(AttachChecks.SameUser(unauthenticated), Is.False);
+            Assert.That(AttachChecks.SameUser(null!), Is.False);
+            if (OperatingSystem.IsWindows())
+                Assert.That(AttachChecks.SameUser(new WindowsPrincipal(WindowsIdentity.GetCurrent())), Is.True);
+        });
+    }
+
+    [Test]
+    public async Task SameUser_admits_the_caller_read_from_the_pipe()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttachAll().Require(AttachChecks.SameUser)));
+        await using var client = await ConnectAsync();
+
+        var reply = await SendAsync(client, "Note(a)");
+
+        Assert.That(reply, Does.Not.Contain("\"error\""));
+    }
+
+    [Test]
+    public async Task Refused_attempt_is_audited()
+    {
+        var anonymous = false;
+        var app = CreateApp(app =>
+        {
+            app.MapAttach<NoteCommand>();
+            app.MapAttach<FailCommand>();
+            app.MapAttach<CountQuery>().Require(_ => false);
+        }, o =>
+        {
+            o.MaxLineLength = 1024;
+            o.LineTimeout = TimeSpan.FromMilliseconds(200);
+        });
+        AttachExtensions.SetupOf(app).ReadCaller = stream => anonymous ? null : AttachCaller.Read(stream);
+        await using var session = await BuildAsync(app);
+
+        await using (var client = await ConnectAsync())
+        {
+            await SendAsync(client, "Note(a)");
+            await SendAsync(client, "Fail()");
+            await SendAsync(client, "Secret()");
+            await SendAsync(client, "Count()");
+            Assert.That(AuditEvents.Last().Fields["Outcome"], Is.EqualTo("Refused"), "written before the reply");
+            await SendRawAsync(client, RequestOfLength(1025));
+        }
+
+        anonymous = true;
+        await using (var client = await ConnectAsync())
+            await SendAsync(client, "Note(b)");
+        anonymous = false;
+
+        await using (var stream = await AttachEndpoint.ConnectAsync(_appName, Environment.ProcessId, Patience, CancellationToken.None))
+        {
+            await stream.WriteAsync("{\"line\":\"No"u8.ToArray());
+            await stream.FlushAsync();
+            await WaitUntil(() => AuditEvents.Count == 7, "the partial line times out");
+        }
+
+        var events = AuditEvents;
+        Assert.Multiple(() =>
+        {
+            Assert.That(events.Select(e => e.Category), Has.All.EqualTo("Commandeer.Attach"));
+            Assert.That(events.Select(e => e.Fields["Outcome"]),
+                Is.EqualTo(new[] { "Succeeded", "Failed", "Unmapped", "Refused", "TooLong", "Anonymous", "TimedOut" }));
+            Assert.That(events.Select(e => e.Fields["Caller"]),
+                Is.EqualTo(new object?[] { CurrentUser.Name, CurrentUser.Name, CurrentUser.Name, CurrentUser.Name, CurrentUser.Name, null, CurrentUser.Name }));
+            Assert.That(events.Select(e => e.Fields["RequestType"]),
+                Is.EqualTo(new object?[] { nameof(NoteCommand), nameof(FailCommand), null, nameof(CountQuery), null, null, null }));
+            Assert.That(events.Take(4).Select(e => e.Fields["Line"]), Is.EqualTo(new[] { "Note(a)", "Fail()", "Secret()", "Count()" }));
+            Assert.That(events[5].Fields["Line"], Is.EqualTo("Note(b)"));
+            Assert.That(events[6].Fields["Line"], Is.EqualTo("{\"line\":\"No"));
+            Assert.That(events.Select(e => e.Fields["DurationMs"]), Has.All.InstanceOf<long>());
+        });
+    }
+
+    [Test]
+    public async Task Oversized_line_is_refused()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>(), o => o.MaxLineLength = 1024));
+
+        // at the limit it runs
+        string atLimit;
+        await using (var client = await ConnectAsync())
+            atLimit = await SendRawAsync(client, RequestOfLength(1024));
+
+        // one byte over, without its newline: refused at once, nothing more is read
+        string? withoutNewline, afterWithout;
+        await using (var raw = await AttachEndpoint.ConnectAsync(_appName, Environment.ProcessId, Patience, CancellationToken.None))
+        {
+            using var reader = new StreamReader(raw, new UTF8Encoding(false), false, leaveOpen: true);
+            var reading = reader.ReadLineAsync();
+            await raw.WriteAsync(Encoding.UTF8.GetBytes(RequestOfLength(1025)));
+            await raw.FlushAsync();
+            withoutNewline = await reading.WaitAsync(Patience);
+            afterWithout = await reader.ReadLineAsync().WaitAsync(Patience);
+        }
+
+        // one byte over, with its newline
+        string withNewline;
+        string? afterWith;
+        await using (var client = await ConnectAsync())
+        {
+            withNewline = await SendRawAsync(client, RequestOfLength(1025));
+            afterWith = await client.ReadReplyAsync().WaitAsync(Patience);
+        }
+
+        // the -r client exits 2
+        var script = Path.Combine(_folder, "long.cmdr");
+        await File.WriteAllTextAsync(script, $"Note({new string('a', 1100)})\n");
+        var code = await Client("-r", "--script", script);
+
+        var tooLong = AuditEvents.Where(e => (string?)e.Fields["Outcome"] == "TooLong").ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(atLimit, Does.Not.Contain("\"error\""), "1024 bytes fit");
+            foreach (var reply in new[] { withoutNewline, withNewline })
+            {
+                Assert.That(Kind(reply!), Is.EqualTo("parseError"));
+                Assert.That(Code(reply!), Is.EqualTo("Validation"));
+                Assert.That(Message(reply!), Is.EqualTo("The request is longer than 1024 bytes."));
+            }
+
+            Assert.That(afterWithout, Is.Null, "the connection closed");
+            Assert.That(afterWith, Is.Null, "the connection closed");
+            Assert.That(code, Is.EqualTo(2));
+            Assert.That(tooLong, Has.Count.EqualTo(3));
+            Assert.That(tooLong.Select(e => Encoding.UTF8.GetByteCount((string)e.Fields["Line"]!)), Has.All.EqualTo(1024), "cut to the limit");
+            Assert.That(_sink.Requests.ToList(), Has.Count.EqualTo(1), "only the line at the limit ran");
+        });
+    }
+
+    [Test]
+    public async Task Line_timeout_closes_the_connection()
+    {
+        await using (var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>(),
+            o => o.LineTimeout = TimeSpan.FromMilliseconds(200))))
+        {
+            await using var raw = await AttachEndpoint.ConnectAsync(_appName, Environment.ProcessId, Patience, CancellationToken.None);
+            await raw.WriteAsync("{\"line\":\"Note("u8.ToArray());
+            await raw.FlushAsync();
+
+            using var reader = new StreamReader(raw, new UTF8Encoding(false), false, leaveOpen: true);
+            var after = await reader.ReadLineAsync().WaitAsync(Patience);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(after, Is.Null, "the server closed the connection");
+                Assert.That(AuditEvents.Single().Fields["Outcome"], Is.EqualTo("TimedOut"));
+                Assert.That(_sink.Outcomes, Is.Empty);
+            });
+        }
+
+        // a remote line that waits behind a typed command longer than the timeout is dropped before it runs
+        _appName += "-prompt";
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _log.BeforeNote = note => note.Text == "typed" ? release.Task : Task.CompletedTask;
+        var input = new BlockingInput();
+        var app = CreateApp(app => app.MapAttach<NoteCommand>(), o => o.LineTimeout = TimeSpan.FromMilliseconds(200));
+        app.Console.Output = new StringWriter();
+        app.Input = input;
+
+        var running = Task.Run(() => app.RunAsync(typeof(AttachSecurityTests).Assembly));
+        try
+        {
+            await WaitUntil(() => AttachEndpoint.Exists(_appName, Environment.ProcessId), "the pipe is open");
+            input.Give("Note(typed)");
+            await WaitUntil(() => _log.Entries.Contains("start typed"), "the typed line runs");
+
+            var code = await Client("-r", "Note(remote)");
+            release.SetResult();
+            await WaitUntil(() => _log.Entries.Contains("end typed"), "the typed line ends");
+            await Task.Delay(200);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(code, Is.EqualTo(70));
+                Assert.That(_error.ToString().Trim(), Is.EqualTo(AttachClient.ClosedMessage));
+                Assert.That(_log.Entries, Has.None.EqualTo("start remote"), "the waiting line never ran");
+                Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("typed") }), "the typed command is unaffected");
+                Assert.That(AuditEvents.Last().Fields["Outcome"], Is.EqualTo("TimedOut"));
+                Assert.That(AuditEvents.Last().Fields["Line"], Is.EqualTo("Note(remote)"));
+            });
+        }
+        finally
+        {
+            release.TrySetResult();
+            input.Give("Exit()");
+            await running.WaitAsync(Patience);
+        }
+    }
+
+    [Test]
+    public async Task Idle_connection_is_closed()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>(),
+            o => o.IdleTimeout = TimeSpan.FromMilliseconds(200)));
+
+        // nothing sent
+        var silent = Stopwatch.StartNew();
+        string? silentRead;
+        await using (var client = await ConnectAsync())
+            silentRead = await client.ReadReplyAsync().WaitAsync(Patience);
+        silent.Stop();
+
+        // one line, then nothing
+        string first;
+        string? afterFirst;
+        await using (var client = await ConnectAsync())
+        {
+            first = await SendAsync(client, "Note(a)");
+            afterFirst = await client.ReadReplyAsync().WaitAsync(Patience);
+        }
+
+        // lines within the timeout keep it open
+        var replies = new List<string>();
+        await using (var client = await ConnectAsync())
+        {
+            for (var i = 0; i < 5; i++)
+            {
+                replies.Add(await SendAsync(client, $"Note(k{i})"));
+                await Task.Delay(100);
+            }
+        }
+
+        // the -r prompt reconnects when the next line is typed
+        var input = new BlockingInput();
+        var prompt = Client(input, "-r");
+        input.Give("Note(p1)");
+        await WaitUntil(() => _sink.Requests.Contains(new NoteCommand("p1")), "the first prompt line runs");
+        await Task.Delay(500);
+        input.Give("Note(p2)");
+        await WaitUntil(() => _sink.Requests.Contains(new NoteCommand("p2")), "the second prompt line runs");
+        input.Give(null);
+        var promptCode = await prompt;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(silentRead, Is.Null, "closed");
+            Assert.That(silent.Elapsed, Is.GreaterThanOrEqualTo(TimeSpan.FromMilliseconds(150)));
+            Assert.That(Kind(first), Is.EqualTo("result"));
+            Assert.That(afterFirst, Is.Null, "closed after the line");
+            Assert.That(replies.Select(Kind), Is.EqualTo(Enumerable.Repeat("result", 5)), "every line within the timeout answered");
+            Assert.That(promptCode, Is.EqualTo(0));
+            Assert.That(AuditEvents, Has.Count.EqualTo(8), "one per line; the idle closes wrote nothing");
+            Assert.That(AuditEvents.Select(e => e.Fields["Outcome"]), Has.All.EqualTo("Succeeded"));
+        });
+    }
+
+    [Test]
+    public async Task Token_field_is_refused()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>()));
+        await using var client = await ConnectAsync();
+
+        var reply = await SendRawAsync(client, "{\"line\":\"Note(a)\",\"token\":\"x\"}");
+        var after = await client.ReadReplyAsync().WaitAsync(Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Kind(reply), Is.EqualTo("parseError"));
+            Assert.That(Code(reply), Is.EqualTo("Validation"));
+            Assert.That(Message(reply), Is.EqualTo("Tokens are not supported yet."));
+            Assert.That(after, Is.Null, "the connection closed");
+            Assert.That(AuditEvents.Single().Fields["Outcome"], Is.EqualTo("Refused"));
+            Assert.That(_sink.Outcomes, Is.Empty, "the line did not run");
+        });
+    }
+
+    [Test]
+    public async Task Line_ended_by_closing_session_is_audited()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _log.BeforeNote = note => note.Text == "a" ? release.Task : Task.CompletedTask;
+        var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>()));
+
+        await using var runningClient = await ConnectAsync();
+        await using var waitingClient = await ConnectAsync();
+        var runningReply = runningClient.SendAsync("Note(a)");
+        await WaitUntil(() => _log.Entries.Contains("start a"), "the first line runs");
+        var waitingReply = waitingClient.SendAsync("Note(b)");
+        await Task.Delay(200);
+
+        var disposing = session.DisposeAsync().AsTask();
+        await WaitUntil(() => session.IsClosed, "the session is closed");
+        release.SetResult();
+        await disposing.WaitAsync(Patience);
+
+        var replies = await Task.WhenAll(runningReply, waitingReply).WaitAsync(Patience);
+        var events = AuditEvents;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(replies, Is.EqualTo(new string?[] { null, null }), "no reply: the connections closed");
+            Assert.That(_log.Entries, Has.None.EqualTo("start b"), "the waiting line never ran");
+            Assert.That(events, Has.Count.EqualTo(2), "never left out");
+            Assert.That(events.Single(e => (string?)e.Fields["Line"] == "Note(a)").Fields["Outcome"], Is.EqualTo("Failed"), "it was running");
+            Assert.That(events.Single(e => (string?)e.Fields["Line"] == "Note(b)").Fields["Outcome"], Is.EqualTo("Refused"), "it never ran");
+        });
+    }
+
+    [Test]
+    public async Task Persistent_listener_fault_backs_off()
+    {
+        // the default back-off: a handful of tries in a second, and the session goes on
+        var slow = new FaultyListener(_ => false);
+        var app = CreateApp(app => app.MapAttach<NoteCommand>());
+        AttachExtensions.SetupOf(app).Listen = (_, _) => slow;
+        await using (var session = await BuildAsync(app))
+        {
+            await Task.Delay(1000);
+            var tries = slow.Calls;
+            var outcome = await session.ExecuteAsync("Note(x)");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(tries, Is.InRange(2, 8), "no busy loop");
+                Assert.That(outcome.Result.IsSuccess, Is.True, "the session keeps running");
+            });
+        }
+
+        // ten failures in a row stop it; a successful accept starts the count again
+        var failing = new FaultyListener(_ => false);
+        var recovering = new FaultyListener(call => call == 10);
+        foreach (var listener in new[] { failing, recovering })
+        {
+            _appName = "attach-security-tests-" + Guid.NewGuid().ToString("N")[..12];
+            var fast = CreateApp(app => app.MapAttach<NoteCommand>());
+            AttachExtensions.SetupOf(fast).Listen = (_, _) => listener;
+            AttachExtensions.SetupOf(fast).AcceptBackOff = TimeSpan.FromMilliseconds(1);
+            await using var session = await BuildAsync(fast);
+            await WaitUntil(() => listener.Calls >= (listener == failing ? 10 : 20), "the listener is tried");
+            await Task.Delay(300);
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failing.Calls, Is.EqualTo(10), "stopped after ten failures in a row");
+            Assert.That(recovering.Calls, Is.EqualTo(20), "nine failures, one client, then ten failures");
+        });
+    }
+
+    [Test]
+    [Platform("Win")]
+    [SupportedOSPlatform("windows")]
+    public async Task Client_refuses_a_pipe_it_does_not_trust()
+    {
+        // another user's pipe by the app's name with an ACL open to everyone: its server is not the pid in its name
+        var pid = Environment.ProcessId + 300_000;
+        var security = new PipeSecurity();
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+            PipeAccessRights.FullControl, AccessControlType.Allow));
+        var instances = Enumerable.Range(0, 4)
+            .Select(_ => NamedPipeServerStreamAcl.Create(AttachEndpoint.PipeName(_appName, pid), PipeDirection.InOut,
+                NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security))
+            .ToList();
+        var waits = instances.Select(pipe => pipe.WaitForConnectionAsync()).ToList();
+
+        try
+        {
+            var found = await Client("-r", "Note(a)");
+            var foundError = _error.ToString().Trim();
+            _error.GetStringBuilder().Clear();
+            var chosen = await Client("-r", "Note(a)", "--pid", pid.ToString());
+            var chosenError = _error.ToString().Trim();
+
+            // whatever reached the squatter: nothing, the client left without writing
+            var received = 0;
+            foreach (var (pipe, wait) in instances.Zip(waits))
+            {
+                if (!wait.IsCompleted)
+                    continue;
+                try
+                {
+                    await wait;
+                    var buffer = new byte[64];
+                    received += await pipe.ReadAsync(buffer).AsTask().WaitAsync(Patience);
+                }
+                catch (IOException)
+                {
+                    // the client is gone
+                }
+            }
+
+            var message = $"The attach pipe of {_appName} (pid {pid}) is not owned by that process; nothing was sent.";
+            Assert.Multiple(() =>
+            {
+                Assert.That(found, Is.EqualTo(70));
+                Assert.That(foundError, Is.EqualTo(message));
+                Assert.That(chosen, Is.EqualTo(70));
+                Assert.That(chosenError, Is.EqualTo(message));
+                Assert.That(received, Is.Zero, "nothing was sent");
+                Assert.That(_out.ToString(), Is.Empty);
+            });
+        }
+        finally
+        {
+            foreach (var pipe in instances)
+                await pipe.DisposeAsync();
+        }
+    }
+
+    [Test]
+    [Platform("Linux")]
+    [UnsupportedOSPlatform("windows")]
+    public async Task Client_refuses_a_socket_it_does_not_trust()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>()));
+        await using var stream = await AttachEndpoint.ConnectAsync(_appName, Environment.ProcessId, Patience, CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(AttachEndpoint.IsTrusted(stream, Environment.ProcessId, CurrentUser.UserId), Is.True);
+            Assert.That(AttachEndpoint.IsTrusted(stream, Environment.ProcessId, CurrentUser.UserId + 1), Is.False, "another user's socket");
+            Assert.That(AttachEndpoint.IsTrusted(stream, Environment.ProcessId + 300_000, CurrentUser.UserId), Is.False, "another process");
+        });
+    }
+
+    [Test]
+    [Platform("Win")]
+    [SupportedOSPlatform("windows")]
+    public async Task Operators_group_is_admitted_on_Windows()
+    {
+        const string users = "S-1-5-32-545";
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>(), o => o.OperatorsGroup = users));
+
+        await using var pipe = new NamedPipeClientStream(".", AttachEndpoint.PipeName(_appName, Environment.ProcessId),
+            PipeDirection.InOut, PipeOptions.Asynchronous);
+        await pipe.ConnectAsync(5000);
+        var acl = pipe.GetAccessControl();
+        var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<PipeAccessRule>().ToList();
+        using var identity = WindowsIdentity.GetCurrent();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(rules.Where(r => r.AccessControlType == AccessControlType.Allow).Select(r => r.IdentityReference.Value),
+                Is.EquivalentTo(new[] { identity.User!.Value, users }), "the user and the group");
+            Assert.That(rules.Where(r => r.AccessControlType == AccessControlType.Deny).Select(r => r.IdentityReference.Value),
+                Is.EqualTo(new[] { AttachEndpoint.NetworkSid }), "NETWORK is denied");
+            Assert.That(rules.Single(r => r.IdentityReference.Value == users).PipeAccessRights & PipeAccessRights.CreateNewInstance,
+                Is.EqualTo((PipeAccessRights)0), "the group cannot stand in for the app");
+            Assert.That(acl.GetOwner(typeof(SecurityIdentifier)), Is.EqualTo(identity.User));
+        });
+    }
+
+    [Test]
+    [Platform("Linux")]
+    [UnsupportedOSPlatform("windows")]
+    public async Task Operators_group_is_admitted_on_Linux()
+    {
+        var group = CurrentUser.PrimaryGroupName;
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>(), o => o.OperatorsGroup = group));
+
+        var path = AttachEndpoint.Describe(_appName, Environment.ProcessId);
+        var folder = Path.GetDirectoryName(path)!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.GetUnixFileMode(folder), Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite
+                | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute), "folder 0750");
+            Assert.That(File.GetUnixFileMode(path), Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite
+                | UnixFileMode.GroupRead | UnixFileMode.GroupWrite), "socket 0660");
+            Assert.That(GroupOf(folder), Is.EqualTo(CurrentUser.GroupId));
+            Assert.That(GroupOf(path), Is.EqualTo(CurrentUser.GroupId));
+        });
+    }
+
+    // the gid of a file, as stat reports it
+    private static uint GroupOf(string path)
+    {
+        using var stat = Process.Start(new ProcessStartInfo("stat", ["-c", "%g", path]) { RedirectStandardOutput = true })!;
+        var gid = stat.StandardOutput.ReadToEnd().Trim();
+        stat.WaitForExit();
+        return uint.Parse(gid);
+    }
+
+    [Test]
+    public void Unknown_operators_group_fails_at_startup()
+    {
+        var started = false;
+        var app = CreateApp(app => app.MapAttach<NoteCommand>(), o => o.OperatorsGroup = "commandeer-no-such-group-x1");
+        app.OnStart(_ =>
+        {
+            started = true;
+            return Task.CompletedTask;
+        });
+
+        var error = Assert.ThrowsAsync<InvalidOperationException>(() => BuildAsync(app));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(error!.Message, Does.Contain("commandeer-no-such-group-x1"));
+            Assert.That(error.Message, Does.Contain("OperatorsGroup"));
+            Assert.That(started, Is.False, "no OnStart action ran");
+            Assert.That(AttachEndpoint.Exists(_appName, Environment.ProcessId), Is.False);
+        });
+    }
+
+    [Test]
+    public void Require_null_fails_at_startup()
+    {
+        var app = CommandeerApp.CreateBuilder([]);
+
+        Assert.Throws<ArgumentNullException>(() => app.MapAttach<NoteCommand>().Require(null!));
+    }
+
+    /// <summary>A listener that fails with an <see cref="IOException"/> unless <c>succeeds</c> says otherwise for that call.</summary>
+    private sealed class FaultyListener(Func<int, bool> succeeds) : AttachListener
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public override Task<Stream> AcceptAsync(CancellationToken cancellationToken)
+        {
+            var call = Interlocked.Increment(ref _calls);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // a client that sends nothing and leaves at once
+            return succeeds(call)
+                ? Task.FromResult<Stream>(new MemoryStream())
+                : Task.FromException<Stream>(new IOException("The pipe is broken."));
+        }
+
+        public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+}

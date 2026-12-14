@@ -22,6 +22,9 @@ internal sealed class CommandSession(
     // one line at a time (design 6.1): a second ExecuteAsync, CloseAsync or DisposeAsync waits for the running line
     private readonly SemaphoreSlim _gate = new(1, 1);
 
+    // what hooks started with the session (the attach pipe), stopped once when it closes or is disposed
+    private readonly List<IAsyncDisposable> _stoppers = [];
+
     /// <inheritdoc />
     public IReadOnlyList<CommandInfo> Commands { get; } =
         commands.All.OrderBy(c => c.Name is "Help" ? 1 : c.Name is "Exit" ? 2 : 0).ToList().AsReadOnly();
@@ -50,19 +53,25 @@ internal sealed class CommandSession(
 
         // No ConfigureAwait(false) here either: after the wait the line and its sinks go on on the caller's context.
         await _gate.WaitAsync(cancellationToken);
+        SessionOutcome outcome;
         try
         {
             // a line that waited may find the session closed by the one before it
             ThrowIfClosed();
 
-            var outcome = await RunAsync(line, cancellationToken);
+            outcome = await RunAsync(line, cancellationToken);
             await DeliverAsync(outcome, cancellationToken);
-            return outcome;
         }
         finally
         {
             _gate.Release();
         }
+
+        // Exit() closed the session: what the hooks started stops, outside the gate, so lines waiting for it are let go
+        if (outcome.Kind == OutcomeKind.Exit)
+            await StopAsync();
+
+        return outcome;
     }
 
     /// <inheritdoc />
@@ -84,6 +93,8 @@ internal sealed class CommandSession(
         {
             _gate.Release();
         }
+
+        await StopAsync();
     }
 
     /// <inheritdoc />
@@ -95,11 +106,40 @@ internal sealed class CommandSession(
         await _gate.WaitAsync();
         _gate.Release();
 
+        await StopAsync();
+
         var disposing = owned;
         owned = null;
 
         if (disposing is not null)
             await disposing.DisposeAsync();
+    }
+
+    /// <summary>
+    /// Stops <paramref name="stopper"/> when the session closes (<c>Exit()</c>, <see cref="CloseAsync"/>) or is
+    /// disposed, before the services it owns go: what a session hook started, such as the attach pipe.
+    /// </summary>
+    /// <param name="stopper">Disposed once, in the reverse order of the calls.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="stopper"/> is null.</exception>
+    internal void StopWith(IAsyncDisposable stopper)
+    {
+        ArgumentNullException.ThrowIfNull(stopper);
+        lock (_stoppers)
+            _stoppers.Add(stopper);
+    }
+
+    // every stopper once, whichever of Exit(), CloseAsync and DisposeAsync comes first
+    private async Task StopAsync()
+    {
+        IAsyncDisposable[] stopping;
+        lock (_stoppers)
+        {
+            stopping = [.. _stoppers];
+            _stoppers.Clear();
+        }
+
+        for (var i = stopping.Length - 1; i >= 0; i--)
+            await stopping[i].DisposeAsync();
     }
 
     private void ThrowIfClosed()

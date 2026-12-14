@@ -11,7 +11,9 @@ namespace Commandeer.Console;
 /// <remarks>
 /// Typical use: <c>var app = CommandeerApp.CreateBuilder(args);</c>, register services in
 /// <see cref="Services"/>, add work with <see cref="OnStart"/>, attach outputs with <see cref="AddTextOutput"/>,
-/// <see cref="AddJsonOutput"/> or <see cref="AddOutput"/> (none: JSON on the console), then <c>await app.RunAsync();</c>.
+/// <see cref="AddJsonOutput"/> or <see cref="AddOutput"/> (none: JSON on the console), then <c>await app.RunAsync();</c>
+/// for the prompt, or <c>return await app.RunOrProcessAsync();</c> from <c>Commandeer.Cmd</c> for the prompt and
+/// <c>-p</c> runs alike.
 /// An app that hosts the session itself, such as a form, attaches <see cref="AddEventOutput"/> and calls
 /// <see cref="BuildSessionAsync"/> instead. Requests, handlers and validators are found by scanning, with the same
 /// registration as <see cref="CommandeerServiceCollectionExtensions.AddCommandeer"/>; every outcome goes to each
@@ -22,17 +24,45 @@ public sealed class CommandeerApp
     private readonly IConfiguration _arguments;
     private readonly List<Func<IServiceProvider, Task>> _startup = [];
     private readonly List<IOutputSink> _outputs = [];
+    private readonly List<ISessionHook> _hooks = [];
     private bool _built;
 
-    private CommandeerApp(string[] args) => _arguments = new ConfigurationBuilder().AddCommandLine(args).Build();
+    private CommandeerApp(string[] args)
+    {
+        Arguments = [.. args];
+        _arguments = new ConfigurationBuilder().AddCommandLine(CommandeerSwitches.RemoveFrom(args)).Build();
+    }
 
     /// <summary>
     /// Starts building an app. <paramref name="args"/> are read as <c>--name value</c> pairs, available through
-    /// <see cref="RequiredArgument"/>.
+    /// <see cref="RequiredArgument"/>. Commandeer's own switches (<c>-p</c>, <c>-r</c>, <c>--script</c>,
+    /// <c>--continue</c>, <c>--output</c>, <c>--pid</c>) and their values are left out of them.
     /// </summary>
     /// <param name="args">The process's command-line arguments.</param>
     /// <returns>A builder to configure and then <see cref="RunAsync"/>.</returns>
     public static CommandeerApp CreateBuilder(string[] args) => new(args);
+
+    /// <summary>
+    /// The command-line arguments as given to <see cref="CreateBuilder"/>, Commandeer's switches included, for
+    /// <c>Commandeer.Cmd</c> to parse.
+    /// </summary>
+    internal IReadOnlyList<string> Arguments { get; }
+
+    /// <summary>The outputs attached so far, in order, for <c>Commandeer.Cmd</c> to build a session with.</summary>
+    internal IReadOnlyList<IOutputSink> Outputs => _outputs;
+
+    /// <summary>
+    /// Adds a hook from a package above Console, such as <c>Commandeer.Cmd</c>'s attach pipe: checked before the
+    /// <see cref="OnStart"/> actions run, then started with a session built for <see cref="RunMode.Prompt"/> or
+    /// <see cref="RunMode.Embedded"/> (never <see cref="RunMode.Process"/>) and stopped with it (design D26, D30).
+    /// </summary>
+    /// <param name="hook">The hook, added once.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="hook"/> is null.</exception>
+    internal void AddSessionHook(ISessionHook hook)
+    {
+        ArgumentNullException.ThrowIfNull(hook);
+        _hooks.Add(hook);
+    }
 
     /// <summary>
     /// The app's own services. Handlers and validators are added by <see cref="RunAsync"/>; a handler
@@ -135,9 +165,9 @@ public sealed class CommandeerApp
     /// <summary>
     /// Builds the session for an app that hosts it itself, such as a form: registers commands and handlers
     /// (<see cref="CommandeerServiceCollectionExtensions.AddCommandeer"/>), checks that every command has a handler,
-    /// builds the services and runs the <see cref="OnStart"/> actions. There is no console: nothing reads
-    /// <see cref="Input"/> or writes a prompt, and with no output attached the outcomes are only returned by
-    /// <see cref="ICommandSession.ExecuteAsync"/>.
+    /// builds the services with <see cref="RunMode.Embedded"/> registered and runs the <see cref="OnStart"/> actions.
+    /// There is no console: nothing reads <see cref="Input"/> or writes a prompt, and with no output attached the
+    /// outcomes are only returned by <see cref="ICommandSession.ExecuteAsync"/>.
     /// </summary>
     /// <remarks>
     /// The session owns the services: disposing it disposes them. Call <see cref="ICommandSession.ExecuteAsync"/> from
@@ -152,13 +182,28 @@ public sealed class CommandeerApp
     /// app was already built: a builder makes one session, with this or <see cref="RunAsync"/>.
     /// </exception>
     public async Task<ICommandSession> BuildSessionAsync(params Assembly[] assemblies) =>
-        await StartAsync(assemblies, _outputs.ToList());
+        await StartAsync(assemblies, _outputs.ToList(), RunMode.Embedded);
 
     /// <summary>
-    /// Registers commands and handlers, checks that every command has a handler, runs the <see cref="OnStart"/>
-    /// actions and then reads lines from <see cref="Input"/> until the user leaves. Each outcome goes to the attached
-    /// outputs; at the end of input they get one exit outcome with an empty line. With no output attached, each
-    /// outcome is written as JSON (<see cref="JsonFormatter"/>) to <see cref="ConsoleHostOptions.Output"/>.
+    /// Builds a session for a host in <c>Commandeer.Cmd</c>, such as a <c>-p</c> run: the same setup as
+    /// <see cref="BuildSessionAsync"/>, with <paramref name="mode"/> registered and
+    /// <paramref name="outputs"/> attached instead of the app's own.
+    /// </summary>
+    /// <param name="mode">How the app was started; registered as a singleton before <see cref="OnStart"/> runs.</param>
+    /// <param name="outputs">Where outcomes go, in this order: usually <see cref="Outputs"/>, or the JSON default.</param>
+    /// <param name="assemblies">Where requests, handlers and validators are. Defaults to the entry assembly.</param>
+    /// <returns>An open session that owns the services.</returns>
+    /// <exception cref="InvalidOperationException">As for <see cref="BuildSessionAsync"/>.</exception>
+    internal async Task<ICommandSession> BuildHostSessionAsync(RunMode mode, IReadOnlyList<IOutputSink> outputs, Assembly[] assemblies) =>
+        await StartAsync(assemblies, outputs, mode);
+
+    /// <summary>
+    /// Registers commands and handlers, checks that every command has a handler, registers
+    /// <see cref="RunMode.Prompt"/>, runs the <see cref="OnStart"/> actions and then reads lines from
+    /// <see cref="Input"/> until the user leaves. Each outcome goes to the attached outputs; at the end of input
+    /// they get one exit outcome with an empty line. With no output attached, each
+    /// outcome is written as JSON (<see cref="JsonFormatter"/>) to <see cref="ConsoleHostOptions.Output"/>. This is
+    /// the prompt only: <c>-p</c> runs come with <c>RunOrProcessAsync</c> from <c>Commandeer.Cmd</c>.
     /// </summary>
     /// <param name="assemblies">
     /// Where requests, handlers and validators are. Public request types become commands. Defaults to the entry assembly.
@@ -175,14 +220,23 @@ public sealed class CommandeerApp
             ? _outputs.ToList()
             : [new TextSink(Console.Output, new JsonFormatter())];
 
-        await using var session = await StartAsync(assemblies, outputs);
-        var host = new ConsoleHost(Input, session, Console);
+        // a line from elsewhere (the attach pipe) runs between the host's own lines; the host exists only once the session does
+        ConsoleHost? host = null;
+        await using var session = await StartAsync(assemblies, outputs, RunMode.Prompt,
+            (run, cancellationToken) => host is null ? run() : host.RunElsewhereAsync(run, cancellationToken));
+        host = new ConsoleHost(Input, session, Console);
         await host.RunAsync();
     }
 
-    // One setup for every host: the AddCommandeer registration, the provider, OnStart, then a session that owns the provider.
-    private async Task<CommandSession> StartAsync(Assembly[] assemblies, IReadOnlyList<IOutputSink> outputs)
+    // One setup for every host: the AddCommandeer registration and RunMode, the provider, the hooks' checks, OnStart,
+    // then a session that owns the provider, and the hooks started with it (not for -p).
+    private async Task<CommandSession> StartAsync(
+        Assembly[] assemblies, IReadOnlyList<IOutputSink> outputs, RunMode mode,
+        Func<Func<Task<SessionOutcome>>, CancellationToken, Task<SessionOutcome>>? runElsewhere = null)
     {
+        // captured at build time: lines from a hook's server run where the host runs its own (a form's UI thread, D30)
+        var context = SynchronizationContext.Current;
+
         if (_built)
             throw new InvalidOperationException(
                 "The app was already built: a builder makes one session, with BuildSessionAsync or RunAsync. Create another builder for another session.");
@@ -192,19 +246,43 @@ public sealed class CommandeerApp
             assemblies = [Assembly.GetEntryAssembly()
                 ?? throw new InvalidOperationException("There is no entry assembly: pass the assemblies to scan.")];
 
+        Services.AddSingleton(typeof(RunMode), mode);
         CommandeerServiceCollectionExtensions.AddCommandeerWithAliases(Services, assemblies, new Dictionary<string, string>(Aliases));
 
         var provider = Services.BuildServiceProvider();
+        CommandSession? session = null;
         try
         {
+            var commands = provider.GetRequiredService<ConsoleCommands>();
+            foreach (var hook in _hooks)
+                hook.Check(commands);
+
             foreach (var action in _startup)
                 await action(provider);
 
-            return provider.GetRequiredService<CommandSessionFactory>().Create(outputs, owned: provider);
+            session = provider.GetRequiredService<CommandSessionFactory>().Create(outputs, owned: provider);
+
+            if (mode != RunMode.Process)
+            {
+                var hosted = new HostedSession(session, provider, context, commands, mode,
+                    runElsewhere ?? ((run, _) => run()));
+
+                foreach (var hook in _hooks)
+                {
+                    if (await hook.StartAsync(hosted) is { } started)
+                        session.StopWith(started);
+                }
+            }
+
+            return session;
         }
         catch
         {
-            await provider.DisposeAsync();
+            // the session owns the provider and what the hooks started before the failing one
+            if (session is not null)
+                await session.DisposeAsync();
+            else
+                await provider.DisposeAsync();
             throw;
         }
     }
