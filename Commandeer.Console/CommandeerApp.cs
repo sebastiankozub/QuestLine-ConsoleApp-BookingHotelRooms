@@ -24,6 +24,7 @@ public sealed class CommandeerApp
     private readonly IConfiguration _arguments;
     private readonly List<Func<IServiceProvider, Task>> _startup = [];
     private readonly List<IOutputSink> _outputs = [];
+    private readonly List<ISessionHook> _hooks = [];
     private bool _built;
 
     private CommandeerApp(string[] args)
@@ -49,6 +50,19 @@ public sealed class CommandeerApp
 
     /// <summary>The outputs attached so far, in order, for <c>Commandeer.Cmd</c> to build a session with.</summary>
     internal IReadOnlyList<IOutputSink> Outputs => _outputs;
+
+    /// <summary>
+    /// Adds a hook from a package above Console, such as <c>Commandeer.Cmd</c>'s attach pipe: checked before the
+    /// <see cref="OnStart"/> actions run, then started with a session built for <see cref="RunMode.Prompt"/> or
+    /// <see cref="RunMode.Embedded"/> (never <see cref="RunMode.Process"/>) and stopped with it (design D26, D30).
+    /// </summary>
+    /// <param name="hook">The hook, added once.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="hook"/> is null.</exception>
+    internal void AddSessionHook(ISessionHook hook)
+    {
+        ArgumentNullException.ThrowIfNull(hook);
+        _hooks.Add(hook);
+    }
 
     /// <summary>
     /// The app's own services. Handlers and validators are added by <see cref="RunAsync"/>; a handler
@@ -206,14 +220,22 @@ public sealed class CommandeerApp
             ? _outputs.ToList()
             : [new TextSink(Console.Output, new JsonFormatter())];
 
-        await using var session = await StartAsync(assemblies, outputs, RunMode.Prompt);
-        var host = new ConsoleHost(Input, session, Console);
+        // a line from elsewhere (the attach pipe) makes the host write its prompt again; the host exists only once the session does
+        ConsoleHost? host = null;
+        await using var session = await StartAsync(assemblies, outputs, RunMode.Prompt,
+            () => host?.WritePromptAgainAsync() ?? Task.CompletedTask);
+        host = new ConsoleHost(Input, session, Console);
         await host.RunAsync();
     }
 
-    // One setup for every host: the AddCommandeer registration and RunMode, the provider, OnStart, then a session that owns the provider.
-    private async Task<CommandSession> StartAsync(Assembly[] assemblies, IReadOnlyList<IOutputSink> outputs, RunMode mode)
+    // One setup for every host: the AddCommandeer registration and RunMode, the provider, the hooks' checks, OnStart,
+    // then a session that owns the provider, and the hooks started with it (not for -p).
+    private async Task<CommandSession> StartAsync(
+        Assembly[] assemblies, IReadOnlyList<IOutputSink> outputs, RunMode mode, Func<Task>? outcomeWrittenElsewhere = null)
     {
+        // captured at build time: lines from a hook's server run where the host runs its own (a form's UI thread, D30)
+        var context = SynchronizationContext.Current;
+
         if (_built)
             throw new InvalidOperationException(
                 "The app was already built: a builder makes one session, with BuildSessionAsync or RunAsync. Create another builder for another session.");
@@ -227,16 +249,39 @@ public sealed class CommandeerApp
         CommandeerServiceCollectionExtensions.AddCommandeerWithAliases(Services, assemblies, new Dictionary<string, string>(Aliases));
 
         var provider = Services.BuildServiceProvider();
+        CommandSession? session = null;
         try
         {
+            var commands = provider.GetRequiredService<ConsoleCommands>();
+            foreach (var hook in _hooks)
+                hook.Check(commands);
+
             foreach (var action in _startup)
                 await action(provider);
 
-            return provider.GetRequiredService<CommandSessionFactory>().Create(outputs, owned: provider);
+            session = provider.GetRequiredService<CommandSessionFactory>().Create(outputs, owned: provider);
+
+            if (mode != RunMode.Process)
+            {
+                var hosted = new HostedSession(session, provider, context, commands, mode,
+                    outcomeWrittenElsewhere ?? (() => Task.CompletedTask));
+
+                foreach (var hook in _hooks)
+                {
+                    if (await hook.StartAsync(hosted) is { } started)
+                        session.StopWith(started);
+                }
+            }
+
+            return session;
         }
         catch
         {
-            await provider.DisposeAsync();
+            // the session owns the provider and what the hooks started before the failing one
+            if (session is not null)
+                await session.DisposeAsync();
+            else
+                await provider.DisposeAsync();
             throw;
         }
     }

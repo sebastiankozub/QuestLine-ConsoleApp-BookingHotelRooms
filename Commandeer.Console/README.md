@@ -45,7 +45,7 @@ segment is in [commandeer-cqrs.md](../docs/commandeer-cqrs.md).
 | `Commandeer.Cqrs.Abstractions` | shared | request and handler contracts, `IValidator<T>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
 | `Commandeer.Cqrs` | cqrs | the dispatcher behind `ICommandDispatcher`, `IQueryDispatcher` and `IDispatcher`, and handler registration; nothing about consoles, usable on its own |
 | `Commandeer.Console` | app, params | `CommandeerApp`, `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IOutputSink`, `IOutputFormatter`, `TextSink`; parser and argument binder (the binder moves into the App package, plan N2); never writes to the console |
-| `Commandeer.Cmd` | app | running from another window, on top of Console: `app.RunOrProcessAsync()` with the `-p` runner, scripts and exit codes (plan A3); the attach pipe and the `-r` client come with R1–R3. An app that never runs from another window takes no pipe or runner code |
+| `Commandeer.Cmd` | app | running from another window, on top of Console: `app.RunOrProcessAsync()` with the `-p` runner, scripts and exit codes (plan A3); the attach pipe, `app.EnableAttach()` and `app.MapAttach<T>()` (R1); the `-r` client comes with R2–R3. An app that never runs from another window takes no pipe or runner code |
 
 Key design ideas:
 
@@ -223,6 +223,20 @@ or `Console.Out`), keeps its other outputs (files, `Console.Error`, custom sinks
 are. `RunMode` (`Prompt`, `Process`, `Embedded`) in the services tells `OnStart` how the app was started, so a
 banner stays out of `-p` runs. See [the user guide](../docs/user-guide/runs-and-scripts.md).
 
+### 2.8 Attaching from another window
+
+```csharp
+app.EnableAttach();                       // a local pipe commandeer.<app>.<pid> (a socket on Linux), own account only
+app.MapAttach<ListOrdersQuery>();         // nothing is reachable until mapped; or MapAttachQueries(), MapAttachAll()
+```
+
+While the prompt is open or a session from `BuildSessionAsync` lives, a process of the same user sends
+`{"line":"ListOrders(C42)"}` and gets one JSON line back. The line runs through the app's own session (one at a
+time, on the context the session was built on, the app's outputs see it); an unmapped one is refused like an
+unknown command; `Exit()` ends that client only. A `-p` run opens no pipe, and `Commandeer:Attach:Enabled = false`
+in `app.Configuration` switches it off. Every remote line is audited through the app's `ILogger` (category
+`Commandeer.Attach`). The `-r` client comes with R2. See [the user guide](../docs/user-guide/attach.md).
+
 ---
 
 ## 3. Current status (December 2026)
@@ -242,9 +256,15 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 | Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; built-in JSON (`JsonFormatter`, `AddJsonOutput`), the default when no output is attached |
 | Embedding | ✅ `app.BuildSessionAsync()` and `app.AddEventOutput()` for a form or service; `services.AddCommandeer(assemblies)` and `ICommandSessionFactory` in any container, the same registration `RunAsync` uses; one line at a time, outputs on the caller's context |
 | Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches; `RunMode` in the services; ❌ `-r` not yet |
+| Attach pipe | ✅ `app.EnableAttach()` with `AttachOptions.AppName`, `MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()` (Cmd, R1): a named pipe with an ACL for the user on Windows, a 0600 socket on Linux, open with the prompt or an embedded session, never for `-p`; remote lines through the session on its captured context, unmapped ones refused, audit through `ILogger`; ❌ the `-r` client (R2), caller checks and limits (R8) not yet |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
+
+* `app.EnableAttach()` (Cmd) opens a local pipe while the prompt is open or an embedded session lives, and
+  `app.MapAttach<T>()`, `app.MapAttachQueries()` and `app.MapAttachAll()` choose what another process of the same
+  user may run there; each request is `{"line":"..."}` and gets one JSON line back, and the app's outputs see it
+  too. The console prompt is written again after a remote line. Nothing changes for an app that does not call it.
 
 * `app -p "line" --output json` (Cmd) replaces the app's text outputs on the console with one line of the JSON
   standard per line, without the exit outcome; the other outputs keep running and the exit codes do not change.
@@ -348,7 +368,7 @@ of the first four ends in a sample you can run:
    `AddEventOutput`, `AddCommandeer`, H3; the weather sample library, D1; the weather WinForms sample, which
    draws a typed query result as a chart, D2).
 3. **From another window (M3):** `app -p "line"` and scripts with exit codes (done, A3), `--output json` (done,
-   A9), and `app -r "line"` to drive a running app from a second terminal.
+   A9), the attach pipe in the running app (done, R1), and `app -r "line"` to drive it from a second terminal.
 4. **ASP.NET (M4):** the `Commandeer.Asp` package added to an existing DI stack, questioned with `-r` and `-p`;
    the weather web sample with a chart page.
 5. Then the pipeline behaviours (M5), startup configuration in `Commandeer.App` (M6), richer command parameters

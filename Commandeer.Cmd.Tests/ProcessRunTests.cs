@@ -10,30 +10,7 @@ namespace Commandeer.Cmd.Tests;
 /// </summary>
 public class ProcessRunTests
 {
-    // this assembly is scanned as the app: these become Note(text), Fail() and Boom()
-    public record NoteCommand(string Text) : ICommand;
-
-    public record FailCommand : ICommand;
-
-    public record BoomCommand : ICommand;
-
-    private sealed class NoteCommandHandler : ICommandHandler<NoteCommand>
-    {
-        public Task<Result<Unit>> HandleAsync(NoteCommand request, CancellationToken cancellationToken) =>
-            Task.FromResult(Result.Success(Unit.Value));
-    }
-
-    private sealed class FailCommandHandler : ICommandHandler<FailCommand>
-    {
-        public Task<Result<Unit>> HandleAsync(FailCommand request, CancellationToken cancellationToken) =>
-            Task.FromResult(Result.Failure<Unit>(Error.Validation("It fails.")));
-    }
-
-    private sealed class BoomCommandHandler : ICommandHandler<BoomCommand>
-    {
-        public Task<Result<Unit>> HandleAsync(BoomCommand request, CancellationToken cancellationToken) =>
-            throw new InvalidOperationException("boom");
-    }
+    // this assembly is scanned as the app: its commands (Note(text), Fail(), Boom(), ...) are in TestApp.cs
 
     // every outcome the app's output gets
     private sealed class RecordingSink : IOutputSink
