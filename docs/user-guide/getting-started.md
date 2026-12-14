@@ -9,6 +9,7 @@ results.
 dotnet new console -n OrdersConsole
 cd OrdersConsole
 dotnet add reference ..\Commandeer.Console\Commandeer.Console.csproj
+dotnet add reference ..\Commandeer.Cmd\Commandeer.Cmd.csproj
 ```
 
 `Commandeer.Console` brings `Commandeer.Cqrs.Abstractions` and `Commandeer.Cqrs` with it.
@@ -79,6 +80,7 @@ sealed class OrdersTextFormatter : IOutputFormatter
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
+using Commandeer.Cmd;
 using Commandeer.Console;
 
 var app = CommandeerApp.CreateBuilder(args);
@@ -88,12 +90,14 @@ app.Aliases["ListOrders"] = "lo";                              // optional: lo(C
 app.AddTextOutput(Console.Out, new OrdersTextFormatter());     // what the user sees
 app.Console.Prompt = "> ";
 
-await app.RunAsync();
+return await app.RunOrProcessAsync();                          // the prompt, or -p lines; returns the exit code
 ```
 
-`RunAsync()` scans the app's entry assembly for requests, handlers and validators (pass assemblies to
-scan others). It also checks that an output is attached and that every command has exactly one handler,
-and then runs the prompt loop. The loop ends when the user types `Exit()` or input ends.
+`RunOrProcessAsync()` (project `Commandeer.Cmd`) runs the prompt, or with `-p "line"` the given lines and
+exits with a code ([Runs and scripts](runs-and-scripts.md)). An app that only ever has the prompt can call
+`await app.RunAsync();` from `Commandeer.Console` instead. Both scan the app's entry assembly for requests,
+handlers and validators (pass assemblies to scan others), check that every command has exactly one handler,
+and then run the prompt loop. The loop ends when the user types `Exit()` or input ends.
 
 ```
 > ListOrders(C42)

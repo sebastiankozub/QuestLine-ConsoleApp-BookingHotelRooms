@@ -56,6 +56,19 @@ with `app.AddOutput(sink)`. Set `app.Console.Output` to a `StringWriter` too if 
 
 The sample's `samples/BookingApp/ConsoleBookingAppTest/BookingTextFormatterTests.cs` uses this approach.
 
+To test a `-p` run the same way, pass the switches to `CreateBuilder` and check the exit code that
+`RunOrProcessAsync` (`Commandeer.Cmd`) returns:
+
+```csharp
+var app = CommandeerApp.CreateBuilder(["-p", "ListOrders(C42)"]);
+app.AddTextOutput(output, new OrdersTextFormatter());
+app.Services.AddSingleton<IOrderStore>(new InMemoryOrderStore());
+
+var code = await app.RunOrProcessAsync(typeof(OrdersTextFormatter).Assembly);
+
+Assert.That(code, Is.EqualTo(0));
+```
+
 ## The session without a prompt
 
 To run lines one by one and check each outcome, build the session instead of the prompt loop. From the

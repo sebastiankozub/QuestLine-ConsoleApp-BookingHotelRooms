@@ -102,3 +102,5 @@ Disposing a session closes it without an exit outcome, so a form that is closing
 waits for a running line. A form disposes it in `FormClosing`, as in the example above: an `async void`
 handler returns at its first `await`, so disposing in `FormClosed` may let the app end before the dispose
 finishes. A session from `BuildSessionAsync` owns the services it was built with and disposes them too. A session from `ICommandSessionFactory` leaves the container to you.
+
+Next: [Using the CQRS core without a console](dispatcher-only.md).

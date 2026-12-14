@@ -1,0 +1,107 @@
+# Runs and scripts with `-p`
+
+An app that ends `Main` with `RunOrProcessAsync` runs lines given on the command line in a new process and
+exits with a code that says how they went, so a script or a CI job can use it. Without `-p` it opens the
+prompt as before.
+
+## Turn it on
+
+Reference the `Commandeer.Cmd` project and end `Main` with one line:
+
+```csharp
+using Commandeer.Cmd;
+using Commandeer.Console;
+
+var app = CommandeerApp.CreateBuilder(args);
+// ... services, outputs, OnStart as usual
+return await app.RunOrProcessAsync();     // -p runs and exits; otherwise the prompt; returns the exit code
+```
+
+`RunOrProcessAsync` takes the same assemblies as `RunAsync`. `RunAsync` stays the prompt only.
+
+## The forms
+
+| Command line | Runs |
+|---|---|
+| `app` | the prompt, as `RunAsync` |
+| `app -p "ListOrders(C42)"` | that line, then exits |
+| `app -p "A()" -p "B()"` | the lines in order (`--process` is the long form) |
+| `app -p --script orders.cmdr` | the lines of the file, in order |
+| `app -p "A()" -p --script more.cmdr` | `A()`, then the file's lines |
+| add `--continue` | every line, instead of stopping at the first failure |
+
+The app's own arguments stay where they are (`app --orders o.json -p "ListOrders(C42)"`), and
+`app.RequiredArgument("orders")` reads them as before: Commandeer's switches (`-p`, `--process`, `-r`,
+`--running`, `--script`, `--continue`, `--output`, `--pid`) and their values are left out of them.
+
+Give Commandeer's switches as separate arguments (`--script f.cmdr`); the `--script=f.cmdr` and
+`/script f.cmdr` forms are not recognised. The switches are found anywhere on the command line, so an app
+value must not be spelled like one of them (`--title -p` takes `-p` as Commandeer's switch).
+
+## Script files
+
+Any extension works (the booking sample uses `.cmdr`). One line per command, as typed at the prompt.
+Blank lines and lines starting with `#` (spaces before it allowed) are skipped. `Exit()` ends the script;
+the lines after it don't run.
+
+```
+# orders.cmdr
+ListOrders(C42)
+
+CancelOrder(1001)
+```
+
+## Exit codes
+
+| Code | When |
+|---|---|
+| 0 | every line succeeded (`Help()`, `Exit()` and blank lines count as success) |
+| 1 | a line's handler or validator returned a failed result (`NotFound`, `Validation`, `Cancelled`, ...) |
+| 2 | a line did not parse (unknown command, wrong arguments) |
+| 70 | an unexpected failure, such as a handler that threw |
+| 64 | Commandeer's switches were misused; a message goes to stderr and nothing is built (no services, no `OnStart`) |
+
+Lines stop at the first failure and the run exits with its code. With `--continue` every line runs and the
+run exits with the **first** failure's code; `Exit()` after a failed line keeps that code.
+
+Misuse (64): `-p` without a line or `--script <file>`, `--script` without a file or not straight after a `-p` (so
+`app -p "A()" --script f.cmdr` is misuse; write `-p --script f.cmdr` for each script), a script
+file that doesn't exist, `--continue` without `-p`, and `-p` together with `-r`. `-r` (driving a running
+app) is not there yet: an app that gets `-r` exits 64 too.
+
+An exception while building the app (a command without a handler, a failing `OnStart`) is thrown from
+`RunOrProcessAsync` as from `RunAsync`; catch it in `Main` and return your own code, as the booking sample
+returns 1.
+
+```powershell
+app --orders o.json -p "ListOrders(C42)"
+echo $LASTEXITCODE                      # 0
+app --orders o.json -p --script orders.cmdr --continue
+if ($LASTEXITCODE -ne 0) { throw "orders.cmdr failed with $LASTEXITCODE" }
+```
+
+## Output in a `-p` run
+
+The lines' outcomes go to the outputs the app attached, as at the prompt, but no prompt is written and
+nothing is read from `app.Input`. At the end the session is closed, so every output gets the exit outcome
+(unless `Exit()` already closed it). With no output attached, each outcome is one JSON line on
+`app.Console.Output` and the exit outcome is left out: one JSON line for each line other than `Exit()`.
+
+## `RunMode`: how the app was started
+
+Text meant for a person at the prompt, such as a banner, does not belong in a `-p` run. The app's services
+hold a `RunMode` for that:
+
+| `RunMode` | Registered by |
+|---|---|
+| `Prompt` | `RunAsync`, and `RunOrProcessAsync` without `-p` |
+| `Process` | `RunOrProcessAsync` with `-p` |
+| `Embedded` | `BuildSessionAsync` (a form or service hosts the session) |
+
+```csharp
+app.OnStart(services => services.GetRequiredService<RunMode>() == RunMode.Prompt
+    ? Console.Out.WriteAsync(Banner)
+    : Task.CompletedTask);
+```
+
+Next: [Hosting the session in your own app](embedding.md).

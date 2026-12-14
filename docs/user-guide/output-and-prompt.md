@@ -152,4 +152,4 @@ app.Console.Prompt = "> ";
 Override it with `[ConsoleCommand(Usage = "...")]` when the format needs explaining, such as a date
 format. The same usage string is appended to argument errors, so a good usage line helps in both places.
 
-Next: [Using the CQRS core without a console](dispatcher-only.md).
+Next: [Runs and scripts with `-p`](runs-and-scripts.md).

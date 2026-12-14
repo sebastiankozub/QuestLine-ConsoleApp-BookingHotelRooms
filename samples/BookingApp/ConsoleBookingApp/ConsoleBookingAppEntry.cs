@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using ConsoleBookingApp.Configuration;
 using BookingData;
 using BookingApp.Service;
+using Commandeer.Cmd;
 using Commandeer.Console;
 
 namespace ConsoleBookingApp;
@@ -13,8 +14,7 @@ internal class ConsoleBookingAppEntry
     {
         try
         {
-            await RunAsync(args);
-            return 0;
+            return await RunAsync(args);
         }
         catch (Exception ex)
         {
@@ -23,7 +23,8 @@ internal class ConsoleBookingAppEntry
         }
     }
 
-    private static async Task RunAsync(string[] args)
+    // the prompt, or the lines of a -p run; returns the exit code
+    private static async Task<int> RunAsync(string[] args)
     {
         var app = CommandeerApp.CreateBuilder(args);
 
@@ -64,6 +65,6 @@ internal class ConsoleBookingAppEntry
         // loading finishes before the first prompt
         app.OnStart(services => services.GetRequiredService<IDataContext>().Initialization);
 
-        await app.RunAsync(typeof(ConsoleBookingAppEntry).Assembly);
+        return await app.RunOrProcessAsync(typeof(ConsoleBookingAppEntry).Assembly);
     }
 }
