@@ -70,7 +70,7 @@ Plus the review fixes F1 and F3–F7 (3.0).
 **Goal:** close gaps in what already exists before building on it. Each slice is small and independent.
 
 **Closed on 2026-12-13.** F1 and F3–F7 are done. F2 (configuration in DI) moved to the params track as
-P8, next to the other startup-argument work. F8 was added on 2026-12-14 from the H2a review, F9 the same day from the H2b review.
+P8, next to the other startup-argument work. F8 was added on 2026-12-14 from the H2a and H2b reviews (the H2b findings were planned as F9 and merged into F8 the same day).
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
@@ -80,8 +80,7 @@ P8, next to the other startup-argument work. F8 was added on 2026-12-14 from the
 | F5 Struct requests | A public `record struct` request becomes a command, like a class. | S | – | registry test. |
 | F6 Constructor rejection is validation | An `ArgumentException` thrown by a request's constructor becomes `Error.Validation`; anything else stays `Unexpected`. | S | – | tests for both. |
 | F7 "Did you mean" | Unknown command reports the name, not the whole line, and suggests the closest name or alias by edit distance, with its usage. | S | – | tests: typo, no close match. |
-| F8 H2a review leftovers | Minor findings from the H2a review (2026-12-14): design 3.3's and MVP 1.3's example formatters print a type name for `Help()` and `Unit` for `Exit()`; the user guide's `AuditSink` misses `ICommand<T>`; `IOutputSink.WriteAsync`'s doc says "once per line" (not for blank lines, twice when it throws, nothing at close after `Exit()`); formatters that match `Exit` before `IsFailure` hide a failed exit write (booking and doc formatters); `ConsoleHostOptions.Output` takes `Console.Out` when the builder is created, so a later `Console.SetOut` misses the prompt; `RunAsync()` in a test scans the test host (fail when no command is found?); no test that a session fault ends `RunAsync`; `BookingTextFormatter.Format` has no XML doc; the README's "Changed" list still describes `ShowError`. | S | H2a | each item fixed or dropped with a reason; build and tests green. |
-| F9 H2b review leftovers | Minor findings from the H2b review (2026-12-14): with a prompt set and no output attached, the prompt prefixes every default JSON line, so stdout is not clean JSON lines (document it, or leave the prompt out under the JSON default); when the line (an unpaired surrogate) or the request can't be written, the `Unexpected` retry throws too and the JSON output writes nothing for that line (write `request` as null and replace invalid text on the retry). | S | H2b | each item fixed or dropped with a reason; build and tests green. |
+| F8 Output review leftovers | Minor findings from the H2a and H2b reviews (2026-12-14). H2a: design 3.3's and MVP 1.3's example formatters print a type name for `Help()` and `Unit` for `Exit()`; the user guide's `AuditSink` misses `ICommand<T>`; `IOutputSink.WriteAsync`'s doc says "once per line" (not for blank lines, twice when it throws, nothing at close after `Exit()`); formatters that match `Exit` before `IsFailure` hide a failed exit write (booking and doc formatters); `ConsoleHostOptions.Output` takes `Console.Out` when the builder is created, so a later `Console.SetOut` misses the prompt; `RunAsync()` in a test scans the test host (fail when no command is found?); no test that a session fault ends `RunAsync`; `BookingTextFormatter.Format` has no XML doc; the README's "Changed" list still describes `ShowError`. H2b: with a prompt set and no output attached, the prompt prefixes every default JSON line, so stdout is not clean JSON lines (document it, or leave the prompt out under the JSON default); when the line (an unpaired surrogate) or the request can't be written, the `Unexpected` retry throws too and the JSON output writes nothing for that line (write `request` as null and replace invalid text on the retry). | S | H2a, H2b | each item fixed or dropped with a reason; build and tests green. |
 
 Two review findings are covered by existing slices: lost exception details go into C3 and C5, and
 cancellation is A2. Arguments containing `,` or `)` are P3; skipping an optional middle argument is P4.
@@ -388,9 +387,8 @@ M1 Output as data
 - [x] N1 Names and the dependency rule
 - [x] C1 Error codes and details
 - [x] H2a Output sinks and text output
-- [ ] F8 H2a review leftovers
+- [ ] F8 Output review leftovers
 - [x] H2b JSON standard
-- [ ] F9 H2b review leftovers
 - [ ] S4 Polished console output
 
 M2 Inside other apps
