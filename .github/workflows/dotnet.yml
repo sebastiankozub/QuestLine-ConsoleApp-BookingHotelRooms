@@ -27,3 +27,22 @@ jobs:
       run: dotnet build Commandeer.Ci.slnf --no-restore
     - name: Test
       run: dotnet test Commandeer.Ci.slnf --no-build --verbosity normal
+
+  build-windows:
+
+    runs-on: windows-latest
+
+    # The full solution, desktop projects included, so Windows-only tests ([Platform("Win")]: the attach
+    # pipe's ACL, WindowsIdentity callers, the WinExe client) run in CI too (design D33).
+    steps:
+    - uses: actions/checkout@v4
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 8.0.x
+    - name: Restore dependencies
+      run: dotnet restore Commandeer.sln
+    - name: Build
+      run: dotnet build Commandeer.sln --no-restore
+    - name: Test
+      run: dotnet test Commandeer.sln --no-build --verbosity normal

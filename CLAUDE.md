@@ -10,7 +10,9 @@ dotnet test
 ```
 
 The weather desktop sample targets `net8.0-windows`; the Linux CI builds and tests `Commandeer.Ci.slnf`, the
-solution without it. A new project goes into both `Commandeer.sln` and that filter.
+solution without it, and a Windows CI job builds and tests the full `Commandeer.sln`. A new project goes into
+both `Commandeer.sln` and that filter (unless it is Windows-only). OS-specific tests use NUnit's
+`[Platform("Win")]` / `[Platform("Linux")]` (design D33).
 
 ## Positioning
 
