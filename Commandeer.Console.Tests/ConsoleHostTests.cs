@@ -3,6 +3,7 @@ using Commandeer.Console.Core;
 
 namespace Commandeer.Console.Tests;
 
+/// <summary>The console host on its own: the prompt loop over a session, with no app around it.</summary>
 public class ConsoleHostTests
 {
     // a session with a fault of its own: every line throws

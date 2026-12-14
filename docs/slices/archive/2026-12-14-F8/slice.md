@@ -1,6 +1,6 @@
 # F8 Output review leftovers
 
-Status: in progress
+Status: done
 Plan row: | F8 Output review leftovers | Minor findings from the H2a and H2b reviews (2026-12-14). H2a: design 3.3's and MVP 1.3's example formatters print a type name for `Help()` and `Unit` for `Exit()`; the user guide's `AuditSink` misses `ICommand<T>`; `IOutputSink.WriteAsync`'s doc says "once per line" (not for blank lines, twice when it throws, nothing at close after `Exit()`); formatters that match `Exit` before `IsFailure` hide a failed exit write (booking and doc formatters); `ConsoleHostOptions.Output` takes `Console.Out` when the builder is created, so a later `Console.SetOut` misses the prompt; `RunAsync()` in a test scans the test host (fail when no command is found?); no test that a session fault ends `RunAsync`; `BookingTextFormatter.Format` has no XML doc; the README's "Changed" list still describes `ShowError`. H2b: with a prompt set and no output attached, the prompt prefixes every default JSON line, so stdout is not clean JSON lines (document it, or leave the prompt out under the JSON default); when the line (an unpaired surrogate) or the request can't be written, the `Unexpected` retry throws too and the JSON output writes nothing for that line (write `request` as null and replace invalid text on the retry). | S | H2a, H2b | each item fixed or dropped with a reason; build and tests green. |
 
 ## Goal
@@ -111,3 +111,13 @@ Implementation notes:
 * `ConsoleHostOptions.Output` now throws `ArgumentNullException` when set to null (before, null failed later
   at the first prompt).
 * Smoke script and an end-of-input run: byte-identical to `master` (built from a worktree, compared with `cmp`).
+
+Closed 2026-12-14:
+
+* Review (`/code-review`, high): four nits, all fixed: the `JsonFormatter` remark showed a raw U+FFFD for
+  the `\uFFFD` escape; `ConsoleHostOptions.Output`'s doc now says the JSON default keeps the writer it got
+  when the run started (only the prompt follows a `Console.SetOut` made during the run); a class summary on
+  `ConsoleHostTests`; a re-wrapped `ICommandSession` doc line.
+* Rows 7–11 (docs) confirmed by the owner; smoke and end-of-input checks run (byte-identical to `master`).
+* Decision 3 recorded as D24 in the design.
+* Lesson added: unicode escapes written by the edit tool came out as the raw character (test and XML doc).

@@ -154,7 +154,7 @@ or alias with its usage: `Command 'Serch' not found. Did you mean Search? Usage:
 daysAhead, roomType)`), `Error.ParseCode` (wrong arguments, with the usage line) or
 `Error.ValidationCode` when the request's constructor throws an `ArgumentException` (the parameter and the
 usage line are named). `Help()`'s value is the command list; `Exit()` and the end of input give an exit
-outcome. An output that throws gets the same outcome again as `Unexpected`; the others go on. An app with
+outcome. An output that throws gets the outcome again as `Unexpected`, without the request; the others go on. An app with
 no output attached writes each outcome as one JSON line (`JsonFormatter`) to `app.Console.Output`;
 `app.AddJsonOutput(writer)` writes the same JSON anywhere, next to other outputs.
 

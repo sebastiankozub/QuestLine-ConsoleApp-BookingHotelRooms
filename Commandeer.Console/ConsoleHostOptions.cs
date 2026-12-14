@@ -18,8 +18,9 @@ public sealed class ConsoleHostOptions
 
     /// <summary>
     /// Where <see cref="Prompt"/> is written, and the JSON default when no output is attached. Until set, it is
-    /// whatever <see cref="System.Console.Out"/> is when read, so a later <see cref="System.Console.SetOut"/>
-    /// counts. Set it to capture both in tests.
+    /// whatever <see cref="System.Console.Out"/> is when read, so a <see cref="System.Console.SetOut"/> before
+    /// <see cref="CommandeerApp.RunAsync"/> counts; the prompt also follows one made while the app runs, the JSON
+    /// default keeps the writer it got when the run started. Set it to capture both in tests.
     /// </summary>
     /// <exception cref="ArgumentNullException">Set to null.</exception>
     public TextWriter Output

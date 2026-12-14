@@ -480,7 +480,7 @@ public interface IOutputFormatter { string Format(SessionOutcome outcome); }   /
 
 Help's value is the command list (`Help(Name)`: one `CommandInfo`); `Exit()` and the end of input
 (`CloseAsync()`, called by the host) give an exit outcome. A sink that throws gets an `Unexpected`
-outcome for that line instead; the other sinks and the session go on.
+outcome for that line instead, without the request (D24); the other sinks and the session go on.
 
 **Threading.** Sinks are called on the context `ExecuteAsync` was called from, so a WinForms handler can
 touch its controls directly. The session does not use `ConfigureAwait(false)` on the way to the sinks.
@@ -770,7 +770,7 @@ App and Console do not change.
 |---|---|
 | cqrs | contracts, `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher` (one instance), dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` and `Error` compared by value, error codes `Parse` … `Cancelled` with per-field details, only the caller's cancellation passes through |
 | params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, "did you mean", constructor rejections as validation, `DateRange`, `RequiredArgument` |
-| app | `CommandeerApp`, session API with the console host on top, outputs (`IOutputSink`, `TextSink` with the app's `IOutputFormatter`, several at once, a throwing one gets `Unexpected`), the JSON standard (`JsonFormatter`, `AddJsonOutput`) and the default when no output is attached, `app.Console.Prompt`, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session |
+| app | `CommandeerApp`, session API with the console host on top, outputs (`IOutputSink`, `TextSink` with the app's `IOutputFormatter`, several at once, a throwing one gets `Unexpected` without the request), the JSON standard (`JsonFormatter`, `AddJsonOutput`) and the default when no output is attached, `app.Console.Prompt`, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session |
 | cross-cutting | tests for each segment; projects named after their packages (`Commandeer.Cqrs.Abstractions`, `Commandeer.Cqrs`, `Commandeer.Console`) and a test for the package graph |
 
 What is open, and in which order, is in the plan's milestones (plan section 4).
@@ -804,6 +804,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D17 | Samples | **The booking app is a sample only**; framework docs use a neutral example | Keeps the framework free of one business, and shows that an app's text is its own formatter. |
 | D22 | The JSON line's shape | **One object per line: `line`, `kind`, `request`, then `value` or `error`; `Unit` is null; `error.details` always present; the default goes to the prompt's writer (`app.Console.Output`)** (H2b, 2026-12-14) | Scripts read `.value` or `.error.code` without checking for missing keys, and tests capture the default by setting one writer. The prompt then shares that writer, so a clean JSON stream needs an empty prompt (the default). |
 | D23 | Where a request's rules live | **Only in validators** (`IValidator<T>`, from C4 FluentValidation's `AbstractValidator<T>`); a request's constructor keeps no rules, and F6's mapping of a constructor's `ArgumentException` to `Validation` is a safety net, not a second way (2026-12-14) | One abstraction for app developers. Validators run for every host and return a `Result` with all failures and their fields (C4); a constructor's throw is a `Validation` result only at the prompt and an exception for any caller that builds the request in code, stops at the first failure, and cannot use services. |
+| D24 | What a throwing output gets back | **The same line and kind, no request, and `Unexpected` with the exception's message**, for every output (F8, 2026-12-14) | The request may be what the output failed on (a JSON output that can't write it); a failure needs only line, kind and error, so the retry can always be written. A formatter checks `IsFailure` before `Kind`, or a failed exit looks like a normal one. |
 
 ### Open questions for the owner
 

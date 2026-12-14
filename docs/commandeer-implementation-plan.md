@@ -57,9 +57,10 @@ say *when*, each ending in something a user can do that they could not do before
 | names (N1) | the framework is **Commandeer**: projects, assemblies and root namespaces carry the package names (`Commandeer.Cqrs.Abstractions`, `Commandeer.Cqrs`, `Commandeer.Console`), `CommandeerApp` and `AddCommandeerCqrs`; `Commandeer.Architecture.Tests` fails when an assembly references one above it in design 2.2, or when a framework assembly has no row in the rule |
 | app (H2a) | outputs: the session passes every `SessionOutcome` but blank ones to each attached `IOutputSink`, in order (`app.AddOutput(sink)`); `TextSink` with the app's own `IOutputFormatter` (`app.AddTextOutput(writer, formatter)`), several at once. `Help()`'s value is the command list; `CloseAsync()` sends one exit outcome at the end of input. An output that throws gets the outcome again as `Unexpected`; once a line has run its outcome reaches every output, even if the caller cancels. `IConsoleShell` and `RunAsync<TShell>` are gone: `RunAsync(assemblies)` (the entry assembly by default), the prompt is `app.Console.Prompt` written to `app.Console.Output`, and the console host no longer catches (a session fault ends `RunAsync`). No output attached fails at startup until H2b. The booking shell is `BookingTextFormatter`, its output byte for byte unchanged |
 | app (H2b) | the JSON standard: `JsonFormatter` writes each outcome as one JSON object per line (`line`, `kind`, `request`, then `value` or `error` with code, message and `details`, always present); camelCase, enums as names, `DateOnly` ISO, `Unit` null wherever it appears, text escaped only where JSON needs. `app.AddJsonOutput(writer)` attaches it anywhere; with no output attached the console host writes it to `app.Console.Output`, replacing H2a's startup failure. A value it can't write (a cycle) gives that output `Unexpected` by H2a's rule |
+| output fixes (F8) | an output that throws gets its `Unexpected` retry without the request, so a JSON output that can't write the request still writes the line (`"request":null`); a lone surrogate in JSON text is `\uFFFD` (it already was); `app.Console.Output` reads `Console.Out` when used, so a `Console.SetOut` before `RunAsync` counts; the booking and doc formatters check failure before `Exit`; the doc examples handle `Help` and `Exit` by kind, `AuditSink` covers `ICommand<T>`; a test that a session fault ends `RunAsync`. Dropped: failing `RunAsync` when no command is found (an app with only `Help`/`Exit` stays legal) |
 | sample | `Hotels()`, `RoomTypes(hotelId)`, `Bookings(hotelId, roomType?)` and `AddRoom(hotelId, roomId, roomType)`, all record structs, on the in-memory data |
 
-Plus the review fixes F1 and F3–F7 (3.0).
+Plus the review fixes F1 and F3–F8 (3.0).
 
 ---
 
@@ -70,7 +71,7 @@ Plus the review fixes F1 and F3–F7 (3.0).
 **Goal:** close gaps in what already exists before building on it. Each slice is small and independent.
 
 **Closed on 2026-12-13.** F1 and F3–F7 are done. F2 (configuration in DI) moved to the params track as
-P8, next to the other startup-argument work. F8 was added on 2026-12-14 from the H2a and H2b reviews (the H2b findings were planned as F9 and merged into F8 the same day).
+P8, next to the other startup-argument work. F8 was added on 2026-12-14 from the H2a and H2b reviews (the H2b findings were planned as F9 and merged into F8 the same day); F8 closed on 2026-12-14.
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
@@ -387,7 +388,7 @@ M1 Output as data
 - [x] N1 Names and the dependency rule
 - [x] C1 Error codes and details
 - [x] H2a Output sinks and text output
-- [ ] F8 Output review leftovers
+- [x] F8 Output review leftovers
 - [x] H2b JSON standard
 - [ ] S4 Polished console output
 

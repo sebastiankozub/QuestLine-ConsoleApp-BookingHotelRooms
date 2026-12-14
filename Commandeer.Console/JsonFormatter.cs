@@ -21,7 +21,7 @@ namespace Commandeer.Console;
 /// </para>
 /// <para>
 /// Names are camelCase, enums are written as their names, <see cref="DateOnly"/> as <c>2027-01-15</c>, and text
-/// is escaped only where JSON needs it; a lone UTF-16 surrogate is written as <c>�</c>. A value or request the
+/// is escaped only where JSON needs it; a lone UTF-16 surrogate is written as <c>\uFFFD</c>. A value or request the
 /// serializer cannot write (a cycle, a delegate, a property that throws) throws; the session then gives that output
 /// the outcome again as <see cref="Error.Unexpected"/> without the request, which this formatter can write.
 /// </para>
