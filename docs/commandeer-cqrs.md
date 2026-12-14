@@ -23,11 +23,12 @@ State as of December 2026.
 | Commands and queries have separate handler contracts | ✅ | `ICommandHandler<,>`, `IQueryHandler<,>` |
 | Commands and queries have separate dispatch | ✅ | `ICommandDispatcher`, `IQueryDispatcher`; `IDispatcher` for generic callers; one instance (C0) |
 | One dispatcher, a DI scope per request | ✅ | `Commandeer.Cqrs/Dispatcher.cs` |
-| Outcomes are values, not exceptions | ✅ | `Result`, `Result<T>`, `Error` |
+| Outcomes are values, not exceptions | ✅ | `Result`, `Result<T>`, `Error`, compared by value |
+| Errors carry a code and per-field details | ✅ | `Error` codes `Parse` … `Cancelled`, `ErrorDetail(Field, Message)` (C1) |
 | Rules run before the handler | ✅ | `IValidator<T>`, run by the dispatcher |
 | Handlers know nothing about the console | ✅ | the session sends; the app's shell only displays |
 | Handlers depend on ports the app defines | ✅ | any service registered in DI |
-| Cross-cutting behaviour written once | ❌ | validation and exception handling are hard-wired in the dispatcher (C1–C5) |
+| Cross-cutting behaviour written once | ❌ | validation and exception handling are hard-wired in the dispatcher (C2–C5) |
 | Commands can announce what happened | ❌ | no events (C6) |
 
 ### 1.2 Left to the application
@@ -100,7 +101,7 @@ and details), and `-p`/`-r` runs map error codes to exit codes.
 
 ## 3. What the framework still needs
 
-### 3.1 Pipeline (C1–C5)
+### 3.1 Pipeline (C2–C5)
 
 Behaviours wrap every request, outermost first:
 
@@ -109,7 +110,8 @@ request → Exception → Logging → Validation → [app's own behaviours] → 
 ```
 
 * `IPipelineBehavior<TRequest, TResponse>` with an order, composed by the dispatcher (C2).
-* The dispatcher's `try/catch` becomes `ExceptionBehavior`; cancellation becomes `Error.Cancelled` (C1, C3).
+* The dispatcher's `try/catch` becomes `ExceptionBehavior`; cancellation becomes `Error.Cancelled`, which
+  exists since C1 (C3).
 * The validator loop becomes `ValidationBehavior` on FluentValidation: every `AbstractValidator<TRequest>`
   found by scanning runs, and all failures come back in one `Error.Validation` whose details name each
   field (C4). Commandeer's own `IValidator<T>` is removed; the booking validators and `BookingRules`

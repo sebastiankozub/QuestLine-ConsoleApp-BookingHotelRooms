@@ -52,7 +52,8 @@ Key design ideas:
 * **Commands come from types.** Names and aliases match ignoring case. Duplicate names, clashing
   aliases (also when they differ only by case), parameters that cannot be bound and requests without a
   handler fail at startup.
-* **Failures are values.** Expected failures are a failed `Result` with an `Error(Code, Message)`.
+* **Failures are values.** Expected failures are a failed `Result` with an `Error`: a code, a message and
+  optional per-field details (`ErrorDetail(Field, Message)`). Errors and results compare by value.
   Faults simply throw: the dispatcher turns them into an `Unexpected` error, and the session goes on.
   Handlers need no `try/catch`.
 
@@ -184,6 +185,7 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 | Command and query dispatch | ✅ `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher`, one instance |
 | API docs | ✅ XML docs on every public member, generated with the build |
 | Package graph | ✅ projects named after their packages; `Commandeer.Architecture.Tests` checks that each assembly references only those below it (design 2.2) |
+| Errors | ✅ codes `Parse`, `Validation`, `NotFound`, `Conflict`, `Forbidden`, `Cancelled`, `Unexpected`; optional per-field details; errors, results and `SessionOutcome`s compare by value (a result's value with its own `Equals`) |
 | Pipeline behaviours, logging | ❌ not started |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
@@ -227,6 +229,13 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
   `Error.Unexpected` with that exception's message, like any other fault.
 * `ShowError` also receives failures on the way to the screen: the session throwing, or the shell's own
   `ShowResult`, `ShowHelp` or `ShowExit` throwing. The message is the exception's own (`ex.Message`).
+* `Error.Conflict`, `Error.Forbidden` and `Error.Cancelled` are built in, and every error factory takes
+  optional details: `Error.Validation("Dates are wrong.", new ErrorDetail("from", "must be before to"))`.
+  `Error.ToString()` lists each detail on its own line under `[Code] Message`. Nothing in the framework
+  fills in details yet (validation does from C4).
+* `Result` and `Result<T>` compare by value (they compared by reference), so two `SessionOutcome`s for
+  the same line and outcome are equal, as long as the handler's value compares by value itself (a record,
+  a string, a number); a list compares by reference.
 * To wrap every request (logging, auditing, saving), wait for pipeline behaviours (C2): the shell no longer
   sends, and `AddCommandeerCqrs` replaces an `IDispatcher` the app registered itself.
 

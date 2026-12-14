@@ -318,10 +318,12 @@ public interface IDispatcher
 
 All three are one instance with one pipeline, registered by `AddCommandeerCqrs`.
 
-`Error` codes: `Parse`, `Validation`, `NotFound`, `Unexpected` today; `Conflict`, `Forbidden` and
-`Cancelled` to come. An `Error` will also carry optional **details**, a list of `ErrorDetail(Field, Message)`,
-so a validation error lists each failing field and a form host can show each message next to its field.
-`Message` stays a readable summary; equality includes the details.
+`Error` codes: `Parse`, `Validation`, `NotFound`, `Conflict`, `Forbidden`, `Cancelled` and `Unexpected`. An
+`Error` also carries optional **details**, a list of `ErrorDetail(Field, Message)` (an empty field is the
+whole request), so a validation error lists each failing field and a form host can show each message next
+to its field. `Message` stays a readable summary; `ToString` gives `[Code] Message` and then one indented
+line per detail. Errors compare by value, details included in order, and so do `Result` and `Result<T>`
+(with their value, by its own `Equals`), which makes `SessionOutcome` records comparable too.
 
 **Errors versus exceptions.** Handlers return expected failures as a failed `Result` and let faults
 throw. `ExceptionBehavior` is the single place that turns an exception into `Error.Unexpected`, so
@@ -746,7 +748,7 @@ App and Console do not change.
 
 | Segment | Done |
 |---|---|
-| cqrs | contracts, `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher` (one instance), dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result`, only the caller's cancellation passes through |
+| cqrs | contracts, `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher` (one instance), dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` and `Error` compared by value, error codes `Parse` … `Cancelled` with per-field details, only the caller's cancellation passes through |
 | params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, "did you mean", constructor rejections as validation, `DateRange`, `RequiredArgument` |
 | app | `CommandeerApp`, `IConsoleShell`, session API with the console host on top, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session |
 | cross-cutting | tests for each segment; projects named after their packages (`Commandeer.Cqrs.Abstractions`, `Commandeer.Cqrs`, `Commandeer.Console`) and a test for the package graph |

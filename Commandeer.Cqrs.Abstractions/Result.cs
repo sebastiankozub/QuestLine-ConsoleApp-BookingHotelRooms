@@ -6,9 +6,10 @@ namespace Commandeer.Cqrs.Abstractions;
 /// <remarks>
 /// Expected failures travel as results instead of exceptions, from <see cref="IValidator{TRequest}"/> and
 /// <see cref="IRequestHandler{TRequest, TResponse}"/> back through <see cref="IDispatcher"/>. The only subclass
-/// is <see cref="Result{T}"/>, for operations that return a value.
+/// is <see cref="Result{T}"/>, for operations that return a value. Results compare by value: two successes are
+/// equal, two failures are equal when their errors are, and a <see cref="Result{T}"/> also compares its value.
 /// </remarks>
-public class Result
+public class Result : IEquatable<Result>
 {
     private readonly Error? _error;
 
@@ -55,6 +56,44 @@ public class Result
     /// <summary>Lets <c>return Error.Validation("...")</c> stand for <see cref="Failure(Abstractions.Error)"/>.</summary>
     /// <param name="error">Why the operation failed.</param>
     public static implicit operator Result(Error error) => Failure(error);
+
+    /// <summary>
+    /// Compares by value: both results have the same type, both succeeded or both failed with equal
+    /// <see cref="Abstractions.Error"/>s, and a <see cref="Result{T}"/> also has an equal value. A
+    /// <see cref="Result"/> never equals a <see cref="Result{T}"/>.
+    /// </summary>
+    /// <param name="other">The result to compare with.</param>
+    /// <returns><see langword="true"/> when both results are equal.</returns>
+    public bool Equals(Result? other) =>
+        other is not null && other.GetType() == GetType() && Equals(_error, other._error) && ValueEquals(other);
+
+    /// <summary>Compares with another object by value, as <see cref="Equals(Result)"/> does.</summary>
+    /// <param name="obj">The object to compare with.</param>
+    /// <returns><see langword="true"/> when <paramref name="obj"/> is an equal result.</returns>
+    public override bool Equals(object? obj) => Equals(obj as Result);
+
+    /// <summary>Combines type, error and value, so equal results have equal hash codes.</summary>
+    /// <returns>A hash code that agrees with <see cref="Equals(Result)"/>.</returns>
+    public override int GetHashCode() => HashCode.Combine(GetType(), _error, ValueHashCode());
+
+    /// <summary>True when both results are equal, as <see cref="Equals(Result)"/> decides; two nulls are equal.</summary>
+    /// <param name="left">The first result.</param>
+    /// <param name="right">The second result.</param>
+    public static bool operator ==(Result? left, Result? right) => left?.Equals(right) ?? right is null;
+
+    /// <summary>True when the results differ, as <see cref="Equals(Result)"/> decides.</summary>
+    /// <param name="left">The first result.</param>
+    /// <param name="right">The second result.</param>
+    public static bool operator !=(Result? left, Result? right) => !(left == right);
+
+    /// <summary>Compares the value carried by a subclass; a plain <see cref="Result"/> carries none.</summary>
+    /// <param name="other">A result of the same type as this one.</param>
+    /// <returns><see langword="true"/> when the values are equal.</returns>
+    private protected virtual bool ValueEquals(Result other) => true;
+
+    /// <summary>The hash code of the value carried by a subclass; zero for a plain <see cref="Result"/>.</summary>
+    /// <returns>A hash code that agrees with <see cref="ValueEquals"/>.</returns>
+    private protected virtual int ValueHashCode() => 0;
 }
 
 /// <summary>
@@ -114,4 +153,14 @@ public sealed class Result<T> : Result
     /// <summary>Lets a handler <c>return Error.NotFound("...");</c> for a failure.</summary>
     /// <param name="error">Why the operation failed.</param>
     public static implicit operator Result<T>(Error error) => Failure<T>(error);
+
+    /// <summary>Compares the values with <see cref="EqualityComparer{T}.Default"/>; a failure has none, so it compares equal here.</summary>
+    /// <param name="other">A <see cref="Result{T}"/>, as <see cref="Result.Equals(Result)"/> checked the type.</param>
+    /// <returns><see langword="true"/> when the values are equal.</returns>
+    private protected override bool ValueEquals(Result other) =>
+        EqualityComparer<T>.Default.Equals(_value, ((Result<T>)other)._value);
+
+    /// <summary>The value's hash code, or zero when there is none.</summary>
+    /// <returns>A hash code that agrees with <see cref="ValueEquals"/>.</returns>
+    private protected override int ValueHashCode() => _value is null ? 0 : EqualityComparer<T>.Default.GetHashCode(_value);
 }
