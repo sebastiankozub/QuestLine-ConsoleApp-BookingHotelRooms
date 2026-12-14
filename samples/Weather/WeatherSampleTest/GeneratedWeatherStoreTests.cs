@@ -40,4 +40,10 @@ public class GeneratedWeatherStoreTests
             });
         }
     }
+
+    [TestCase(0)]
+    [TestCase(-1)]
+    public void Forecast_LessThanOneDay_Throws(int days) =>
+        Assert.That(() => new GeneratedWeatherStore(Clock.At()).Forecast("Oslo", days),
+            Throws.InstanceOf<ArgumentOutOfRangeException>().With.Property("ParamName").EqualTo("days"));
 }

@@ -23,7 +23,7 @@ internal sealed class GeneratedWeatherStore(TimeProvider time) : IWeatherStore
     private readonly object _lock = new();
 
     /// <inheritdoc />
-    public IReadOnlyList<string> Cities { get; } = Climates.Select(c => c.Name).Order(StringComparer.Ordinal).ToList();
+    public IReadOnlyList<string> Cities { get; } = Climates.Select(c => c.Name).Order(StringComparer.Ordinal).ToList().AsReadOnly();
 
     /// <inheritdoc />
     public bool Knows(string city) => Find(city) is not null;
@@ -31,6 +31,7 @@ internal sealed class GeneratedWeatherStore(TimeProvider time) : IWeatherStore
     /// <inheritdoc />
     public WeatherForecast Forecast(string city, int days)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(days, 1);
         var climate = Find(city) ?? throw UnknownCity(city);
         var today = DateOnly.FromDateTime(time.GetLocalNow().DateTime);
         var hours = new List<HourlyWeather>(days * 24);

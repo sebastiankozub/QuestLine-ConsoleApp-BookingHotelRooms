@@ -212,7 +212,7 @@ public static class WeatherServices
     public static IServiceCollection AddWeatherSample(this IServiceCollection services)
     {
         services.TryAddSingleton(TimeProvider.System);            // a host or test may bring its own clock
-        services.AddSingleton<IWeatherStore, GeneratedWeatherStore>();
+        services.TryAddSingleton<IWeatherStore, GeneratedWeatherStore>();   // a host's own store wins
         return services;
     }
 }

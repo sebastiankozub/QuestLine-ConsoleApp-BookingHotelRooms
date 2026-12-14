@@ -11,14 +11,14 @@ public static class WeatherServices
 {
     /// <summary>
     /// Adds the generated, in-memory <see cref="IWeatherStore"/> as a singleton and the system
-    /// <see cref="TimeProvider"/>, unless the host registered its own clock.
+    /// <see cref="TimeProvider"/>, each unless the host registered its own first.
     /// </summary>
     /// <param name="services">The container to add to.</param>
     /// <returns><paramref name="services"/>, for chaining.</returns>
     public static IServiceCollection AddWeatherSample(this IServiceCollection services)
     {
         services.TryAddSingleton(TimeProvider.System);
-        services.AddSingleton<IWeatherStore, GeneratedWeatherStore>();
+        services.TryAddSingleton<IWeatherStore, GeneratedWeatherStore>();
         return services;
     }
 }

@@ -23,11 +23,13 @@ City names ignore case. An unknown city is a `NotFound` failure; `days` outside 
 cover outside 0–100 is a `Validation` failure.
 
 The data is made up with no network: each city and date has its own seed, so the same city and day always
-give the same hours, and tests and CI stay stable. Readings are kept in memory only.
+give the same hours, and tests and CI stay stable. Readings are kept in memory only. Every day has 24
+wall-clock hours, so on a daylight-saving changeover day the forecast shows an hour that is skipped or
+repeated locally.
 
 A host adds it in two lines:
 
 ```csharp
-services.AddWeatherSample();                              // the store, and TimeProvider.System unless you register a clock
+services.AddWeatherSample();                              // the store and TimeProvider.System, unless you registered your own
 services.AddCommandeer(typeof(ForecastQuery).Assembly);   // or app.Services.AddWeatherSample() with CommandeerApp
 ```

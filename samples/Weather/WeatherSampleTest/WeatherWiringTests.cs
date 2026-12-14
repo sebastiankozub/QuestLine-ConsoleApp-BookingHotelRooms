@@ -31,4 +31,23 @@ public class WeatherWiringTests
             Assert.That(added.Result.IsSuccess, Is.True, () => added.Result.Error.ToString());
         });
     }
+
+    [Test]
+    public void AddWeatherSample_KeepsTheHostsOwnStoreAndClock()
+    {
+        var store = new GeneratedWeatherStore(Clock.At());
+        var clock = Clock.At();
+
+        using var provider = new ServiceCollection()
+            .AddSingleton<IWeatherStore>(store)
+            .AddSingleton<TimeProvider>(clock)
+            .AddWeatherSample()
+            .BuildServiceProvider();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(provider.GetRequiredService<IWeatherStore>(), Is.SameAs(store));
+            Assert.That(provider.GetRequiredService<TimeProvider>(), Is.SameAs(clock));
+        });
+    }
 }

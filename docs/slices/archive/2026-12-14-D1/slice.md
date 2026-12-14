@@ -1,6 +1,6 @@
 # D1 Weather sample library
 
-Status: in progress
+Status: done (2026-12-14)
 Plan row: | D1 Weather sample library | `samples/Weather/WeatherSample` (net8.0 class library) and `WeatherSampleTest`. Queries `Forecast(city, days)` → `WeatherForecast(City, Hours)`, where each hour is `HourlyWeather(Time, TemperatureC, RainMm, CloudCoverPercent)`, and `Cities()`. Command `AddReading(city, time, temperatureC, rainMm, cloudCoverPercent)`. A validator keeps `days` within 1–14. Data comes from an in-memory `IWeatherStore` with a deterministic generator seeded per city, with no network, so tests and CI are stable. Shared by D2–D4 and W1–W3. | M | – | handler and validator tests; the same city and day always give the same forecast. |
 
 ## Goal
@@ -96,3 +96,16 @@ Decided with the user (2026-12-14):
 - **Seeded `Random`** is stable across runs and .NET versions for the same seed; the seed must come from a
   stable hash of the city name plus the date's day number.
 - The store is a singleton shared by web requests in W1, so writes and reads are guarded.
+
+Closed 2026-12-14:
+
+- Example 7's detail reads "must be between 1 and 14." (a detail prints as "field: message"), changed during
+  implementation and recorded in the row.
+- Review fixes: `AddWeatherSample` uses `TryAddSingleton` for the store too, so a host's own store wins (W1's
+  row says so); `Forecast` throws `ArgumentOutOfRangeException` for fewer than 1 day; `Cities` is read-only;
+  docs on the test clock. Tests for the first two. Daylight-saving days keep 24 wall-clock hours, noted in the
+  sample README.
+- No manual check: the slice has no UI. Build 0 warnings, all tests green, the smoke script unchanged.
+- The design doc's current state (section 8) lists framework segments only, so it does not change; no open
+  question was settled.
+

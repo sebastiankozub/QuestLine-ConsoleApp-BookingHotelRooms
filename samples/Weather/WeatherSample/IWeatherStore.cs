@@ -3,7 +3,7 @@ namespace WeatherSample;
 /// <summary>
 /// Where the weather handlers read and write: the known cities, their hourly weather and readings added with
 /// <see cref="AddReadingCommand"/>. <see cref="WeatherServices.AddWeatherSample"/> registers a generated,
-/// in-memory store; a host may register its own instead.
+/// in-memory store unless the host registered its own first.
 /// </summary>
 /// <remarks>One instance is shared by every request, so an implementation must be safe to call from many threads.</remarks>
 public interface IWeatherStore
@@ -23,6 +23,7 @@ public interface IWeatherStore
     /// <param name="city">A known city, in any case.</param>
     /// <param name="days">How many days, at least 1.</param>
     /// <returns>The forecast, named as <see cref="Cities"/> lists the city.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="days"/> is less than 1.</exception>
     /// <exception cref="ArgumentException"><paramref name="city"/> is not known; check with <see cref="Knows"/>.</exception>
     WeatherForecast Forecast(string city, int days);
 
