@@ -277,7 +277,7 @@ of the first four ends in a sample you can run:
 
 1. **Output as data (M1):** results reach any number of outputs as C# objects; JSON is the built-in
    default and apps inject their own formatters (done: outputs and formatters, H2a; JSON, H2b). The booking console
-   gets polished output, and the projects are renamed to the `Commandeer.*` packages.
+   has polished output (done, S4), and the projects carry the `Commandeer.*` package names (done, N1).
 2. **Inside other apps (M2):** the session hosted in another app; the weather WinForms sample draws a
    typed query result as a chart.
 3. **From another window (M3):** `app -p "line"` and scripts with exit codes, and `app -r "line"` to drive
@@ -286,4 +286,6 @@ of the first four ends in a sample you can run:
    the weather web sample with a chart page.
 5. Then the pipeline behaviours (M5), startup configuration in `Commandeer.App` (M6), richer command parameters
    (M7), NuGet packages and a template (M8), events with `-r --watch` (M9), and a polished booking console
-   (M10).
+   (M10). Optional: live views that redraw the console (`Watch`, `Tail`, an app's own view, A12).
+6. Outside the milestones: Hotel California, a second console sample in docker compose where a background
+   service keeps extending your stay (S4b), and its own live view (S4c).

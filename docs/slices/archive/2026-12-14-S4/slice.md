@@ -1,6 +1,6 @@
 # S4 Polished console output
 
-Status: in progress
+Status: done (2026-12-14)
 Plan row: | S4 Polished console output | `BookingTextFormatter` (from H2a) gets one consistent layout: the banner once at startup instead of before every prompt, one success and one failure layout, aligned columns for `Hotels`, `RoomTypes` and `Bookings`, help with usage and aliases. `Search` takes "tomorrow" from the local date, not `DateTime.UtcNow` (shortly after local midnight it starts on today, seen in N1). Fix the spelling in messages and type names (`succesfully`, `RoomAvaialabilityServiceResult`, `BookingAppIdentifierLenght`, `ConstrainedLenghtStringConverter`). | M | H2a | formatter tests per value shape; the smoke script's expected output is updated in the same commit. |
 
 ## Goal
@@ -12,8 +12,8 @@ and alias.
 
 ## Out of scope
 
-- Renaming the sample to Hotel California, `Book` with no way to cancel, the background service that extends
-  stays, and docker compose: **S4b**. S4 keeps today's project and folder names.
+- Hotel California, a second console sample next to this one (`Book` with no way to cancel, the background service
+  that extends stays, docker compose): **S4b**. The booking sample keeps its names.
 - `Book(...)` itself and the `B-0042` line of MVP 1.4: S4b (simple version), then S1 (store port and event).
 - Live views that redraw the console (`Watch`, `Tail`, the hotel's own `Lobby()` view): A12 and S4c (optional, M11).
 - Colours, history and Tab completion: S5. The prompt already came from `config.json`; S4 only changes its text.
@@ -114,8 +114,13 @@ After local midnight, `Search` starts on the local tomorrow.
 - Examples approved by the user on 2026-12-14. Branch: `feature/s4-hotel-california` (S4 and S4b, one commit each).
 
 - Decided with the user (2026-12-14): the Hotel California work is the separate slice S4b, after S4, on the same
-  branch. S4b: rename to `samples/HotelCalifornia` (`HotelCalifornia.*` projects), a simple `Book` with no cancel
+  branch. S4b (changed the same day: a new sample, not a rename; the booking sample stays):
+  `samples/HotelCalifornia` with `HotelCalifornia.Console` and its tests, a simple `Book` with no cancel
   or checkout, a background service that keeps extending stays, and docker compose. `Exit()` still works (no
   framework change), and stopping the compose project is the only way to stop the stays from growing.
+- Closed on 2026-12-14 at the user's request with the manual checks unconfirmed: `✓`/`✗` in Windows Terminal and the
+  old console host, the banner once with the launch profile, and `Search` after local midnight (covered by
+  `Search_StartsTomorrowInLocalTime` with a fixed time). The smoke script was run piped and matched.
+- Review (medium, 2026-12-14): five minor findings, none blocking, moved to the fixes track as F10.
 - The layout follows MVP 1.3 (`✓`/`✗`) instead of keeping the old wording. The Search periods text is kept
   as it is, because it is the original task's format.

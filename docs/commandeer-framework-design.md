@@ -35,7 +35,8 @@ An app that already uses another mediator may later reach the layers through an 
 planned until someone needs it.
 
 The three demo apps show one layer each, as they will look when the MVP is done:
-[commandeer-mvp-samples.md](commandeer-mvp-samples.md).
+[commandeer-mvp-samples.md](commandeer-mvp-samples.md). Two more samples are outside the MVP: Hello Commandeer,
+the smallest app to start from, and Hotel California, a playful test app for long-running hosts (plan 3.5).
 
 ### Direction
 

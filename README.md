@@ -40,6 +40,9 @@ Where it is going (see the [design](docs/commandeer-framework-design.md#directio
 | [Commandeer.Console](Commandeer.Console) | the app and params segments: app builder, session, console host, parser, binder |
 | `*Tests` | the framework's tests; `Commandeer.Architecture.Tests` checks the package graph |
 | [samples/BookingApp](samples/BookingApp) | a sample only: a hotel-booking console app built on Commandeer, with its own tests |
+| `samples/Weather` | planned (plan 3.5.2, 3.5.3): a shared weather library, a WinForms app that draws a typed query as a chart, and an ASP.NET app questioned with `-r` and `-p` |
+| `samples/HelloCommandeer` | planned (plan slice X2): the smallest app, one query, one command and one test, and the source of the `dotnet new` template |
+| `samples/HotelCalifornia` | planned (plan slice S4b), on hold: a second console sample, a creepy test app in docker compose where a background service keeps extending your stay |
 | [docs/user-guide](docs/user-guide) | **the user guide**: how to build an app on Commandeer today |
 | [docs](docs) | design, implementation plan, the cqrs status and the ASP.NET investigation |
 
