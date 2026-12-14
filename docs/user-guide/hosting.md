@@ -86,6 +86,8 @@ builder.Services.AddSingleton<IOutputSink>(new TextSink(Console.Out, new MyForma
   the `IOException` is logged as an error (category `Commandeer.Attach`) and the hosted service calls
   `StopApplication()`, so the host does not run on without its pipe. `RunOrProcessAsync` then throws that
   `IOException` once the host has stopped, as a console app fails at start; a host run with `RunAsync()` only stops.
+  Any other exception that keeps the pipe from listening (for example `UnauthorizedAccessException`) is handled the
+  same way.
 * **It stops with the host.** When the host stops, a client waiting for a reply sees the connection close without one
   (`-r` gives "The running app closed the connection." and 70). A line already running ends with its caller and is
   audited `Failed`, and a line still waiting for its turn is dropped and audited `Refused`. The host's stop waits for

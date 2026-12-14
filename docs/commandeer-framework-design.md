@@ -678,10 +678,10 @@ Commandeer's switches as a console app does: with `-p` it runs the lines in a se
 `ApplicationStarted` and stops it with the host (F18); its lines run on the pool in a session of their own as
 `RunMode.Embedded`. A pipe that cannot open is logged in `Commandeer.Attach` and stops the host, and
 `RunOrProcessAsync` then throws its `IOException`; a running line that outlives the shutdown timeout is logged as a
-warning and the stop returns (F19). A mapped type that is not a command throws in `RunOrProcessAsync` before either branch and in the
-hosted service's start. `RunMode` is not registered in a host's container. The options considered, the open points and the spike R0's
-answers to them (argument parsing, IIS and containers, shutdown, startup order) and the recommendation are in
-[commandeer-aspnet.md](commandeer-aspnet.md).
+warning and the stop returns (F19). A mapped type that is not a command throws in `RunOrProcessAsync` before either
+branch and in the hosted service's start. `RunMode` is not registered in a host's container. The options considered,
+the open points and the spike R0's answers to them (argument parsing, IIS and containers, shutdown, startup order) and
+the recommendation are in [commandeer-aspnet.md](commandeer-aspnet.md).
 
 ### 6.12 Session variables
 

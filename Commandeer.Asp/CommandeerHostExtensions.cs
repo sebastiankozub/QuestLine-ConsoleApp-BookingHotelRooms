@@ -96,7 +96,8 @@ public static class CommandeerHostExtensions
     /// </exception>
     /// <exception cref="IOException">
     /// Without <c>-p</c>: the attach pipe could not listen once the host had started (it exists already, or on Linux its
-    /// socket path is too long), so the host stopped; thrown once it has stopped.
+    /// socket path is too long), so the host stopped; thrown once it has stopped. Any other exception that kept the pipe
+    /// from listening (for example an <see cref="UnauthorizedAccessException"/>) is rethrown the same way.
     /// </exception>
     public static Task<int> RunOrProcessAsync(this IHost host, string[] args) =>
         RunOrProcessAsync(host, args, System.Console.Out, System.Console.Error);

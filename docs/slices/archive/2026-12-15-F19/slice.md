@@ -1,6 +1,6 @@
 # F19 Host review leftovers
 
-Status: in progress
+Status: done
 Plan row: | F19 Host review leftovers | Findings from the R4 review (2026-12-15), in Asp. `AttachHostedService.Listen` runs `setup.StartAsync(hosted)` inside an `ApplicationStarted` callback, and .NET 8's `ApplicationLifetime.NotifyStarted` catches callback exceptions and only logs "An error occurred starting the application": an `IOException` from `AttachEndpoint.Listen` (for example F11's too-long Linux socket path) is swallowed and the host runs on without a pipe, where a console app fails at start; check the socket path in `StartAsync` (which can fail the start) or stop the application on that error, and say which in hosting.md. `StopAsync` awaits `session.DisposeAsync().AsTask().WaitAsync(cancellationToken)`, which throws `OperationCanceledException` when a remote line outlives `ShutdownTimeout`; `Host.StopAsync` rethrows it in an `AggregateException`, so `host.RunAsync()` and `RunOrProcessAsync` throw on shutdown instead of returning 0, while hosting.md says only that the stop waits "up to its shutdown timeout": catch and log the timeout, or document the throw; no test covers it. A `-p` run in a host without `AddAttach()` has no `ICaller` (`Caller.Register` runs only in `AddAttach`, while the console's `RunOrProcessAsync` always registers it), so a handler taking `ICaller` fails to resolve under `-p` although D32 gives `-p` lines the process's own user: register `ICaller` on the host path of `AddCommandeer`, or document that `ICaller` needs `AddAttach()`. With `Commandeer:Attach:Enabled=false`, `Listen` still creates a session over the container's sinks, which get an exit outcome on stop although no pipe ran: create the session only when the pipe listens. Nits: `HostMappingTests.Mapping_a_non_command_fails_before_running` has a needless `await Task.Delay(100)`; the members of the internal helpers in `Commandeer.Asp.Tests/HostTestKit.cs` have no `///` docs (as `AttachTestKit.cs`). | S | R4 | tests: a pipe that cannot listen fails the host's start or stops it, as hosting.md says; a remote line outliving `ShutdownTimeout` gives the documented result; a `-p` handler taking `ICaller` without `AddAttach()` resolves (or the docs say it needs `AddAttach()`); a switched-off pipe gives the container's sinks no exit outcome; each nit fixed or dropped with a reason. |
 
 ## Goal
@@ -70,7 +70,7 @@ handler needs `ICaller` (the hosts there all call `AddAttach()` except row 7's).
    does (row 1); docs of `RunOrProcessAsync` name the `IOException`.
 4. `Commandeer.Asp/AttachServiceCollectionExtensions.cs`: docs of `AddAttach` say that it registers `ICaller` for
    `-p` too, and that a host without it has none.
-5. Tests: `Commandeer.Asp.Tests/HostedAttachTests.cs` (rows 1-6), `HostProcessTests.cs` and `HostTestApp.cs`
+5. Tests: `Commandeer.Asp.Tests/HostedAttachTests.cs` (rows 1-5), `HostProcessTests.cs` and `HostTestApp.cs`
    (row 7, `WhoAmI()`), `HostMappingTests.cs` (row 8), `HostTestKit.cs` (row 9).
 6. Docs: `docs/user-guide/hosting.md`, `docs/commandeer-aspnet.md` point 6, design doc (app row of 2.x and D35 if it
    names the stop).
@@ -127,4 +127,23 @@ Nothing is deleted.
   session's, since `AttachServer.DisposeAsync` waits up to `StopWait` (5 s) for a running line and the timeout would
   otherwise only start counting after it. The hosted service is registered once as a singleton and as the
   `IHostedService`, so `RunOrProcessAsync` can read its `ListenFailure` before `RunAsync` disposes the services.
-- Open manual check (overnight): `nightctl gate -Linux` for row 1's Linux path ("exists already and is in use").
+- Manual check done (overnight, 2026-12-15): `nightctl gate -Linux` green, 0 warnings, style clean, so row 1's Linux
+  path ("exists already and is in use") passes in WSL's Ubuntu. Smoke script not rerun: the booking sample is not
+  touched (Manual check).
+
+- Closed overnight (2026-12-15): `dotnet build` 0 warnings; `dotnet test` green (Cqrs.Abstractions 25, Console 151,
+  Cmd 244, Asp 29, Architecture 21, BookingApp 4, ConsoleBookingApp 87 with `SmokeScriptTests`, WeatherSample 29,
+  WeatherDesktop 20).
+- Review: `Listen` catches any exception from `setup.StartAsync` (for example `UnauthorizedAccessException`), not only
+  `IOException`, keeps it as `ListenFailure` and `RunOrProcessAsync` rethrows it. Kept as is; the `RunOrProcessAsync`
+  docs and hosting.md now say any other exception that kept the pipe from listening is handled the same way.
+- Review: after the shutdown timeout, `StopPipeAsync` goes on in the background and nothing observes it, so an
+  exception from the server's or the session's dispose at that point is lost, and the dispose may run after the host
+  has disposed its root services. This follows F18 (the line runs on) and Out of scope; worth a look if a later slice
+  needs the stop to be observed.
+- Review: row 5's test passed before the change (D25: disposing a session gives no exit outcome), so it cannot tell
+  whether `Listen` created a session; the `if (!setup.IsOn) return;` guard is checked only by reading the code.
+- Review: row 1's test proves the host stopped only indirectly (`RunOrProcessAsync` returns and throws within the
+  patience); row 2 checks `ApplicationStopping` explicitly.
+- Review nits, fixed at close: Approach step 5 now reads rows 1-5; the design doc's 6.11 paragraph rewrapped;
+  `SecretCommandHandler` in `Commandeer.Asp.Tests/HostTestApp.cs` (undocumented before F19) got its `///` docs.

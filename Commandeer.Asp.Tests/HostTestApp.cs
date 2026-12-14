@@ -127,8 +127,13 @@ internal sealed class WhoAmIQueryHandler(ICaller caller) : IQueryHandler<WhoAmIQ
         Task.FromResult(Result.Success(new WhoAmIAnswer(caller.Principal.Identity?.Name, caller.IsRemote)));
 }
 
+/// <summary>Handles the <see cref="SecretCommand"/> that no test maps, so a remote line naming it is refused.</summary>
 internal sealed class SecretCommandHandler : ICommandHandler<SecretCommand>
 {
+    /// <summary>Succeeds at once.</summary>
+    /// <param name="request">Not used.</param>
+    /// <param name="cancellationToken">Not used.</param>
+    /// <returns>Success.</returns>
     public Task<Result<Unit>> HandleAsync(SecretCommand request, CancellationToken cancellationToken) =>
         Task.FromResult(Result.Success(Unit.Value));
 }
