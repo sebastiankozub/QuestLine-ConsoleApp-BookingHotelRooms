@@ -262,7 +262,8 @@ The app is not built a second time. In a `Main` that returns an `int`, return `E
 
 ## 3. Current status (December 2026)
 
-Builds on .NET 8 and all tests pass. The sample app works end to end.
+Builds on .NET 8 and all tests pass. The sample app works end to end: its smoke script runs as a `-p` script
+in a test (S6), and a second terminal drives the running booking console with `-r`.
 
 | Area | State |
 |---|---|
@@ -417,7 +418,8 @@ of the first four ends in a sample you can run:
    draws a typed query result as a chart, D2).
 3. **From another window (M3):** `app -p "line"` and scripts with exit codes (done, A3), `--output json` (done,
    A9), the attach pipe in the running app (done, R1), and `app -r "line"` (done, R2) and the `app -r` prompt (done, R3)
-   to drive it from a second terminal.
+   to drive it from a second terminal; the booking console's smoke script as a `-p` script in CI and the console
+   driven from another window (done, S6).
 4. **ASP.NET (M4):** the `Commandeer.Asp` package added to an existing DI stack, questioned with `-r` and `-p`;
    the weather web sample with a chart page.
 5. Then the pipeline behaviours (M5), startup configuration in `Commandeer.App` (M6), richer command parameters

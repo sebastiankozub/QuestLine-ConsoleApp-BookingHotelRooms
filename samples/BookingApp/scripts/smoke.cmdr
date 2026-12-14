@@ -1,0 +1,14 @@
+# The booking sample's smoke script (plan section 8). From samples/BookingApp/ConsoleBookingApp:
+#   dotnet run --no-launch-profile -- --hotels hotels.json --bookings bookings.json -p --script ../scripts/smoke.cmdr --continue
+# with DOTNET_ENVIRONMENT=dev. Exit code 2: the parse error of Availability(H1, 2027, SGL) is the first failure.
+# ConsoleBookingAppTest compares its output with smoke.expected.txt.
+Help()
+Search(H1, 30, SGL)
+Availability(H1, 20270115, SGL)
+Availa(H1, 20240901-20240903, DBL)
+Availability(H1, 2027, SGL)
+Search(ZZ, 5, SGL)
+NoSuchCommand()
+Serch(H1, 30, SGL)
+Hotels()
+Exit()

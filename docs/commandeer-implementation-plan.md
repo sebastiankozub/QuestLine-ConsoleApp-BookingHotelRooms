@@ -71,6 +71,7 @@ say *when*, each ending in something a user can do that they could not do before
 | attach (R2) | the `-r` client in Cmd: `if (await CommandeerAttach.TryRunClientAsync(args)) return;` first in `Main` (`return Environment.ExitCode;` in an `int` `Main`), with an optional `Action<AttachOptions>` for the app name; `app -r "line"` (repeatable, `--running` the long form) and `app -r --script <file> [--continue]` run in order on one connection to the running instance, with nothing built (no services, no `OnStart`, no required arguments); each reply is printed on stdout as it came, the exit code read from it as for `-p` (`ExitCodes.FromReply`: 0, 1, 2, 70), a line named `Exit` ends the run; the instance is found by app name (Windows: pipes listed in `\\.\pipe\` and probed, so another user's pipe is not counted; Linux: socket files that accept a connection), `--pid` chooses among several; none listening, several without `--pid`, a `--pid` not listening and a connection closed before a reply each have their message (70, 64, 70, 70); misused switches give 64 left to right (`--output json` accepted), and `--pid` without `-r` is 64 in `RunOrProcessAsync`; a WinExe app attaches to the parent console. User guide section in `attach.md` |
 | attach (R3) | the `-r` prompt in Cmd: `app -r` alone (a bare `-r` that is the only one; `--pid` and `--output json` accepted) picks the instance as lines do and writes `<app>[<pid>]> ` on stdout; each typed line goes to the running instance and its JSON reply is printed; blank lines are not sent; a failed line does not end the prompt; `Exit()` (or `exit` in any case, sent as `Exit()`) and the end of input end this client with 0 while the app keeps running; when the app closed an idle connection the next line reconnects to the same pid without a message, and when that fails, or the connection closes after a line was sent, "The running app closed the connection." and 70; a bare `-r` next to other `-r` items and `--continue` with the prompt give 64. Internally `AttachConnection` splits `WriteAsync` from `ReadReplyAsync`, `AttachClient.OpenAsync` picks the instance for both modes, the new `AttachPrompt` runs the loop, and a WinExe client reads its lines from the parent console (`CONIN$`) when it has no stdin. Rows 11 (a WinExe client with `\| Out-Host`, D4) and 12 (two terminals, S6) stay open as manual checks. User guide section in `attach.md` |
 | attach (R8) | caller identity and audit in Cmd: each remote caller is read from the pipe (Windows: the client's `WindowsIdentity` as a `WindowsPrincipal`, read after the first bytes; Linux: `SO_PEERCRED` uid with user and group names from libc as `Name`, `NameIdentifier` and `Role` claims); an anonymous caller gets `Forbidden` "The caller could not be identified." before its line is parsed. `MapAttach<T>()`, `MapAttachQueries()` and `MapAttachAll()` return the public sealed `AttachRequestBuilder` with `Require(Func<ClaimsPrincipal, bool>)` (every check that applies must pass, a throwing check refuses); `AttachChecks.SameUser`; handlers take `ICaller { Principal, IsRemote }` (local lines: the process's own user). `Help()` and "did you mean" offer only what the caller may run. `AttachOptions.OperatorsGroup` (pipe ACL read/write without `CreateNewInstance`; Linux folder 0750, socket 0660, group by `chown`; unknown group fails at startup), `MaxLineLength` (64 KiB), `LineTimeout` (10 s from a line's first byte until it starts running) and `IdleTimeout` (10 min), never widened by configuration. Oversized lines, timeouts and a `token` field close the connection. Every attempt is a `Commandeer.Attach` event with `Caller` and the outcomes `Succeeded`, `Failed`, `Unmapped`, `Anonymous`, `Refused`, `TooLong`, `TimedOut`, also for lines ended by a closing session. The accept loop backs off and stops after 10 failures in a row. The `-r` client sends nothing to a pipe whose server process is not the pid or whose owner is not the user (70); the Windows pipe is created with the user as owner. The booking console turns attach on with `MapAttachAll().Require(AttachChecks.SameUser)`. User guide page `security.md`. Open manual checks (two terminals, `Get-Acl`, the Linux-only tests) and the review findings are in F14 and the archived slice's Notes |
+| sample (S6) | the booking sample's smoke check is one command and a test: `samples/BookingApp/scripts/smoke.cmdr` holds the ten lines of section 8 under a `#` header, and `SmokeScriptTests` runs it in process with `-p --script` and a fixed clock and compares stdout with `scripts/smoke.expected.txt` (exit 2 with `--continue`; without it the output stops after the `Availability(H1, 2027, SGL)` parse error); the booking `Main` starts with `if (await CommandeerAttach.TryRunClientAsync(args)) return Environment.ExitCode;`, so `ConsoleBookingApp -r "line"` and `-r` drive a running booking console without `--hotels`/`--bookings` or a config file; an internal `ConsoleBookingAppEntry.CreateApp(args, environment, output)` seam builds the app as `Main` does; `TwoProcessTests` start the built console as real processes on both CI jobs (a misused `-r` gives 64 before anything is built, a second process drives the open prompt with `-r --pid` and gets 0 and 1, the console keeps running, `-p --script --output json` gives nine JSON lines and 2); the sample README has "From a script" and "From another window". The two-terminal checks (the `-r` prompt, `--pid` with two instances, 70 after the app closed) are still open by hand |
 
 Plus the review fixes F1, F3–F8 and F11 (3.0).
 
@@ -83,7 +84,7 @@ Plus the review fixes F1, F3–F8 and F11 (3.0).
 **Goal:** close gaps in what already exists before building on it. Each slice is small and independent.
 
 **Closed on 2026-12-13.** F1 and F3–F7 are done. F2 (configuration in DI) moved to the params track as
-P8, next to the other startup-argument work. F8 was added on 2026-12-14 from the H2a and H2b reviews (the H2b findings were planned as F9 and merged into F8 the same day); F8 closed on 2026-12-14. F11 was added on 2026-12-14 from the R1 review and closed the same day. F12 was added on 2026-12-14 from the R2 review. F13 was added on 2026-12-14 from the R3 review. F14 was added on 2026-12-14 from the R8 review.
+P8, next to the other startup-argument work. F8 was added on 2026-12-14 from the H2a and H2b reviews (the H2b findings were planned as F9 and merged into F8 the same day); F8 closed on 2026-12-14. F11 was added on 2026-12-14 from the R1 review and closed the same day. F12 was added on 2026-12-14 from the R2 review. F13 was added on 2026-12-14 from the R3 review. F14 was added on 2026-12-14 from the R8 review. F15 was added on 2026-12-14 from the S6 review.
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
@@ -99,6 +100,7 @@ P8, next to the other startup-argument work. F8 was added on 2026-12-14 from the
 | F12 Client review leftovers | Minor findings from the R2 review (2026-12-14), in Cmd's runners. `ProcessItem.Lines` reads a script file lazily, after the arguments checked that it exists: a file deleted or unreadable in between throws `FileNotFoundException` or `IOException` out of `TryRunClientAsync` (and the same race in `-p`) instead of giving an exit code; read it up front or map the failure to 64 (or 70). `-r ""` is sent and the server refuses the empty line (2), as the user guide now says, but no test pins it. | S | R2 | tests: a script file removed after the check gives a code and a message, for `-p` and `-r`; `-r ""` gives 2. |
 | F13 Prompt review leftovers | Minor findings from the R3 review (2026-12-14), in Cmd's client. An exit line typed after the app closed an idle connection goes through the reconnect like any other line: with the app gone it prints "The running app closed the connection." and exits 70 although the user only asked to leave, and with the app there it opens a new connection just to send `Exit()`; end at once with 0 when the line is an exit and the connection closed while idle. `ParentConsole` now attaches to the parent console when only stdin is missing, so `-r "line"` and `-r --script` in a WinExe app with stdout and stderr redirected call `AttachConsole` and open an unused `CONIN$` reader (never disposed) where R2 attached nothing; attach for input only for the prompt (`ClientArguments.IsPrompt`). `Link.ClosedWhileIdle` sees an idle close only once the pending read completed with null; a close still in flight is caught by the failed write, which pipes and Unix sockets give at once, but say so in a comment. `ClientArguments` checks the bare `-r` and `--continue` misuses after the loop, so `-r -r A() --output xml` names `--output` before the bare `-r`. `attach.md`: a WinExe client started from cmd.exe (which does not wait for a GUI app) and cmd would both read `CONIN$`; say so. `AttachClientTests.Client_name_defaults_to_the_entry_assembly` failed once (70, no reply) when the whole solution's tests ran in parallel and passed on reruns: find the cause (default name `testhost`, the 200 ms probe or the 5 s connect under load). Nits: the private `Link` class in `AttachPrompt.cs` has `//` comments instead of `///` docs; doc-comment lines far past ~120 columns in `AttachPrompt.cs`, `ClientArguments.cs` and `CommandeerAttach.TryRunClientAsync` need rewrapping. | S | R3 | tests: an exit line after an idle close with the app gone exits 0 without a message; `-r "line"` in a WinExe with redirected output reads no console input; the misuse order is left to right; the flaky test explained and fixed; each nit fixed or dropped with a reason. |
 | F14 Security review leftovers | Findings from the R8 review (2026-12-14), in Cmd's attach server and endpoint. `AttachOptions.MaxLineLength` has no upper bound: `AttachLineReader` allocates `maxLength + 1` bytes per connection up front, so `int.MaxValue` overflows to an `OverflowException` that `ServeAsync` does not catch (every connection dies with no audit event) and a large value pre-allocates that much per connection: bound it in `AttachSetup.Check` (or grow the buffer). In an embedded session the line timeout stops at `turn.TryStart()`, but `CommandSession.ExecuteAsync` then waits on its own gate, so a remote line behind a line already running in the app (no host, or a form whose async handler gave the UI thread back) waits without limit: bound that wait too, or narrow the docs. `Require` checks are evaluated once per connection (`AttachMap.For` when the client is read) and cached for its life, while the docs say a check runs before each line; a `MapAttachAll().Require(...)` check also runs once per covered request type at connect: evaluate per line, or say so in the docs. The `WindowsIdentity` behind each remote `WindowsPrincipal` (`AttachCaller.ReadWindows`) is never disposed. With `OperatorsGroup`, the Linux socket folder is shared by all of the user's apps, and a later app started without the option resets it to 0700, locking operators out of the first app's socket. `AttachLineReader` times a pipelined request's leftover bytes from when the reader resumed, not from its first byte (lenient). `Caller.Current` is an `AsyncLocal`, so a task or timer a handler starts during a remote line keeps seeing the remote caller: one sentence in `ICaller`'s docs. Docs: say that only Windows and Linux are targets (on macOS every caller is anonymous and `-r` refuses every socket). Tests: `Operators_group_is_admitted_on_Linux` uses the user's primary group, so `chown` is barely exercised; row 16 on Linux is covered only through the `IsTrusted` seam, not through the `-r` message and exit 70. Nits: members of the private `PipeListener`, `SocketListener` and `Turn` classes have no `///` docs. | S | R8 | tests: a huge `MaxLineLength` fails at startup; an embedded remote line behind a running line times out; a check sees each line (or the docs say per connection); each other item fixed or dropped with a reason. |
+| F15 Scripts review leftovers | Minor findings from the S6 review (2026-12-14), mostly in the booking sample and its tests. The JSON reply for `Search` shows each period as `{}`, because `RoomAvailabilityServiceResult` is a struct with public fields, which the JSON standard does not write: give the sample's result properties (or decide that the JSON standard writes public fields, a framework change for H2b's formatter). The prompt does not skip `#` lines as `-p --script` does, so piping `smoke.cmdr` into the booking console gives one `✗ Invalid command format` per comment line: decide whether the console host skips `#` lines too (D27 skips them only in scripts) or the README keeps the `Where-Object` filter. `SmokeScriptTests.SetUp` calls `Directory.SetCurrentDirectory` for the whole test process and never restores it: restore it in TearDown, or give `ConsoleBookingAppEntry.CreateApp` a base path. `TwoProcessTests.Second_process_drives_the_running_console` takes `HotelCalifornia` anywhere in the console's stdout as the hotels table: wait for the table's header line. Nit, pre-existing: `ConsoleBookingAppEntry` is a non-sealed `internal class` with only static members: make it `static`. | S | S6 | tests: a `Search` reply over `-r` shows its periods; the prompt's handling of `#` lines pinned by a test either way; the smoke tests leave the working folder as they found it; each other item fixed or dropped with a reason. |
 
 Two review findings are covered by existing slices: lost exception details go into C3 and C5, and
 cancellation is A2. Arguments containing `,` or `)` are P3; skipping an optional middle argument is P4.
@@ -357,7 +359,7 @@ are collected in M11 and can be picked up at any time once their dependencies ar
 | M7 | Comfortable commands | type quoted, named and rest arguments, read per-command help, be asked for what is missing | P3, P4, P7, A1, A10, A11, P5, P6 | `Help(Name)` shows described parameters; a command with missing arguments prompts for them; a script books a room into `$b` and cancels it with `Cancel($b)` |
 | M8 | A new app in minutes | start from `dotnet new`, test a command in five lines, read results as plain text without a formatter, install from NuGet | X1, A7, X2, X3, N5, N6, A8, X6, R6 | a fresh template app with one query and one test builds and passes in CI; each of the four packages installs from nuget.org into a fresh project |
 | M9 | Full CQRS sample | see, in the booking sample, a write side with events and a read model kept current by them | C6, S1, S2, R7, S3 | book a room, then `Availability` shows one less, from the read model, and a terminal running `-r --watch` shows the `RoomBooked` event; [MVP samples 1.2 and 1.6](commandeer-mvp-samples.md#12-a-command-with-an-event) work as written |
-| M10 | Polished booking console | use the booking console as a showcase: Ctrl+C, colours, history and completion, and a walkthrough | F10, A4, A6, S5, S7 | the walkthrough's steps run as written, and every row of the [MVP table](commandeer-mvp-samples.md#5-what-the-mvp-must-provide) is done |
+| M10 | Polished booking console | use the booking console as a showcase: Ctrl+C, colours, history and completion, and a walkthrough | F10, F15, A4, A6, S5, S7 | the walkthrough's steps run as written, and every row of the [MVP table](commandeer-mvp-samples.md#5-what-the-mvp-must-provide) is done |
 | M11 | Optional polish | – | C7, X5, X7, H5, R10, A12, S4c | per slice |
 
 Why this order: the four directions come first. M1 fixes the public shape of output (objects, JSON,
@@ -443,7 +445,7 @@ M3 From another window
 - [x] R3 Interactive attach
 - [x] R8 Caller identity and audit
 - [ ] F14 Security review leftovers
-- [ ] S6 Scripts and a second window
+- [x] S6 Scripts and a second window
 - [ ] D4 Driven from a terminal
 
 M4 ASP.NET
@@ -507,6 +509,7 @@ M9 Full CQRS sample
 M10 Polished booking console
 
 - [ ] F10 Booking console review leftovers
+- [ ] F15 Scripts review leftovers
 - [ ] A4 Coloured console output
 - [ ] A6 Line editing
 - [ ] S5 Console comfort
@@ -524,8 +527,11 @@ M11 Optional polish
 
 ## 8. Smoke script for the sample app
 
-Run after every slice. Expected output is unchanged unless the slice says otherwise. From S6 on, the
-commands below are `samples/BookingApp/scripts/smoke.cmdr` and a test runs them with `-p --script --continue` (design D27, D33).
+Run after every slice. Expected output is unchanged unless the slice says otherwise. Since S6 the commands are
+`samples/BookingApp/scripts/smoke.cmdr` and their expected output, with a fixed clock, is
+`samples/BookingApp/scripts/smoke.expected.txt`; `SmokeScriptTests` in `ConsoleBookingAppTest` runs the script with
+`-p --script --continue` and compares the two (design D27, D33), so `dotnet test` checks it in CI. A slice that
+changes the booking output updates `smoke.expected.txt` in the same change.
 
 ```powershell
 cd E:\repos\Guestline
@@ -533,23 +539,14 @@ dotnet build
 dotnet test
 ```
 
+By hand, from the sample (the `Search` line shows today's dates; exit code 2, the parse error of
+`Availability(H1, 2027, SGL)` being the first failure):
+
 ```powershell
 cd E:\repos\Guestline\samples\BookingApp\ConsoleBookingApp
-dotnet run --launch-profile ConsoleBookingApp-With-Args
+$env:DOTNET_ENVIRONMENT = "dev"
+dotnet run --no-launch-profile -- --hotels hotels.json --bookings bookings.json -p --script ../scripts/smoke.cmdr --continue; $LASTEXITCODE
 ```
 
-Commands to type:
-
-```
-                                             (banner once, then the prompt booking> )
-Help()                                       -> ✓, then a table of usage and alias (Availa next to Availability)
-Search(H1, 30, SGL)                          -> ✓, then (<local tomorrow> - <+29 days>,2),
-Availability(H1, 20270115, SGL)              -> ✓, then 20270115  2
-Availa(H1, 20240901-20240903, DBL)           -> ✓, then three lines, 3 free each
-Availability(H1, 2027, SGL)                  -> ✗ [Parse] not a valid date or date range, with usage
-Search(ZZ, 5, SGL)                           -> ✗ [NotFound] Hotel with given id ZZ not found
-NoSuchCommand()                              -> ✗ Command 'NoSuchCommand' not found. Try Help().
-Serch(H1, 30, SGL)                           -> ✗ not found, Did you mean Search? with its usage
-Hotels()                                     -> ✓, then an aligned table with a header
-Exit()                                       -> nothing; the app closes
-```
+At the prompt (`dotnet run --launch-profile ConsoleBookingApp-With-Args`) the same lines show the banner once, then
+the same outcomes after each `booking> `.

@@ -8,10 +8,23 @@ using Commandeer.Console;
 
 namespace ConsoleBookingApp;
 
+/// <summary>
+/// The booking console's entry point: the <c>-r</c> client line first, then the app built by <see cref="CreateApp"/>
+/// and run with <see cref="CommandeerAppExtensions.RunOrProcessAsync(CommandeerApp, System.Reflection.Assembly[])"/>.
+/// </summary>
 internal class ConsoleBookingAppEntry
 {
+    /// <summary>
+    /// Runs the booking console: with <c>-r</c> as the client of a running instance (<see cref="CommandeerAttach"/>),
+    /// before anything is built or read; otherwise the prompt, or the lines of a <c>-p</c> run.
+    /// </summary>
+    /// <param name="args">The command-line arguments.</param>
+    /// <returns>The exit code (design D27).</returns>
     public static async Task<int> Main(string[] args)
     {
+        // a second window drives the running instance; nothing of this app is built (D26)
+        if (await CommandeerAttach.TryRunClientAsync(args)) return Environment.ExitCode;
+
         try
         {
             return await RunAsync(args);
@@ -23,21 +36,46 @@ internal class ConsoleBookingAppEntry
         }
     }
 
-    // the prompt, or the lines of a -p run; returns the exit code
+    /// <summary>
+    /// The prompt, or the lines of a <c>-p</c> run: builds the app with <see cref="CreateApp"/> for the environment in
+    /// <c>DOTNET_ENVIRONMENT</c> and runs it.
+    /// </summary>
+    /// <param name="args">The command-line arguments.</param>
+    /// <returns>The exit code.</returns>
     private static async Task<int> RunAsync(string[] args)
     {
+        // the formatter writes check marks and crosses, which the default Windows code page shows as "?"
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+        var app = CreateApp(args, Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT"));
+
+        return await app.RunOrProcessAsync(typeof(ConsoleBookingAppEntry).Assembly);
+    }
+
+    /// <summary>
+    /// Configures the booking app as <see cref="Main"/> runs it: arguments, config files, services, the booking text
+    /// (<see cref="BookingConsole"/>) and attach. Tests call it to run the app in process.
+    /// </summary>
+    /// <param name="args">The command-line arguments.</param>
+    /// <param name="environment">The environment name for <c>config.{environment}.json</c>.</param>
+    /// <param name="output">Where the prompt, banner and booking text go; the console when null.</param>
+    /// <returns>The configured app, not yet run.</returns>
+    /// <exception cref="InvalidOperationException">A required argument or setting is missing.</exception>
+    internal static CommandeerApp CreateApp(string[] args, string? environment, TextWriter? output = null)
+    {
         var app = CommandeerApp.CreateBuilder(args);
+        if (output is not null)
+            app.Console.Output = output;
 
         // STARTUP ARGUMENTS
         var hotelsFilename = app.RequiredArgument("hotels");
         var bookingsFilename = app.RequiredArgument("bookings");
 
         // JSON CONFIG FILES
-        var appEnvironment = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
         app.Configuration
             .SetBasePath(Directory.GetCurrentDirectory())
             .AddJsonFile("config.json", optional: false)
-            .AddJsonFile($"config.{appEnvironment}.json", optional: false);
+            .AddJsonFile($"config.{environment}.json", optional: false);
 
         app.Services.AddSingleton<IConfigurationRoot>(app.Configuration);
 
@@ -56,8 +94,6 @@ internal class ConsoleBookingAppEntry
         app.Services.AddSingleton(TimeProvider.System);
 
         // USER INTERFACE
-        // the formatter writes check marks and crosses, which the default Windows code page shows as "?"
-        Console.OutputEncoding = System.Text.Encoding.UTF8;
         var userInterface = app.Configuration.GetSection(UserInterfaceOptions.SectionName).Get<UserInterfaceOptions>()
             ?? new UserInterfaceOptions();
         BookingConsole.Configure(app, userInterface);
@@ -69,6 +105,6 @@ internal class ConsoleBookingAppEntry
         // loading finishes before the first prompt
         app.OnStart(services => services.GetRequiredService<IDataContext>().Initialization);
 
-        return await app.RunOrProcessAsync(typeof(ConsoleBookingAppEntry).Assembly);
+        return app;
     }
 }

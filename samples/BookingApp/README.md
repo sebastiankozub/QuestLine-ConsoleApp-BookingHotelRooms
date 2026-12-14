@@ -31,6 +31,42 @@ booking> Search(ZZ, 5, SGL)
 ✗ [NotFound] Hotel with given id ZZ not found
 ```
 
+## From a script
+
+`scripts/smoke.cmdr` holds the sample's smoke check (plan section 8): one line per command, `#` lines are
+comments. Run it with `-p --script`; no banner and no prompt, each line's outcome in the booking text:
+
+```powershell
+cd samples\BookingApp\ConsoleBookingApp
+$env:DOTNET_ENVIRONMENT = "dev"
+dotnet run --no-launch-profile -- --hotels hotels.json --bookings bookings.json -p --script ../scripts/smoke.cmdr --continue
+$LASTEXITCODE   # 2
+```
+
+Without `--continue` the run stops at the first failure. The exit code is the first failure's: 0 when every line
+succeeds, 1 for a failed result, 2 for a parse error (here `Availability(H1, 2027, SGL)`), 70 for an unexpected
+one, 64 for misused switches. Add `--output json` for one JSON line per line instead of the booking text.
+`SmokeScriptTests` runs the same script with a fixed clock and compares its output with
+`scripts/smoke.expected.txt`, so the check runs with `dotnet test` in CI.
+
+## From another window
+
+While the console runs with its prompt open, a second terminal can drive it. Run it from the same folder with
+`--no-build` (the running console holds its build output); it needs no `--hotels`, `--bookings` or
+`DOTNET_ENVIRONMENT`, as nothing of the app is built:
+
+```powershell
+cd samples\BookingApp\ConsoleBookingApp
+dotnet run --no-build --no-launch-profile -- -r "Hotels()"
+dotnet run --no-build --no-launch-profile -- -r
+```
+
+`-r "line"` (repeated, or `-r --script file`) runs each line in the running console, prints its JSON reply and exits
+with the same codes as `-p`; the running console shows the outcome in its own text. `-r` alone opens a prompt
+`ConsoleBookingApp[<pid>]> ` that sends each line typed; `Help()` lists the commands it may run, and `Exit()` leaves
+the prompt while the console keeps running. With several consoles open, choose one with `--pid <pid>`. Only the same
+user can attach (`app.MapAttachAll().Require(AttachChecks.SameUser)` in `Main`).
+
 ## What it shows
 
 * Typed queries and commands with handlers that hold only logic, and rules in validators.
@@ -39,8 +75,7 @@ booking> Search(ZZ, 5, SGL)
   usage and alias, the banner is written once in `OnStart`, and the prompt (`booking> `) comes from
   `config.json`. Without a formatter an app would print the built-in JSON.
 * Planned polish (sample track 3.5.1): Ctrl+C, colours, history and
-  completion (S5), the smoke script as a `-p` script and driving the running app from another window
-  with `-r` (S6), and a walkthrough (S7).
+  completion (S5), and a walkthrough (S7).
 * A fuller CQRS write and read side with events (S1–S3).
 * Its target code at the MVP: [MVP samples, section 1](../../docs/commandeer-mvp-samples.md#1-booking-console).
 * The desktop and ASP.NET hosts are shown by the separate weather samples (plan D1–D4 and W1–W3), not

@@ -1,0 +1,28 @@
+✓
+Usage                                                          Alias
+AddRoom(hotelId, roomId, roomType)
+Availability(hotelId, yyyyMMdd | yyyyMMdd-yyyyMMdd, roomType)  Availa
+Bookings(hotelId, roomType)
+Hotels()
+QueryAutoAdded()
+RoomTypes(hotelId)
+Save()
+Search(hotelId, daysAhead, roomType)
+TestCommand()
+Help()
+Exit()
+✓
+(20270111 - 20270209,2),
+✓
+20270115  2
+✓
+20240901  3
+20240902  3
+20240903  3
+✗ [Parse] '2027' is not a valid date or date range for 'period'. Usage: Availability(hotelId, yyyyMMdd | yyyyMMdd-yyyyMMdd, roomType)
+✗ [NotFound] Hotel with given id ZZ not found
+✗ Command 'NoSuchCommand' not found. Try Help().
+✗ Command 'Serch' not found. Did you mean Search? Usage: Search(hotelId, daysAhead, roomType) Try Help().
+✓
+Id  Name             Rooms  Types
+H1  HotelCalifornia  5      SGL, DBL
