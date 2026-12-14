@@ -4,7 +4,10 @@ namespace Commandeer.Console;
 /// An <see cref="IOutputSink"/> that writes what an <see cref="IOutputFormatter"/> makes of each outcome to a
 /// <see cref="TextWriter"/>, such as <see cref="System.Console.Out"/> or a file.
 /// </summary>
-/// <remarks>Attach one with <see cref="CommandeerApp.AddTextOutput"/>.</remarks>
+/// <remarks>
+/// Attach one with <see cref="CommandeerApp.AddTextOutput"/>, or with <see cref="CommandeerApp.AddJsonOutput"/> for
+/// one that uses <see cref="JsonFormatter"/>.
+/// </remarks>
 /// <param name="writer">Where the text goes.</param>
 /// <param name="formatter">Turns each outcome into text.</param>
 public sealed class TextSink(TextWriter writer, IOutputFormatter formatter) : IOutputSink

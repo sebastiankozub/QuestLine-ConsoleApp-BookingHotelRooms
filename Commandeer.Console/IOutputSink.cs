@@ -6,7 +6,8 @@ namespace Commandeer.Console;
 /// (<see cref="TextSink"/>), or the C# objects directly (a form, a test).
 /// </summary>
 /// <remarks>
-/// Attach one with <see cref="CommandeerApp.AddOutput"/>. A sink that throws gets the same outcome again with an
+/// Attach one with <see cref="CommandeerApp.AddOutput"/>; with none attached, the console host writes JSON
+/// (<see cref="JsonFormatter"/>). A sink that throws gets the same outcome again with an
 /// <see cref="Cqrs.Abstractions.Error.Unexpected"/> result; the other sinks and the session go on.
 /// </remarks>
 public interface IOutputSink
@@ -23,7 +24,8 @@ public interface IOutputSink
 
 /// <summary>
 /// Turns an outcome into text, for a <see cref="TextSink"/>; it knows nothing about where the text goes.
-/// The app writes its own (attached with <see cref="CommandeerApp.AddTextOutput"/>).
+/// Built in is <see cref="JsonFormatter"/>, the JSON standard; the app writes its own for its own text (attached
+/// with <see cref="CommandeerApp.AddTextOutput"/>).
 /// </summary>
 public interface IOutputFormatter
 {

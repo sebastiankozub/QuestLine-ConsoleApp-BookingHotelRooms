@@ -54,14 +54,13 @@ A library that only declares requests and handlers needs `Commandeer.Cqrs.Abstra
  your outputs           each attached IOutputSink, in order; AddTextOutput writes your formatter's text
 ```
 
-Commandeer never writes to the console itself. Everything the user sees comes from the outputs you
-attached, and the prompt you set.
+Commandeer writes to the console itself only when you attached no output: then each outcome is one JSON
+line. Otherwise everything the user sees comes from the outputs you attached, and the prompt you set.
 
 ## Version
 
 This guide covers the framework as of December 2026 (.NET 8). Planned changes are described in the
 [implementation plan](../commandeer-implementation-plan.md), not here:
-- JSON output, built in and the default when no output is attached
 - driving a running app with `-r` and `-p`
 - ASP.NET hosting
 

@@ -243,7 +243,7 @@ that a customer exists). Every failure comes back in one `Validation` error.
 ### 3.3 The app's presentation
 
 Small apps write no presentation code: the console host writes each outcome as JSON, the built-in
-standard (plan slice H2b; until then an app attaches at least one output, or it fails at startup). The result stays a C# object until a sink takes it, so an app chooses where it goes and in
+standard (plan slice H2b). The result stays a C# object until a sink takes it, so an app chooses where it goes and in
 which format, and may attach several sinks:
 
 ```csharp
@@ -492,8 +492,21 @@ The outputs exist (plan slice H2a): `IConsoleShell` is gone, the booking sample'
 `BookingTextFormatter`, and the prompt it showed is a console-host option (`app.Console.Prompt`, written to
 `app.Console.Output`). The session passes each outcome to the sinks itself; the console host only writes
 the prompt, reads lines and calls `CloseAsync()` at the end of input, and no longer catches: whatever the
-session throws is a framework fault and ends `RunAsync`. Until H2b an app with no output attached fails at
-startup, naming `AddTextOutput`; the JSON default replaces that failure.
+session throws is a framework fault and ends `RunAsync`.
+
+The JSON standard exists (plan slice H2b). With no output attached, the console host writes it to
+`app.Console.Output`, the prompt's writer; `app.AddJsonOutput(writer)` attaches it anywhere. One object per
+line, camelCase, in this order:
+
+```json
+{"line":"Find(Z)","kind":"result","request":{"name":"Z"},"error":{"code":"NotFound","message":"No item Z.","details":[]}}
+{"line":"","kind":"exit","request":null,"value":null}
+```
+
+`kind` is `result`, `help`, `exit` or `parseError`; a success has `value` (`Unit` is null), a failure
+`error` with `details` always present; enums are names and `DateOnly` is ISO. A value the serializer can't
+write makes the JSON sink throw, so it gets that line as `Unexpected` (the rule above). The serializer's
+settings are fixed for now.
 
 ### 6.2 Built-in commands
 
@@ -752,7 +765,7 @@ App and Console do not change.
 |---|---|
 | cqrs | contracts, `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher` (one instance), dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` and `Error` compared by value, error codes `Parse` … `Cancelled` with per-field details, only the caller's cancellation passes through |
 | params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, "did you mean", constructor rejections as validation, `DateRange`, `RequiredArgument` |
-| app | `CommandeerApp`, session API with the console host on top, outputs (`IOutputSink`, `TextSink` with the app's `IOutputFormatter`, several at once, a throwing one gets `Unexpected`), `app.Console.Prompt`, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session |
+| app | `CommandeerApp`, session API with the console host on top, outputs (`IOutputSink`, `TextSink` with the app's `IOutputFormatter`, several at once, a throwing one gets `Unexpected`), the JSON standard (`JsonFormatter`, `AddJsonOutput`) and the default when no output is attached, `app.Console.Prompt`, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session |
 | cross-cutting | tests for each segment; projects named after their packages (`Commandeer.Cqrs.Abstractions`, `Commandeer.Cqrs`, `Commandeer.Console`) and a test for the package graph |
 
 What is open, and in which order, is in the plan's milestones (plan section 4).
@@ -784,6 +797,7 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 | D20 | Chaining requests | **Both ways, small:** in code, composition at the call site (`BindAsync`) and nested dispatch in the caller's scope (4.4); on the command line, session variables (6.12). No pipeline or saga engine, and no pipes or loops in the command language | Scripts and CI need "create, then use its id", and handlers sometimes need another request in the same unit of work. Each need gets the smallest mechanism, and the rest stays with tools that already do it (C#, the shell). |
 | D21 | Securing attach | **Like a REST API in ASP.NET:** requests are mapped (`MapAttach<T>()`), each with its own authorization (`RequireAuthorization(policy)`, or `Require(...)` without ASP.NET); unmapped means unreachable; every caller identified (pipe identity by default, tokens opt-in); every attempt audited; local only; only deployed code runs (6.13). `-p`, the prompt and CI are out of scope | Attach is the one feature a security review could call unsafe. Reusing the model every ASP.NET developer and reviewer already knows makes it one more API surface, and a smaller one, instead of a new kind of access to argue about. |
 | D17 | Samples | **The booking app is a sample only**; framework docs use a neutral example | Keeps the framework free of one business, and shows that an app's text is its own formatter. |
+| D22 | The JSON line's shape | **One object per line: `line`, `kind`, `request`, then `value` or `error`; `Unit` is null; `error.details` always present; the default goes to the prompt's writer (`app.Console.Output`)** (H2b, 2026-12-14) | Scripts read `.value` or `.error.code` without checking for missing keys, and tests capture the default by setting one writer. The prompt then shares that writer, so a clean JSON stream needs an empty prompt (the default). |
 
 ### Open questions for the owner
 

@@ -155,7 +155,8 @@ daysAhead, roomType)`), `Error.ParseCode` (wrong arguments, with the usage line)
 `Error.ValidationCode` when the request's constructor throws an `ArgumentException` (the parameter and the
 usage line are named). `Help()`'s value is the command list; `Exit()` and the end of input give an exit
 outcome. An output that throws gets the same outcome again as `Unexpected`; the others go on. An app with
-no output attached fails at startup (until the JSON default arrives, plan H2b).
+no output attached writes each outcome as one JSON line (`JsonFormatter`) to `app.Console.Output`;
+`app.AddJsonOutput(writer)` writes the same JSON anywhere, next to other outputs.
 
 **Adding a request** is a record (a `record` class or a `record struct`) and a handler, plus a line
 in the formatter if the default text is not enough.
@@ -195,7 +196,7 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 | Package graph | ✅ projects named after their packages; `Commandeer.Architecture.Tests` checks that each assembly references only those below it (design 2.2) |
 | Errors | ✅ codes `Parse`, `Validation`, `NotFound`, `Conflict`, `Forbidden`, `Cancelled`, `Unexpected`; optional per-field details; errors, results and `SessionOutcome`s compare by value (a result's value with its own `Equals`) |
 | Pipeline behaviours, logging | ❌ not started |
-| Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; no JSON default yet (H2b) |
+| Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; built-in JSON (`JsonFormatter`, `AddJsonOutput`), the default when no output is attached |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
@@ -255,8 +256,11 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
   none are given. `Help()`'s value is the command list. The end of input gives an exit outcome with an
   empty line (`ICommandSession.CloseAsync`). An output that throws gets the outcome again as `Unexpected`;
   once a line has run, its outcome reaches every output even if the caller cancels meanwhile. The host
-  no longer catches, so a fault in the session itself ends `RunAsync`. An app with no output
-  fails at startup, naming `AddTextOutput`.
+  no longer catches, so a fault in the session itself ends `RunAsync`.
+* **JSON is the default (H2b).** An app with no output attached no longer fails at startup: it writes each
+  outcome as one JSON line (`line`, `kind`, `request`, then `value` or `error` with code, message and
+  details) to `app.Console.Output`. `app.AddJsonOutput(writer)` attaches the same JSON to any writer;
+  attaching any output replaces the default.
 
 ---
 
@@ -266,7 +270,7 @@ See [the implementation plan](../docs/commandeer-implementation-plan.md), milest
 of the first four ends in a sample you can run:
 
 1. **Output as data (M1):** results reach any number of outputs as C# objects; JSON is the built-in
-   default and apps inject their own formatters (done: outputs and formatters, H2a). The booking console
+   default and apps inject their own formatters (done: outputs and formatters, H2a; JSON, H2b). The booking console
    gets polished output, and the projects are renamed to the `Commandeer.*` packages.
 2. **Inside other apps (M2):** the session hosted in another app; the weather WinForms sample draws a
    typed query result as a chart.

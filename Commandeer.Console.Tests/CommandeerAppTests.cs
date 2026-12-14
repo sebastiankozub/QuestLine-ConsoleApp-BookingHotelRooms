@@ -33,6 +33,20 @@ public class CommandeerAppTests
 
     public record struct OrphanStructCommand : ICommand;
 
+    // a value JSON cannot write: it points to itself
+    public sealed class Loop
+    {
+        public Loop Next => this;
+    }
+
+    public record LoopQuery : IQuery<Loop>;
+
+    private sealed class LoopQueryHandler : IQueryHandler<LoopQuery, Loop>
+    {
+        public Task<Result<Loop>> HandleAsync(LoopQuery request, CancellationToken cancellationToken) =>
+            Task.FromResult(Result.Success(new Loop()));
+    }
+
     private static readonly Type[] Orphans =
         [typeof(OrphanCommand), typeof(OrphanReplyCommand), typeof(OrphanLookupQuery), typeof(OrphanListQuery), typeof(OrphanStructCommand)];
 
@@ -80,19 +94,26 @@ public class CommandeerAppTests
 
     private async Task<RecordingSink> Run(string[] lines, Action<CommandeerApp>? configure = null, params Type[] withoutHandler)
     {
-        var app = CommandeerApp.CreateBuilder([]);
-        app.Input = new StringReader(string.Join(Environment.NewLine, lines));
-        app.Console.Output = _console;
+        var app = CreateApp(lines, withoutHandler);
         app.AddOutput(_sink);
-
-        foreach (var orphan in Orphans.Except(withoutHandler))
-            RegisterHandlerFactory(app.Services, orphan);
-
         configure?.Invoke(app);
 
         await app.RunAsync(typeof(CommandeerAppTests).Assembly);
 
         return _sink;
+    }
+
+    // an app on the test console with every orphan's handler, and no output attached yet
+    private CommandeerApp CreateApp(string[] lines, params Type[] withoutHandler)
+    {
+        var app = CommandeerApp.CreateBuilder([]);
+        app.Input = new StringReader(string.Join(Environment.NewLine, lines));
+        app.Console.Output = _console;
+
+        foreach (var orphan in Orphans.Except(withoutHandler))
+            RegisterHandlerFactory(app.Services, orphan);
+
+        return app;
     }
 
     // the app registers the handler itself, as a factory: there is no handler class to scan
@@ -223,26 +244,67 @@ public class CommandeerAppTests
     }
 
     [Test]
-    public void NoOutputAttached_StopsRunAsync()
+    public async Task NoOutputAttached_WritesJsonToTheConsole()
     {
-        var startupRan = false;
-        var app = CommandeerApp.CreateBuilder([]);
-        app.Input = new StringReader("Note(x)");
-        app.OnStart(_ =>
+        var app = CreateApp(["Note(x)"]);
+
+        await app.RunAsync(typeof(CommandeerAppTests).Assembly);
+
+        Assert.That(_console.ToString().Split(Environment.NewLine), Is.EqualTo(new[]
         {
-            startupRan = true;
-            return Task.CompletedTask;
-        });
+            """{"line":"Note(x)","kind":"result","request":{"text":"x"},"value":null}""",
+            """{"line":"","kind":"exit","request":null,"value":null}""",
+            "",
+        }));
+    }
 
-        foreach (var orphan in Orphans)
-            RegisterHandlerFactory(app.Services, orphan);
+    [Test]
+    public async Task JsonOutput_NextToTextOutput()
+    {
+        var json = new StringWriter();
+        var text = new StringWriter();
+        var app = CreateApp(["Note(x)", "Nope()"]);
+        app.AddJsonOutput(json).AddTextOutput(text, new LineFormatter());
+        app.Console.Prompt = "> ";
 
-        var failure = Assert.ThrowsAsync<InvalidOperationException>(() => app.RunAsync(typeof(CommandeerAppTests).Assembly));
+        await app.RunAsync(typeof(CommandeerAppTests).Assembly);
 
         Assert.Multiple(() =>
         {
-            Assert.That(failure!.Message, Does.Contain("AddTextOutput"));
-            Assert.That(startupRan, Is.False);
+            var lines = json.ToString().Split(Environment.NewLine);
+            Assert.That(lines, Has.Length.EqualTo(4));
+            Assert.That(lines[0], Does.StartWith("""{"line":"Note(x)","kind":"result","""));
+            Assert.That(lines[1], Does.StartWith("""{"line":"Nope()","kind":"parseError","""));
+            Assert.That(lines[2], Does.StartWith("""{"line":"","kind":"exit","""));
+            Assert.That(text.ToString(), Is.EqualTo(string.Join(Environment.NewLine,
+                "Result [Note(x)]", "ParseError [Nope()]", "Exit []", "")));
+            Assert.That(_console.ToString(), Is.EqualTo("> > > "));
+        });
+    }
+
+    [Test]
+    public void AddJsonOutput_NullWriter_Throws()
+    {
+        var app = CommandeerApp.CreateBuilder([]);
+
+        Assert.Throws<ArgumentNullException>(() => app.AddJsonOutput(null!));
+    }
+
+    [Test]
+    public async Task UnserializableValue_GivesUnexpectedJson()
+    {
+        var json = new StringWriter();
+
+        var sink = await Run(["Loop()", "Note(x)"], app => app.AddJsonOutput(json));
+
+        var lines = json.ToString().Split(Environment.NewLine);
+        Assert.Multiple(() =>
+        {
+            Assert.That(lines[0], Does.StartWith(
+                """{"line":"Loop()","kind":"result","request":{},"error":{"code":"Unexpected","message":"""));
+            Assert.That(lines[1], Does.StartWith("""{"line":"Note(x)","kind":"result","""));
+            Assert.That(sink.Results[0].Value, Is.TypeOf<Loop>());
+            Assert.That(sink.Requests, Is.EqualTo(new object[] { new LoopQuery(), new NoteCommand("x") }));
         });
     }
 

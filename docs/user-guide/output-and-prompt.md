@@ -36,8 +36,39 @@ app.AddOutput(new AuditSink());                              // and the objects 
 
 Blank lines go to no output.
 
-An app with no output attached fails at startup with a message naming `AddTextOutput`. (A built-in JSON
-output as the default is planned.)
+### JSON, the default
+
+An app with no output attached writes each outcome as one JSON line to `app.Console.Output` (`Console.Out`
+by default, the same writer as the prompt). Attaching any output replaces this default; to keep JSON next
+to your own outputs, attach it like the others:
+
+```csharp
+app.AddTextOutput(Console.Out, new OrdersTextFormatter());   // your text on the console
+app.AddJsonOutput(File.CreateText("session.jsonl"));         // and JSON lines in a file
+```
+
+Each line is one object: `line`, `kind`, `request` (the request's public properties, or `null`), then
+`value` for a success or `error` for a failure:
+
+```json
+{"line":"Find(A)","kind":"result","request":{"name":"A"},"value":{"id":1,"name":"A"}}
+{"line":"Find(Z)","kind":"result","request":{"name":"Z"},"error":{"code":"NotFound","message":"No item Z.","details":[]}}
+{"line":"Book(H1, 20270115-20270117, 0)","kind":"result","request":{"hotelId":"H1","dates":{"from":"2027-01-15","to":"2027-01-17"},"guests":0},"error":{"code":"Validation","message":"The booking is not valid.","details":[{"field":"guests","message":"must be at least 1"}]}}
+{"line":"Fnd(A)","kind":"parseError","request":null,"error":{"code":"UnknownCommand","message":"Command 'Fnd' not found.","details":[]}}
+{"line":"Help()","kind":"help","request":{},"value":[{"name":"Find","usage":"Find(name)"},{"name":"Help","usage":"Help()"},{"name":"Exit","usage":"Exit()"}]}
+{"line":"Save()","kind":"result","request":{},"value":null}
+{"line":"","kind":"exit","request":null,"value":null}
+```
+
+- `kind` is `result`, `help`, `exit` or `parseError`.
+- `Unit` is `null`, at the top (`"value":null`) and inside a value; `error.details` is always there, empty when there are none.
+- Names are camelCase, enums are their names (`"SGL"`), `DateOnly` is `"2027-01-15"`, and text such as
+  `"Café"` is not escaped beyond what JSON needs.
+- A value JSON can't write (a cycle, a delegate) makes the JSON output throw, so it gets an `Unexpected`
+  error for that line instead (see "Failures in an output" below).
+
+`JsonFormatter` is the formatter behind it; pass it to `AddTextOutput` or use it in your own sink if you
+need it elsewhere. Its settings can't be changed yet.
 
 ### A text formatter
 

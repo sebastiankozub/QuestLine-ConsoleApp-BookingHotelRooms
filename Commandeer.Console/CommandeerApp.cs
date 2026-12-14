@@ -13,8 +13,8 @@ namespace Commandeer.Console;
 /// </summary>
 /// <remarks>
 /// Typical use: <c>var app = CommandeerApp.CreateBuilder(args);</c>, register services in
-/// <see cref="Services"/>, add work with <see cref="OnStart"/>, attach outputs with <see cref="AddTextOutput"/> or
-/// <see cref="AddOutput"/>, then <c>await app.RunAsync();</c>. Requests, handlers and validators are found by scanning,
+/// <see cref="Services"/>, add work with <see cref="OnStart"/>, attach outputs with <see cref="AddTextOutput"/>,
+/// <see cref="AddJsonOutput"/> or <see cref="AddOutput"/> (none: JSON on the console), then <c>await app.RunAsync();</c>. Requests, handlers and validators are found by scanning,
 /// as by <see cref="Cqrs.CqrsServiceCollectionExtensions.AddCommandeerCqrs"/>; every outcome goes to each attached
 /// <see cref="IOutputSink"/>.
 /// </remarks>
@@ -84,6 +84,20 @@ public sealed class CommandeerApp
         return AddOutput(new TextSink(writer, formatter));
     }
 
+    /// <summary>
+    /// Attaches a JSON output: a <see cref="TextSink"/> that writes each outcome to <paramref name="writer"/> as one
+    /// line of the built-in JSON standard (<see cref="JsonFormatter"/>), for example a <c>.jsonl</c> file next to
+    /// the app's own text on the console.
+    /// </summary>
+    /// <param name="writer">Where the JSON lines go.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="writer"/> is null.</exception>
+    public CommandeerApp AddJsonOutput(TextWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        return AddOutput(new TextSink(writer, new JsonFormatter()));
+    }
+
     /// <summary>The value of <c>--name value</c> on the command line; throws when it is missing.</summary>
     /// <param name="name">The argument's name without the leading dashes.</param>
     /// <returns>The non-empty value.</returns>
@@ -106,27 +120,23 @@ public sealed class CommandeerApp
     }
 
     /// <summary>
-    /// Registers commands and handlers, checks that an output is attached and every command has a handler, runs
-    /// the <see cref="OnStart"/> actions and then reads lines from <see cref="Input"/> until the user leaves. Each
-    /// outcome goes to the attached outputs; at the end of input they get one exit outcome with an empty line.
+    /// Registers commands and handlers, checks that every command has a handler, runs the <see cref="OnStart"/>
+    /// actions and then reads lines from <see cref="Input"/> until the user leaves. Each outcome goes to the attached
+    /// outputs; at the end of input they get one exit outcome with an empty line. With no output attached, each
+    /// outcome is written as JSON (<see cref="JsonFormatter"/>) to <see cref="ConsoleHostOptions.Output"/>.
     /// </summary>
     /// <param name="assemblies">
     /// Where requests, handlers and validators are. Public request types become commands. Defaults to the entry assembly.
     /// </param>
     /// <returns>A task that completes after <c>Exit()</c> or the end of input.</returns>
     /// <exception cref="InvalidOperationException">
-    /// No output is attached, or a command is declared badly, has no handler, or has two handlers; nothing has run yet.
+    /// A command is declared badly, has no handler, or has two handlers; nothing has run yet.
     /// </exception>
     public async Task RunAsync(params Assembly[] assemblies)
     {
         if (assemblies.Length == 0)
             assemblies = [Assembly.GetEntryAssembly()
                 ?? throw new InvalidOperationException("There is no entry assembly: pass the assemblies to scan to RunAsync.")];
-
-        // first, so that an app without outputs stops before anything else is checked or run
-        if (_outputs.Count == 0)
-            throw new InvalidOperationException(
-                "No output is attached, so nothing would be shown: attach one with app.AddTextOutput(Console.Out, formatter) or app.AddOutput(sink).");
 
         // only public request types become commands
         var types = assemblies.Distinct()
@@ -146,7 +156,12 @@ public sealed class CommandeerApp
         foreach (var action in _startup)
             await action(provider);
 
-        var session = new CommandSession(commands, provider.GetRequiredService<IDispatcher>(), _outputs.ToList());
+        // the JSON standard is the default: an app that attached nothing still shows every outcome
+        IReadOnlyList<IOutputSink> outputs = _outputs.Count > 0
+            ? _outputs.ToList()
+            : [new TextSink(Console.Output, new JsonFormatter())];
+
+        var session = new CommandSession(commands, provider.GetRequiredService<IDispatcher>(), outputs);
         var host = new ConsoleHost(Input, session, Console);
         await host.RunAsync();
     }

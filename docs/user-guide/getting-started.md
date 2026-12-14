@@ -129,7 +129,6 @@ app.OnStart(async services =>                      // runs before the first prom
 
 `RunAsync` throws an `InvalidOperationException` before any `OnStart` work runs when:
 
-- no output is attached (`AddTextOutput` or `AddOutput`)
 - two commands share a name, or a name and an alias clash (names compare ignoring case)
 - an alias in `app.Aliases` names a command that doesn't exist
 - a request has more than one public constructor, or a constructor parameter can't be bound from text
