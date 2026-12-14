@@ -13,9 +13,11 @@
 
 .EXAMPLE
   pwsh scripts/night/night.ps1 -MaxSlices 6 -Until 07:00
+  pwsh scripts/night/night.ps1 -Milestone M3 -MaxSlices 12
 #>
 param(
     [int]$MaxSlices = 6,
+    [string]$Milestone,
     [int]$MaxTries = 3,
     [string]$Until,
     [string]$Branch,
@@ -94,6 +96,7 @@ for dependencies, section 7 checklist) and list docs/slices/.
   ticked in section 7 and whose dependencies are all ticked: action "new".
 - Nothing eligible: action "none".
 - If .claude/night/BLOCKED.md exists: action "blocked".
+$(if ($Milestone) { "Only slices of milestone $Milestone (its ""Slices, in order"" cell in section 4), in that order. When every one of them is ticked: action ""none"", reason ""$Milestone done"". A slice of $Milestone whose dependency outside $Milestone is not ticked: action ""blocked""." })
 Write only this JSON to .claude/night/next.json:
 {"action":"new|continue|none|blocked","slice":"<id>","milestone":"<M#>","reason":"<one sentence>"}
 "@

@@ -1,20 +1,21 @@
 ---
 name: night
 description: Run the slice flow unattended as a workflow - plan the next slice, slice-new, slice-implement, gate, two reviewers, slice-close, one commit per slice on a night branch - until no slice is eligible, a slice blocks or the cap is reached. Only when the user types /night.
-argument-hint: "[max slices, default 4] [branch]"
+argument-hint: "[milestone, e.g. M3] [max slices] [branch]"
 disable-model-invocation: true
 ---
 
 # Night run (workflow)
 
-Arguments `$ARGUMENTS`: an optional number of slices (default 4) and an optional branch name (default:
+Arguments `$ARGUMENTS`, all optional, in any order: a milestone (`M3`: only its slices, in its order, until
+it is done), a number of slices (default 12 with a milestone, else 4) and a branch name (default:
 `night/<date>` from `master`, or the current branch if it is not `master`).
 
 1. Check `git status --porcelain` is empty. If not, list the files and stop: the run needs a clean tree
    (finish or commit the open work first).
 2. Call the Workflow tool with `scriptPath: ".claude/workflows/night.js"` and
-   `args: { maxSlices: <n>, maxTries: 3, branch: "<branch or empty>" }`. Tell the user it runs in the
-   background and that `/workflows` shows it live.
+   `args: { milestone: "<M# or empty>", maxSlices: <n or omit>, maxTries: 3, branch: "<branch or empty>" }`.
+   Tell the user it runs in the background and that `/workflows` shows it live.
 3. When it returns, report from its result and from `.claude/night/night.log`:
    - each slice done: id, milestone, commit, tries, open manual checks, reviewers' notes,
    - why it stopped; if `.claude/night/BLOCKED.md` exists, quote its question for the owner,

@@ -9,8 +9,9 @@ export const meta = {
   ],
 }
 
-// args: { maxSlices?, maxTries?, branch? }
-const MAX_SLICES = (args && args.maxSlices) || 4
+// args: { maxSlices?, maxTries?, branch?, milestone? }
+const MILESTONE = (args && args.milestone) || ''
+const MAX_SLICES = (args && args.maxSlices) || (MILESTONE ? 12 : 4)
 const MAX_TRIES = (args && args.maxTries) || 3
 const BRANCH = (args && args.branch) || ''
 
@@ -60,7 +61,7 @@ const ctl = (verb, label, phase) => agent(
 phase('Start')
 const start = await ctl(`start${BRANCH ? ` -Branch ${BRANCH}` : ''}`, 'start', 'Start')
 if (!start || !start.ok) return { stopped: 'start failed', message: start && start.message }
-log(`Night run on ${start.branch}: up to ${MAX_SLICES} slices, ${MAX_TRIES} tries each.`)
+log(`Night run on ${start.branch}: ${MILESTONE ? `milestone ${MILESTONE}, ` : ''}up to ${MAX_SLICES} slices, ${MAX_TRIES} tries each.`)
 
 const done = []
 let stopped = `reached ${MAX_SLICES} slices`
@@ -80,7 +81,8 @@ dependencies, section 7 checklist) and list docs/slices/.
 - A slice folder other than archive is open: that slice, action "continue".
 - Otherwise the first slice, taking the milestones in order (skip M11 optional slices), not ticked in
   section 7 and with every dependency ticked: action "new".
-- Nothing eligible: action "none". .claude/night/BLOCKED.md exists: action "blocked".`,
+- Nothing eligible: action "none". .claude/night/BLOCKED.md exists: action "blocked".` +
+    (MILESTONE ? `\nOnly slices of milestone ${MILESTONE} (its "Slices, in order" cell in section 4), in that order. When every one of them is ticked: action "none", reason "${MILESTONE} done". A slice of ${MILESTONE} whose dependency outside ${MILESTONE} is not ticked: action "blocked".` : ''),
     { schema: NEXT, label: `plan ${n}`, phase: 'Slices', effort: 'low' })
   if (!next || next.action === 'none' || next.action === 'blocked') {
     stopped = next ? `planner: ${next.action} - ${next.reason}` : 'planner failed'
