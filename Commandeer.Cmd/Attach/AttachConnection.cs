@@ -5,7 +5,7 @@ namespace Commandeer.Cmd.Attach;
 
 /// <summary>
 /// The client side of one attach connection (design D31): sends a line as <c>{"line":"..."}</c> and reads the one
-/// JSON line that comes back. Used by the attach tests now and by the <c>-r</c> client (R2) later.
+/// JSON line that comes back. Used by the <c>-r</c> client (<see cref="AttachClient"/>) and the attach tests.
 /// </summary>
 internal sealed class AttachConnection : IAsyncDisposable
 {
@@ -28,6 +28,7 @@ internal sealed class AttachConnection : IAsyncDisposable
     /// <param name="cancellationToken">Cancels the wait.</param>
     /// <returns>The open connection.</returns>
     /// <exception cref="TimeoutException">The pipe did not accept within five seconds (Windows).</exception>
+    /// <exception cref="UnauthorizedAccessException">The pipe belongs to another user, whose ACL refuses this one (Windows).</exception>
     /// <exception cref="System.Net.Sockets.SocketException">The socket does not exist or refused the connection (Linux).</exception>
     public static async Task<AttachConnection> ConnectAsync(string appName, int processId, CancellationToken cancellationToken = default)
     {

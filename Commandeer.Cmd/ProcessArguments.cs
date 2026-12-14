@@ -63,8 +63,12 @@ internal sealed class ProcessArguments
     /// not start with <c>-</c>) or <c>--script</c> with a file that exists. Misuse: <c>-p</c> without either, a
     /// missing script, a <c>--script</c> that does not come straight after a <c>-p</c> (with or without other
     /// <c>-p</c> items), <c>--continue</c> without <c>-p</c>, <c>--output</c> not followed by exactly <c>json</c> (another
-    /// value, a switch or nothing) or given without <c>-p</c>, and <c>-r</c> at all (its client runs before the
-    /// builder, R2). <c>--pid</c> is passed over with its value (R2).
+    /// value, a switch or nothing) or given without <c>-p</c>, <c>-r</c> at all, and <c>--pid</c> without <c>-r</c>.
+    /// An app with <c>if (await CommandeerAttach.TryRunClientAsync(args)) return;</c> first in <c>Main</c> never gets
+    /// here with <c>-r</c>: the client reads those arguments first (<see cref="ClientArguments"/>) and reports their
+    /// misuse, so the <c>-r</c> message here is for apps without that line. The checks below run in this order: a
+    /// switch misused where it is read (<c>-p</c>, <c>--script</c> after <c>-p</c>, <c>--output</c>), then <c>-r</c>,
+    /// a stray <c>--script</c>, <c>--continue</c>, <c>--output</c> and <c>--pid</c> without their partner switch.
     /// </summary>
     /// <param name="args">The raw command-line arguments.</param>
     /// <returns>The run to make, or its <see cref="Misuse"/>.</returns>
@@ -75,6 +79,7 @@ internal sealed class ProcessArguments
         var outputJson = false;
         string? running = null;
         string? strayScript = null;
+        var pid = false;
 
         for (var i = 0; i < args.Count; i++)
         {
@@ -120,7 +125,10 @@ internal sealed class ProcessArguments
                 i++;
             }
             else if (argument == CommandeerSwitches.Pid)
+            {
+                pid = true;
                 i++;
+            }
         }
 
         if (running is not null)
@@ -133,6 +141,8 @@ internal sealed class ProcessArguments
             return Misused($"{CommandeerSwitches.Continue} works only with -p: -p {CommandeerSwitches.Script} <file> {CommandeerSwitches.Continue}.");
         if (outputJson && items.Count == 0)
             return Misused($"{CommandeerSwitches.Output} works only with -p: -p \"Command(...)\" {CommandeerSwitches.Output} {Json}.");
+        if (pid)
+            return Misused($"{CommandeerSwitches.Pid} works only with -r: -r \"Command(...)\" {CommandeerSwitches.Pid} <pid>.");
 
         return new ProcessArguments(items, continueOnFailure, outputJson, misuse: null);
     }

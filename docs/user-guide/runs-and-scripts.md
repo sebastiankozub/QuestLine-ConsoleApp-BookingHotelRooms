@@ -68,8 +68,9 @@ run exits with the **first** failure's code; `Exit()` after a failed line keeps 
 Misuse (64): `-p` without a line or `--script <file>`, `--script` without a file or not straight after a `-p` (so
 `app -p "A()" --script f.cmdr` is misuse; write `-p --script f.cmdr` for each script), a script file that doesn't
 exist, `--continue` without `-p`, `--output` without `json` after it (another value such as `xml` or `JSON`, a
-switch, or nothing: `app --output -p "A()"` is misuse) or without `-p`, and `-p` together with `-r`. `-r` (driving
-a running app) is not there yet: an app that gets `-r` exits 64 too.
+switch, or nothing: `app --output -p "A()"` is misuse) or without `-p`, `-p` together with `-r`, and `--pid`
+without `-r`. `-r` drives the running app instead ([Attaching from another window](attach.md#from-the-terminal--r));
+an app without `if (await CommandeerAttach.TryRunClientAsync(args)) return;` first in `Main` exits 64 on `-r`.
 
 An exception while building the app (a command without a handler, a failing `OnStart`) is thrown from
 `RunOrProcessAsync` as from `RunAsync`; catch it in `Main` and return your own code, as the booking sample

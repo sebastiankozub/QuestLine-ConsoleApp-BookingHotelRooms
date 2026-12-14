@@ -2,8 +2,8 @@
 
 A running app can open a local pipe so that another process of the same user on the same machine sends it
 lines: the console app with its prompt open, or a form that hosts the session itself. Each line runs in the
-running app, with its memory, caches and open windows, and one JSON line comes back. The client for the
-terminal (`app -r "line"`) comes next; this page covers the app's side.
+running app, with its memory, caches and open windows, and one JSON line comes back. The app's side comes
+first; [From the terminal: `-r`](#from-the-terminal--r) shows the client.
 
 ## Turn it on
 
@@ -105,12 +105,74 @@ Lines typed into the session directly are not audited.
 | `Outcome` | `Succeeded` (a remote `Exit()` too, with request type `ExitCommand`), `Failed` (a failed result or a parse error of a mapped command), `Unmapped`, `Refused` (not a request, or an empty line; no request type) |
 | `DurationMs` | from reading the request to answering it |
 
+## From the terminal: `-r`
+
+Make the client the first line of `Main`, before anything is built:
+
+```csharp
+if (await CommandeerAttach.TryRunClientAsync(args)) return;
+
+var app = CommandeerApp.CreateBuilder(args);
+// ... as before
+```
+
+With `-r` (`--running`) on the command line it sends the lines to the running instance, sets
+`Environment.ExitCode` and returns true, so `Main` returns at once: the app is not built a second time (no
+services, no `OnStart`, no required arguments). Without `-r` it returns false and does nothing. In a `Main` that
+returns an `int`, as one ending in `return await app.RunOrProcessAsync();` does, write
+`if (await CommandeerAttach.TryRunClientAsync(args)) return Environment.ExitCode;`: returning anything else would
+replace the client's code. If the running
+app gives `EnableAttach` another name, give the client the same one:
+`TryRunClientAsync(args, o => o.AppName = "orders")`.
+
+```powershell
+app -r "ListOrders(C42)"                          # one line
+app -r "Reload()" -r "ListOrders(C42)"            # in order, on one connection
+app -r --script checks.cmdr --continue            # a script, every line
+app -r "ListOrders(C42)" --pid 4711               # one of several instances
+```
+
+* **Output.** Each reply is printed on stdout as it came: one line of the JSON standard per line, so
+  `(app -r "ListOrders(C42)" | ConvertFrom-Json).value` works. `--output json` is accepted and changes nothing.
+  The client's own messages go to stderr.
+* **Lines and scripts** follow the rules of `-p` ([Runs and scripts](runs-and-scripts.md)): they stop at the
+  first failure unless `--continue` is given, blank lines and `#` lines in a script are skipped, and `Exit()`
+  ends the run without a failure (the running app keeps running).
+* **Exit codes** are those of `-p`, read from each reply: 0, 1 (failed result), 2 (parse error, an unmapped
+  command included), 70 (unexpected). And:
+
+| Code | Message on stderr |
+|---|---|
+| 70 | `No running <app> accepts -r. Start it with attach enabled, or use -p to run the line in a new process.` |
+| 64 | `<n> instances of <app> are running (pids: …). Choose one with --pid.` Nothing is sent. |
+| 70 | `No <app> with pid <pid> accepts -r.` |
+| 70 | `The running app closed the connection.` (before a line's reply) |
+| 64 | misused switches, nothing connected: `-r` without a line or `--script <file>`, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number |
+
+An empty line (`-r ""`) is sent, and the running app refuses it as a parse error (2).
+
+The switches are read left to right and the first misuse is reported, so `-p "X()" -r "Y()" --output xml` names
+`-p` with `-r`. Only your own instances count: on Linux a socket file left by a process that is gone does not, and on
+Windows, where pipe names are seen machine-wide, neither does another user's instance on the same host (its pipe
+refuses you, so `--pid` naming it gives the 70 message).
+
+An app without the client line exits 64 on `-r` with a message that names the line to add.
+
+**A WinExe app** (a form, no console) run from a terminal attaches to that terminal's console and prints the
+reply there. PowerShell does not wait for a WinExe app; pipe it to make it wait and set `$LASTEXITCODE`:
+
+```powershell
+.\WeatherDesktop.exe -r "Help()" | Out-Host; $LASTEXITCODE
+```
+
 ## Not yet
 
-* The `-r` client in the terminal (`app -r "line"`, finding the instance, `--pid`, exit codes) comes with R2,
-  and its interactive prompt with R3.
+* `app -r` without a line (an interactive prompt against the running app) comes with R3; until then it is
+  misuse (64).
 * Caller checks (`Require(...)`, an operators group), size limits and timeouts on the pipe, and the caller in
-  the audit come with R8. Until then, mapped requests are reachable by your own account only.
+  the audit come with R8. Until then, mapped requests are reachable by your own account only, and the `-r`
+  client has no timeout either: while the running app's session is busy (a modal dialog, a long handler), `-r`
+  waits for the reply.
 * Generic-host and ASP.NET apps (`AddCommandeer(...).AddAttach()`) and `--watch` come later.
 
 Next: [Hosting the session in your own app](embedding.md).

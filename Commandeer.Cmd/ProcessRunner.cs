@@ -5,7 +5,8 @@ namespace Commandeer.Cmd;
 /// <summary>
 /// The one runner of lines from the command line: each line goes through the session (whose sinks show it), the
 /// run stops at the first failure unless it continues, <c>Exit()</c> ends it, and the exit code comes out (design 6.3,
-/// D27). Serves <c>-p</c> now and the <c>-r</c> client's lines later (R2).
+/// D27). Serves <c>-p</c>; the <c>-r</c> client (<see cref="Attach.AttachClient"/>) follows the same rules over the
+/// attach pipe, with its codes from the replies (<see cref="ExitCodes.FromReply"/>).
 /// </summary>
 internal static class ProcessRunner
 {

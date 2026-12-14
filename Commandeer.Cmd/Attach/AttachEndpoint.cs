@@ -86,6 +86,102 @@ internal static class AttachEndpoint
                 || string.Equals(path, PipeFolder + endpoint, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// The process ids of an app's instances whose attach pipe is open now and open to this user, for the <c>-r</c>
+    /// client (R2). On Windows the pipes <c>commandeer.&lt;app&gt;.&lt;pid&gt;</c> listed in <c>\\.\pipe\</c> (the name
+    /// case-insensitive, the pid all digits) that do not refuse this user (<see cref="AdmitsUser"/>): pipe names are
+    /// machine-wide, so on a shared host the list holds other users' instances, whose ACL (<see cref="PipeSecurity()"/>)
+    /// shuts this user out. Elsewhere the files <c>&lt;app&gt;.&lt;pid&gt;.sock</c> in the user's own socket folder that
+    /// accept a connection (<see cref="IsListening"/>), so a file left by a process that is gone does not count.
+    /// </summary>
+    /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>).</param>
+    /// <returns>The process ids, in ascending order; empty when none listens.</returns>
+    public static IReadOnlyList<int> Instances(string appName)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var prefix = PipeName(appName, 0)[..^1];
+            var pipes = Pids(Directory.EnumerateFiles(PipeFolder).Select(Path.GetFileName), prefix, suffix: "",
+                StringComparison.OrdinalIgnoreCase);
+            var admitted = new List<int>(pipes.Count);
+            foreach (var pid in pipes)
+            {
+                if (AdmitsUser(PipeName(appName, pid)))
+                    admitted.Add(pid);
+            }
+
+            return admitted;
+        }
+
+        var folder = Path.GetDirectoryName(Describe(appName, 0))!;
+        if (!Directory.Exists(folder))
+            return [];
+
+        var candidates = Pids(Directory.EnumerateFiles(folder).Select(Path.GetFileName), appName + ".", ".sock",
+            StringComparison.Ordinal);
+        return candidates.Where(pid => IsListening(Describe(appName, pid))).ToList();
+    }
+
+    // the pids of the names that are prefix, digits, suffix
+    private static List<int> Pids(IEnumerable<string?> names, string prefix, string suffix, StringComparison comparison) =>
+        names
+            .Where(name => name is not null && name.Length > prefix.Length + suffix.Length
+                && name.StartsWith(prefix, comparison) && name.EndsWith(suffix, comparison))
+            .Select(name => name![prefix.Length..^suffix.Length])
+            .Where(digits => digits.All(char.IsAsciiDigit))
+            .Select(digits => int.TryParse(digits, out var pid) ? pid : -1)
+            .Where(pid => pid >= 0)
+            .Distinct()
+            .Order()
+            .ToList();
+
+    /// <summary>Whether a server accepts connections on a Unix socket file: a file left by a process that is gone refuses them.</summary>
+    /// <param name="path">The socket path.</param>
+    /// <returns>True when a connection was accepted; the probe is closed at once.</returns>
+    internal static bool IsListening(string path)
+    {
+        using var probe = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        try
+        {
+            probe.Connect(new UnixDomainSocketEndPoint(path));
+            return true;
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>How long <see cref="AdmitsUser"/> waits for a pipe whose instances are all busy, in milliseconds.</summary>
+    private const int ProbeTimeoutMilliseconds = 200;
+
+    /// <summary>
+    /// Whether a Windows pipe lets this user in: a probe connects and leaves at once, as <see cref="IsListening"/> does
+    /// on Linux (the server reads no request and closes that connection). A pipe of another user refuses with
+    /// <see cref="UnauthorizedAccessException"/>; a pipe whose instances are all busy, or that is gone by now, counts, and
+    /// the client's own connect (<see cref="ConnectAsync"/>) decides.
+    /// </summary>
+    /// <param name="pipeName">The pipe's name (<see cref="PipeName"/>).</param>
+    /// <returns>False only when the pipe refused this user.</returns>
+    [SupportedOSPlatform("windows")]
+    internal static bool AdmitsUser(string pipeName)
+    {
+        using var probe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut);
+        try
+        {
+            probe.Connect(ProbeTimeoutMilliseconds);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is TimeoutException or IOException)
+        {
+            return true;
+        }
+    }
+
     /// <summary>Opens the server side of an app's attach pipe, ready to accept clients.</summary>
     /// <param name="appName">The app's name.</param>
     /// <param name="processId">This process's id.</param>
@@ -122,6 +218,7 @@ internal static class AttachEndpoint
     /// <param name="cancellationToken">Cancels the wait.</param>
     /// <returns>The connected stream.</returns>
     /// <exception cref="TimeoutException">The pipe did not accept in time (Windows).</exception>
+    /// <exception cref="UnauthorizedAccessException">The pipe belongs to another user, whose ACL refuses this one (Windows).</exception>
     /// <exception cref="SocketException">The socket does not exist or refused the connection (Linux).</exception>
     public static async Task<Stream> ConnectAsync(string appName, int processId, TimeSpan timeout, CancellationToken cancellationToken)
     {
@@ -259,21 +356,6 @@ internal static class AttachEndpoint
             {
                 _socket.Dispose();
                 throw;
-            }
-        }
-
-        // whether a server accepts connections on the socket file: a stale file refuses them
-        private static bool IsListening(string path)
-        {
-            using var probe = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-            try
-            {
-                probe.Connect(new UnixDomainSocketEndPoint(path));
-                return true;
-            }
-            catch (SocketException)
-            {
-                return false;
             }
         }
 

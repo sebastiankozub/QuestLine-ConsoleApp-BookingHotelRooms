@@ -235,6 +235,26 @@ public class ProcessRunTests
         });
     }
 
+    [TestCase("--pid", "42")]
+    [TestCase("-p", "Note(x)", "--pid", "42")]
+    public async Task Pid_without_r_gives_64(params string[] args)
+    {
+        var app = CreateApp(args);
+        app.AddOutput(_sink);
+        var started = false;
+        app.OnStart(_ => { started = true; return Task.CompletedTask; });
+
+        var code = await Run(app);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString(), Does.StartWith("--pid works only with -r: "));
+            Assert.That(started, Is.False, "OnStart ran");
+            Assert.That(_sink.Outcomes, Is.Empty);
+        });
+    }
+
     [Test]
     public async Task JsonDefault_LeavesTheExitOutcomeOut()
     {

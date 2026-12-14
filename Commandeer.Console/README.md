@@ -45,7 +45,7 @@ segment is in [commandeer-cqrs.md](../docs/commandeer-cqrs.md).
 | `Commandeer.Cqrs.Abstractions` | shared | request and handler contracts, `IValidator<T>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
 | `Commandeer.Cqrs` | cqrs | the dispatcher behind `ICommandDispatcher`, `IQueryDispatcher` and `IDispatcher`, and handler registration; nothing about consoles, usable on its own |
 | `Commandeer.Console` | app, params | `CommandeerApp`, `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IOutputSink`, `IOutputFormatter`, `TextSink`; parser and argument binder (the binder moves into the App package, plan N2); never writes to the console |
-| `Commandeer.Cmd` | app | running from another window, on top of Console: `app.RunOrProcessAsync()` with the `-p` runner, scripts and exit codes (plan A3); the attach pipe, `app.EnableAttach()` and `app.MapAttach<T>()` (R1); the `-r` client comes with R2–R3. An app that never runs from another window takes no pipe or runner code |
+| `Commandeer.Cmd` | app | running from another window, on top of Console: `app.RunOrProcessAsync()` with the `-p` runner, scripts and exit codes (plan A3); the attach pipe, `app.EnableAttach()` and `app.MapAttach<T>()` (R1); the `-r` client, `CommandeerAttach.TryRunClientAsync(args)` (R2; its prompt comes with R3). An app that never runs from another window takes no pipe or runner code |
 
 Key design ideas:
 
@@ -235,7 +235,22 @@ While the prompt is open or a session from `BuildSessionAsync` lives, a process 
 time, on the context the session was built on, the app's outputs see it); an unmapped one is refused like an
 unknown command; `Exit()` ends that client only. A `-p` run opens no pipe, and `Commandeer:Attach:Enabled = false`
 in `app.Configuration` switches it off. Every remote line is audited through the app's `ILogger` (category
-`Commandeer.Attach`). The `-r` client comes with R2. See [the user guide](../docs/user-guide/attach.md).
+`Commandeer.Attach`).
+
+From a terminal, `app -r "line"` sends lines to the running instance when `Main` starts with the client line:
+
+```csharp
+if (await CommandeerAttach.TryRunClientAsync(args)) return;   // -r: send, print the JSON replies, set the exit code
+```
+
+```powershell
+app -r "ListOrders(C42)" -r "Reload()"    # in order, one connection; the JSON reply of each on stdout
+app -r --script checks.cmdr --continue    # as -p: blank and # lines skipped, Exit() ends it
+app -r "Help()" --pid 4711                # one of several instances
+echo $LASTEXITCODE                        # 0, 1, 2, 70 as for -p; 70 when none listens, 64 when several and no --pid
+```
+
+The app is not built a second time. In a `Main` that returns an `int`, return `Environment.ExitCode` there. See [the user guide](../docs/user-guide/attach.md).
 
 ---
 
@@ -255,11 +270,16 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 | Pipeline behaviours, logging | ❌ not started |
 | Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; built-in JSON (`JsonFormatter`, `AddJsonOutput`), the default when no output is attached |
 | Embedding | ✅ `app.BuildSessionAsync()` and `app.AddEventOutput()` for a form or service; `services.AddCommandeer(assemblies)` and `ICommandSessionFactory` in any container, the same registration `RunAsync` uses; one line at a time, outputs on the caller's context |
-| Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches; `RunMode` in the services; ❌ `-r` not yet |
-| Attach pipe | ✅ `app.EnableAttach()` with `AttachOptions.AppName`, `MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()` (Cmd, R1): a named pipe with an ACL for the user on Windows, a 0600 socket on Linux, open with the prompt or an embedded session, never for `-p`; remote lines through the session on its captured context, unmapped ones refused, empty ones refused with the connection kept, a leading UTF-8 BOM skipped, a bad `AppName` stopping the app before `OnStart`, audit through `ILogger`; ❌ the `-r` client (R2), caller checks and limits (R8) not yet |
+| Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches (`--pid` without `-r` included); `RunMode` in the services; ✅ `-r "line"` (repeatable), `-r --script file`, `--pid` against the running app (`CommandeerAttach.TryRunClientAsync`, R2); ❌ `-r` alone (its prompt, R3) not yet |
+| Attach pipe | ✅ `app.EnableAttach()` with `AttachOptions.AppName`, `MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()` (Cmd, R1): a named pipe with an ACL for the user on Windows, a 0600 socket on Linux, open with the prompt or an embedded session, never for `-p`; remote lines through the session on its captured context, unmapped ones refused, empty ones refused with the connection kept, a leading UTF-8 BOM skipped, a bad `AppName` stopping the app before `OnStart`, audit through `ILogger`; the `-r` client finds the instance by app name (or `--pid`) without building the app; ❌ caller checks and limits (R8) not yet |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
+
+* `CommandeerAttach.TryRunClientAsync(args)` (Cmd), first in `Main`, runs `app -r "line"` (repeated, or
+  `-r --script file [--continue]`) in the app's running instance and exits with the codes of `-p`, without
+  building the app: the JSON reply of each line on stdout, 70 when no instance listens, 64 when several do and
+  no `--pid` chooses one. `--pid` without `-r` is now misuse (64) in `RunOrProcessAsync`.
 
 * The attach pipe (Cmd) fails early and cleanly: a bad `AttachOptions.AppName` stops the app when it is built,
   before any `OnStart` action (also when configuration switches attach off); a Linux socket path that is too long
