@@ -599,8 +599,9 @@ usage line.
   the JSON default; `services.AddCommandeer(...)` and `ICommandSessionFactory` do the same from any
   container. The host calls `ExecuteAsync` with each line and attaches sinks, typically
   `app.AddEventOutput()` (an `EventSink` raising `Written`). The weather desktop sample
-  (`samples/Weather/WeatherDesktop`, Windows only) takes a query from a text box and draws the typed
-  result as a chart in another control subscribed to an event sink (plan D1, D2 and D4).
+  (`samples/Weather/WeatherDesktop`, Windows only, D2) takes a query from a text box and draws the typed
+  result as a chart (ScottPlot.WinForms, in the sample only) in another control subscribed to an event
+  sink; D4 adds `-r` from a terminal.
 * **Terminal window** (add-on, optional): `Commandeer.Console.Terminal` runs the session in a full-screen
   terminal UI with an output pane, an input line with history and completion from `Commands`, and a
   status line. Built on a terminal UI library (open question 7).
@@ -782,6 +783,7 @@ App and Console do not change.
 | cqrs | contracts, `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher` (one instance), dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` and `Error` compared by value, error codes `Parse` … `Cancelled` with per-field details, only the caller's cancellation passes through |
 | params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, "did you mean", constructor rejections as validation, `DateRange`, `RequiredArgument` |
 | app | `CommandeerApp`, session API with the console host on top, outputs (`IOutputSink`, `TextSink` with the app's `IOutputFormatter`, several at once, a throwing one gets `Unexpected` without the request), the JSON standard (`JsonFormatter`, `AddJsonOutput`) and the default when no output is attached, `app.Console.Prompt`, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session; embedding (H3): `services.AddCommandeer(...)` and `ICommandSessionFactory` in any container, `app.BuildSessionAsync()`, `app.AddEventOutput()` (`EventSink`), one line at a time, outputs on the caller's context, disposable sessions |
+| samples | the booking console (polished output, S4); the weather sample library (D1) and the weather WinForms app hosting the session and drawing `Forecast` as a ScottPlot chart (D2, Windows only, outside the Linux CI's `Commandeer.Ci.slnf`) |
 | cross-cutting | tests for each segment; projects named after their packages (`Commandeer.Cqrs.Abstractions`, `Commandeer.Cqrs`, `Commandeer.Console`) and a test for the package graph |
 
 What is open, and in which order, is in the plan's milestones (plan section 4).

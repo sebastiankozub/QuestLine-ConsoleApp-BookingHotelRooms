@@ -30,4 +30,23 @@ public class AddReadingValidatorTests
             Assert.That(result.Error.Details.Select(d => d.Field), Is.EqualTo(badFields));
         });
     }
+
+    [TestCase(double.NaN, 0.0, new[] { "temperatureC" })]
+    [TestCase(double.PositiveInfinity, 0.0, new[] { "temperatureC" })]
+    [TestCase(3.5, double.NaN, new[] { "rainMm" })]
+    [TestCase(3.5, double.PositiveInfinity, new[] { "rainMm" })]
+    [TestCase(double.NegativeInfinity, double.NaN, new[] { "temperatureC", "rainMm" })]
+    public void Values_MustBeFinite(double temperatureC, double rainMm, string[] badFields)
+    {
+        var command = new AddReadingCommand("Oslo", new DateTime(2027, 1, 10, 12, 0, 0), temperatureC, rainMm, 50);
+
+        var result = new AddReadingValidator().Validate(command);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Error.Code, Is.EqualTo(Error.ValidationCode));
+            Assert.That(result.Error.Details.Select(d => d.Field), Is.EqualTo(badFields));
+        });
+    }
 }

@@ -9,6 +9,9 @@ dotnet build
 dotnet test
 ```
 
+The weather desktop sample targets `net8.0-windows`; the Linux CI builds and tests `Commandeer.Ci.slnf`, the
+solution without it. A new project goes into both `Commandeer.sln` and that filter.
+
 ## Positioning
 
 * **The value is in the layers above the CQRS core:** structured console tools (`Commandeer.App`,
