@@ -13,6 +13,13 @@ namespace Commandeer.Console;
 public sealed class TextSink(TextWriter writer, IOutputFormatter formatter) : IOutputSink
 {
     /// <summary>
+    /// Where the text goes, so <c>Commandeer.Cmd</c> can tell a text output on the console
+    /// (<see cref="ConsoleHostOptions.Output"/> or <see cref="System.Console.Out"/>) from one on a file:
+    /// <c>--output json</c> replaces only the first kind (design D29).
+    /// </summary>
+    internal TextWriter Writer { get; } = writer;
+
+    /// <summary>
     /// Writes the formatter's text followed by a newline, then flushes, so a file shows each line at once.
     /// Empty text writes nothing.
     /// </summary>
@@ -26,7 +33,7 @@ public sealed class TextSink(TextWriter writer, IOutputFormatter formatter) : IO
         if (text.Length == 0)
             return;
 
-        await writer.WriteLineAsync(text);
-        await writer.FlushAsync();
+        await Writer.WriteLineAsync(text);
+        await Writer.FlushAsync();
     }
 }

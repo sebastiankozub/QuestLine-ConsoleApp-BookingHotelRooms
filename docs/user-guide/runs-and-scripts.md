@@ -29,6 +29,7 @@ return await app.RunOrProcessAsync();     // -p runs and exits; otherwise the pr
 | `app -p --script orders.cmdr` | the lines of the file, in order |
 | `app -p "A()" -p --script more.cmdr` | `A()`, then the file's lines |
 | add `--continue` | every line, instead of stopping at the first failure |
+| add `--output json` | the same lines, with one JSON line per line in place of the app's console text |
 
 The app's own arguments stay where they are (`app --orders o.json -p "ListOrders(C42)"`), and
 `app.RequiredArgument("orders")` reads them as before: Commandeer's switches (`-p`, `--process`, `-r`,
@@ -65,9 +66,10 @@ Lines stop at the first failure and the run exits with its code. With `--continu
 run exits with the **first** failure's code; `Exit()` after a failed line keeps that code.
 
 Misuse (64): `-p` without a line or `--script <file>`, `--script` without a file or not straight after a `-p` (so
-`app -p "A()" --script f.cmdr` is misuse; write `-p --script f.cmdr` for each script), a script
-file that doesn't exist, `--continue` without `-p`, and `-p` together with `-r`. `-r` (driving a running
-app) is not there yet: an app that gets `-r` exits 64 too.
+`app -p "A()" --script f.cmdr` is misuse; write `-p --script f.cmdr` for each script), a script file that doesn't
+exist, `--continue` without `-p`, `--output` without `json` after it (another value such as `xml` or `JSON`, a
+switch, or nothing: `app --output -p "A()"` is misuse) or without `-p`, and `-p` together with `-r`. `-r` (driving
+a running app) is not there yet: an app that gets `-r` exits 64 too.
 
 An exception while building the app (a command without a handler, a failing `OnStart`) is thrown from
 `RunOrProcessAsync` as from `RunAsync`; catch it in `Main` and return your own code, as the booking sample
@@ -86,6 +88,29 @@ The lines' outcomes go to the outputs the app attached, as at the prompt, but no
 nothing is read from `app.Input`. At the end the session is closed, so every output gets the exit outcome
 (unless `Exit()` already closed it). With no output attached, each outcome is one JSON line on
 `app.Console.Output` and the exit outcome is left out: one JSON line for each line other than `Exit()`.
+
+## JSON output with `--output json`
+
+`--output json` makes any app scriptable without knowing its text: the app's console text is replaced by the
+built-in JSON standard (see [Output and the prompt](output-and-prompt.md)), one JSON line per line on
+`app.Console.Output` (stdout unless set).
+
+* **Replaced:** the text outputs writing to the console, that is every `AddTextOutput` or `AddJsonOutput` on
+  `app.Console.Output` or `Console.Out`. One JSON output takes their place, so an app JSON output on the console
+  does not give two lines. The match is by writer, as the run starts: a text output on a writer the app built
+  itself over stdout (such as `new StreamWriter(Console.OpenStandardOutput())`), or on a `Console.Out` captured
+  before a later `Console.SetOut`, is not recognised and keeps writing its text next to the JSON.
+* **Kept:** every other output: text or JSON outputs on a file or on `Console.Error`, custom `AddOutput` sinks and
+  event outputs. They get every outcome as without the switch, the exit outcome at the end included.
+* The JSON on the console leaves the exit outcome out, as the default does: one JSON line per line run.
+* Exit codes do not change: the same 0, 1, 2, 70 and 64 as without the switch, the line's error is in its JSON.
+* `json` is the only value, written exactly so. `--output` works only with `-p`.
+
+```powershell
+app --orders o.json -p "ListOrders(C42)" --output json
+(app --orders o.json -p "ListOrders(C42)" --output json | ConvertFrom-Json).value
+app --orders o.json -p --script orders.cmdr --continue --output json | ConvertFrom-Json | Where-Object error
+```
 
 ## `RunMode`: how the app was started
 

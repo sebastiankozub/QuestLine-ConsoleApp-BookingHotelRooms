@@ -24,15 +24,19 @@ internal sealed record ProcessItem(string? Line, string? ScriptPath)
 
 /// <summary>
 /// Commandeer's switches read from the raw command line (<see cref="CommandeerApp.CreateBuilder"/>'s arguments) for a
-/// <c>-p</c> run: the lines and scripts in order and <c>--continue</c>, or the message for exit code 64 (design 6.3,
-/// D27). The app's own <c>--name value</c> arguments are passed over.
+/// <c>-p</c> run: the lines and scripts in order, <c>--continue</c> and <c>--output json</c>, or the message for exit
+/// code 64 (design 6.3, D27, D29). The app's own <c>--name value</c> arguments are passed over.
 /// </summary>
 internal sealed class ProcessArguments
 {
-    private ProcessArguments(IReadOnlyList<ProcessItem> items, bool continueOnFailure, string? misuse)
+    /// <summary>The only value <c>--output</c> takes (design D29).</summary>
+    private const string Json = "json";
+
+    private ProcessArguments(IReadOnlyList<ProcessItem> items, bool continueOnFailure, bool outputJson, string? misuse)
     {
         Items = items;
         ContinueOnFailure = continueOnFailure;
+        OutputJson = outputJson;
         Misuse = misuse;
     }
 
@@ -41,6 +45,12 @@ internal sealed class ProcessArguments
 
     /// <summary>True with <c>--continue</c>: every line runs and the run exits with the first failure's code.</summary>
     public bool ContinueOnFailure { get; }
+
+    /// <summary>
+    /// True with <c>--output json</c>: the text outputs on the console are replaced by one JSON line per line
+    /// (design D29).
+    /// </summary>
+    public bool OutputJson { get; }
 
     /// <summary>Why the switches are misused, for stderr with exit code 64; null when they are fine.</summary>
     public string? Misuse { get; }
@@ -52,8 +62,9 @@ internal sealed class ProcessArguments
     /// Reads Commandeer's switches from <paramref name="args"/>. Each <c>-p</c> takes a line (an argument that does
     /// not start with <c>-</c>) or <c>--script</c> with a file that exists. Misuse: <c>-p</c> without either, a
     /// missing script, a <c>--script</c> that does not come straight after a <c>-p</c> (with or without other
-    /// <c>-p</c> items), <c>--continue</c> without <c>-p</c>, and <c>-r</c> at all (its client runs
-    /// before the builder, R2). <c>--output</c> and <c>--pid</c> are passed over with their values (A9, R2).
+    /// <c>-p</c> items), <c>--continue</c> without <c>-p</c>, <c>--output</c> not followed by exactly <c>json</c> (another
+    /// value, a switch or nothing) or given without <c>-p</c>, and <c>-r</c> at all (its client runs before the
+    /// builder, R2). <c>--pid</c> is passed over with its value (R2).
     /// </summary>
     /// <param name="args">The raw command-line arguments.</param>
     /// <returns>The run to make, or its <see cref="Misuse"/>.</returns>
@@ -61,6 +72,7 @@ internal sealed class ProcessArguments
     {
         var items = new List<ProcessItem>();
         var continueOnFailure = false;
+        var outputJson = false;
         string? running = null;
         string? strayScript = null;
 
@@ -99,7 +111,15 @@ internal sealed class ProcessArguments
             }
             else if (argument == CommandeerSwitches.Continue)
                 continueOnFailure = true;
-            else if (argument is CommandeerSwitches.Output or CommandeerSwitches.Pid)
+            else if (argument == CommandeerSwitches.Output)
+            {
+                if (next != Json)
+                    return Misused($"{CommandeerSwitches.Output} takes one value, {Json}: -p \"Command(...)\" {CommandeerSwitches.Output} {Json}.");
+
+                outputJson = true;
+                i++;
+            }
+            else if (argument == CommandeerSwitches.Pid)
                 i++;
         }
 
@@ -111,9 +131,11 @@ internal sealed class ProcessArguments
             return Misused($"{CommandeerSwitches.Script} must come straight after -p: -p {CommandeerSwitches.Script} <file>, once per script.");
         if (continueOnFailure && items.Count == 0)
             return Misused($"{CommandeerSwitches.Continue} works only with -p: -p {CommandeerSwitches.Script} <file> {CommandeerSwitches.Continue}.");
+        if (outputJson && items.Count == 0)
+            return Misused($"{CommandeerSwitches.Output} works only with -p: -p \"Command(...)\" {CommandeerSwitches.Output} {Json}.");
 
-        return new ProcessArguments(items, continueOnFailure, misuse: null);
+        return new ProcessArguments(items, continueOnFailure, outputJson, misuse: null);
     }
 
-    private static ProcessArguments Misused(string message) => new([], continueOnFailure: false, message);
+    private static ProcessArguments Misused(string message) => new([], continueOnFailure: false, outputJson: false, message);
 }

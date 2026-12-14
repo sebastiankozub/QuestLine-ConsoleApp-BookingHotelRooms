@@ -17,7 +17,10 @@ public static class CommandeerAppExtensions
     /// <c>#</c> are skipped and <c>Exit()</c> ends it. A <c>-p</c> run registers <see cref="RunMode.Process"/>, writes
     /// no prompt, reads nothing from <see cref="CommandeerApp.Input"/>, and closes the session at the end so the
     /// outputs get the exit outcome; with no output attached, each outcome is one JSON line on
-    /// <see cref="ConsoleHostOptions.Output"/> and the exit outcome is left out.
+    /// <see cref="ConsoleHostOptions.Output"/> and the exit outcome is left out. With <c>--output json</c>, the text
+    /// outputs on the console (a <see cref="TextSink"/> on <see cref="ConsoleHostOptions.Output"/> or
+    /// <see cref="System.Console.Out"/>, the app's own JSON output there included) are replaced by that same JSON line
+    /// per line; the other outputs keep running and the exit codes do not change (design D29).
     /// </summary>
     /// <param name="app">The app, configured and not yet built.</param>
     /// <param name="assemblies">
@@ -61,14 +64,52 @@ public static class CommandeerAppExtensions
             return ExitCodes.Success;
         }
 
-        // the JSON default, as at the prompt, but one line in gives one JSON line out (D29)
-        IReadOnlyList<IOutputSink> outputs = app.Outputs.Count > 0
-            ? app.Outputs.ToList()
-            : [new ExitOutcomeFilter(new TextSink(app.Console.Output, new JsonFormatter()))];
+        var outputs = ProcessOutputs(app, arguments.OutputJson);
 
         await using var session = await app.BuildHostSessionAsync(RunMode.Process, outputs, assemblies);
         var lines = arguments.Items.SelectMany(item => item.Lines());
 
         return await ProcessRunner.RunAsync(session, lines, arguments.ContinueOnFailure);
+    }
+
+    /// <summary>
+    /// The outputs of a <c>-p</c> run: the app's own, or the JSON default when it attached none. With
+    /// <paramref name="outputJson"/>, every <see cref="TextSink"/> whose <see cref="TextSink.Writer"/> is
+    /// <see cref="ConsoleHostOptions.Output"/> or <see cref="System.Console.Out"/> (by reference, as they are now) is
+    /// left out, and the JSON default takes the place of the first one, or comes first when there was none; the
+    /// other outputs keep their order (design D29).
+    /// </summary>
+    /// <param name="app">The app, with its outputs attached.</param>
+    /// <param name="outputJson">True with <c>--output json</c>.</param>
+    /// <returns>The outputs, in the order they get each outcome.</returns>
+    private static List<IOutputSink> ProcessOutputs(CommandeerApp app, bool outputJson)
+    {
+        var console = app.Console.Output;
+
+        // as at the prompt, but one line in gives one JSON line out (D29)
+        var json = new ExitOutcomeFilter(new TextSink(console, new JsonFormatter()));
+
+        if (!outputJson)
+            return app.Outputs.Count > 0 ? [.. app.Outputs] : [json];
+
+        var outputs = new List<IOutputSink>();
+        var replaced = false;
+
+        foreach (var output in app.Outputs)
+        {
+            if (output is TextSink text && (text.Writer == console || text.Writer == System.Console.Out))
+            {
+                if (!replaced)
+                    outputs.Add(json);
+                replaced = true;
+            }
+            else
+                outputs.Add(output);
+        }
+
+        if (!replaced)
+            outputs.Insert(0, json);
+
+        return outputs;
     }
 }

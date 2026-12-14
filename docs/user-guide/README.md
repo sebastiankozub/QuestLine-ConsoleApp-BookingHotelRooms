@@ -58,8 +58,9 @@ A library that only declares requests and handlers needs `Commandeer.Cqrs.Abstra
  your outputs           each attached IOutputSink, in order; AddTextOutput writes your formatter's text
 ```
 
-Commandeer writes to the console itself only when you attached no output: then each outcome is one JSON
-line. Otherwise everything the user sees comes from the outputs you attached, and the prompt you set.
+Commandeer writes to the console itself only when you attached no output, or in a `-p` run with `--output json`:
+then each outcome is one JSON line. Otherwise everything the user sees comes from the outputs you attached, and
+the prompt you set.
 
 ## Version
 

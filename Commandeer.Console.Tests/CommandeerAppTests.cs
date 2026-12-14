@@ -447,7 +447,7 @@ public class CommandeerAppTests
     [Test]
     public void RequiredArgument_SkipsCommandeerSwitches()
     {
-        var app = CommandeerApp.CreateBuilder(["--hotels", "h", "-p", "--script", "f", "--continue", "--bookings", "b"]);
+        var app = CommandeerApp.CreateBuilder(["--hotels", "h", "-p", "--script", "f", "--continue", "--output", "json", "--bookings", "b"]);
 
         Assert.Multiple(() =>
         {

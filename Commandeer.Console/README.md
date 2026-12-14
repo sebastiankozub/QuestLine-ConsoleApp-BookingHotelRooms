@@ -211,14 +211,17 @@ app --orders o.json -p "ListOrders(C42)"
 echo $LASTEXITCODE        # 0 success, 1 failed result, 2 parse error, 70 unexpected
 app --orders o.json -p "ListOrders(C42)" -p "CancelOrder(1001)"     # in order, stop at the first failure
 app --orders o.json -p --script orders.cmdr --continue                # every line; the first failure's code
+(app --orders o.json -p "ListOrders(C42)" --output json | ConvertFrom-Json).value   # JSON in place of the app's text
 app --orders o.json -p
 echo $LASTEXITCODE        # 64: misused switches, message on stderr, nothing built
 ```
 
 Scripts skip blank lines and lines starting with `#`; `Exit()` ends them. The outcomes go to the attached
-outputs without a prompt; with none attached, one JSON line per line other than `Exit()`, and no exit outcome. `RunMode`
-(`Prompt`, `Process`, `Embedded`) in the services tells `OnStart` how the app was started, so a banner stays
-out of `-p` runs. See [the user guide](../docs/user-guide/runs-and-scripts.md).
+outputs without a prompt; with none attached, one JSON line per line other than `Exit()`, and no exit outcome.
+`--output json` puts those same JSON lines in place of the app's text outputs on the console (`app.Console.Output`
+or `Console.Out`), keeps its other outputs (files, `Console.Error`, custom sinks) and leaves the exit codes as they
+are. `RunMode` (`Prompt`, `Process`, `Embedded`) in the services tells `OnStart` how the app was started, so a
+banner stays out of `-p` runs. See [the user guide](../docs/user-guide/runs-and-scripts.md).
 
 ---
 
@@ -238,10 +241,14 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 | Pipeline behaviours, logging | ❌ not started |
 | Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; built-in JSON (`JsonFormatter`, `AddJsonOutput`), the default when no output is attached |
 | Embedding | ✅ `app.BuildSessionAsync()` and `app.AddEventOutput()` for a form or service; `services.AddCommandeer(assemblies)` and `ICommandSessionFactory` in any container, the same registration `RunAsync` uses; one line at a time, outputs on the caller's context |
-| Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`; exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches; `RunMode` in the services; ❌ `-r` and `--output json` not yet |
+| Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches; `RunMode` in the services; ❌ `-r` not yet |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
+
+* `app -p "line" --output json` (Cmd) replaces the app's text outputs on the console with one line of the JSON
+  standard per line, without the exit outcome; the other outputs keep running and the exit codes do not change.
+  `--output` with any value other than `json`, with no value, or without `-p` exits 64.
 
 * `Commandeer.Cmd` has `app.RunOrProcessAsync(assemblies)`: end `Main` with `return await app.RunOrProcessAsync();`
   and the app runs `-p "line"` and `-p --script file` in a new process with exit codes, or the prompt without
@@ -340,8 +347,8 @@ of the first four ends in a sample you can run:
 2. **Inside other apps (M2):** the session hosted in another app (done: `BuildSessionAsync`,
    `AddEventOutput`, `AddCommandeer`, H3; the weather sample library, D1; the weather WinForms sample, which
    draws a typed query result as a chart, D2).
-3. **From another window (M3):** `app -p "line"` and scripts with exit codes (done, A3), and `app -r "line"` to
-   drive a running app from a second terminal.
+3. **From another window (M3):** `app -p "line"` and scripts with exit codes (done, A3), `--output json` (done,
+   A9), and `app -r "line"` to drive a running app from a second terminal.
 4. **ASP.NET (M4):** the `Commandeer.Asp` package added to an existing DI stack, questioned with `-r` and `-p`;
    the weather web sample with a chart page.
 5. Then the pipeline behaviours (M5), startup configuration in `Commandeer.App` (M6), richer command parameters

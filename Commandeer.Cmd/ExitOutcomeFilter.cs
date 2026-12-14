@@ -3,7 +3,8 @@ using Commandeer.Console;
 namespace Commandeer.Cmd;
 
 /// <summary>
-/// Wraps the JSON written to stdout in a <c>-p</c> run so it leaves exit outcomes out: one line in gives one JSON
+/// Wraps the JSON written to stdout in a <c>-p</c> run, the default when the app attached no output and the one
+/// <c>--output json</c> puts in place of the console text, so it leaves exit outcomes out: one line in gives one JSON
 /// line out (design D29). Every other outcome goes on to the wrapped <see cref="IOutputSink"/>.
 /// </summary>
 /// <param name="inner">The JSON output on stdout, a <see cref="TextSink"/> with <see cref="JsonFormatter"/>.</param>

@@ -244,4 +244,22 @@ public class BookingTextFormatterTests
             "Id  Name             Rooms  Types",
             "H1  HotelCalifornia  4      SGL, DBL")));
     }
+
+    [Test]
+    public async Task OutputJson_ReplacesTheTable()
+    {
+        _dataContext.Hotels.Add(TestData.HotelCalifornia());
+
+        var text = await RunProcess("-p", "Hotels()", "--output", "json");
+        var lines = text.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(lines, Has.Length.EqualTo(1));
+            Assert.That(lines[0], Does.StartWith("{\"line\":\"Hotels()\",\"kind\":\"result\""));
+            Assert.That(lines[0], Does.Contain("\"value\":[").And.Contain("\"H1\""));
+            Assert.That(text, Does.Not.Contain("✓").And.Not.Contain("HotelCalifornia  4"));
+            Assert.That(text, Does.Not.Contain(BookingTextFormatter.Banner));
+        });
+    }
 }

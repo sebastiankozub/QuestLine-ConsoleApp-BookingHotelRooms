@@ -41,7 +41,9 @@ Blank lines go to no output.
 An app with no output attached writes each outcome as one JSON line to `app.Console.Output` (`Console.Out`
 by default, the same writer as the prompt). Attaching any output replaces this default; to keep JSON next
 to your own outputs, attach it like the others. A prompt you set is written to the same writer, before each
-line, so leave `app.Console.Prompt` empty (the default) when another program reads the JSON:
+line, so leave `app.Console.Prompt` empty (the default) when another program reads the JSON. In a `-p` run,
+`--output json` puts the same JSON in place of your text on the console without changing the app (see
+[Runs and scripts](runs-and-scripts.md)):
 
 ```csharp
 app.AddTextOutput(Console.Out, new OrdersTextFormatter());   // your text on the console
