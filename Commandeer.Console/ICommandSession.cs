@@ -24,7 +24,7 @@ public interface ICommandSession
     /// Parses <paramref name="line"/>, answers <c>Help</c> and <c>Exit</c>, sends anything else through the
     /// dispatcher, then passes the outcome to every attached <see cref="IOutputSink"/> (not for blank lines). A
     /// handler that throws, including one whose own timeout throws <see cref="OperationCanceledException"/>, gives a
-    /// failed outcome. A sink that throws gets the outcome again as <see cref="Error.Unexpected"/>; the other sinks
+    /// failed outcome. A sink that throws gets the outcome again as <see cref="Error.Unexpected"/>, without the request; the other sinks
     /// and the caller get it unchanged. Once the request has run, its outcome reaches every sink and the caller even
     /// if <paramref name="cancellationToken"/> is cancelled meanwhile. The session stays open.
     /// </summary>

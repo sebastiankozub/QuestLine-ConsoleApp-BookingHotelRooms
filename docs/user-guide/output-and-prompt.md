@@ -40,7 +40,8 @@ Blank lines go to no output.
 
 An app with no output attached writes each outcome as one JSON line to `app.Console.Output` (`Console.Out`
 by default, the same writer as the prompt). Attaching any output replaces this default; to keep JSON next
-to your own outputs, attach it like the others:
+to your own outputs, attach it like the others. A prompt you set is written to the same writer, before each
+line, so leave `app.Console.Prompt` empty (the default) when another program reads the JSON:
 
 ```csharp
 app.AddTextOutput(Console.Out, new OrdersTextFormatter());   // your text on the console
@@ -63,9 +64,11 @@ Each line is one object: `line`, `kind`, `request` (the request's public propert
 - `kind` is `result`, `help`, `exit` or `parseError`.
 - `Unit` is `null`, at the top (`"value":null`) and inside a value; `error.details` is always there, empty when there are none.
 - Names are camelCase, enums are their names (`"SGL"`), `DateOnly` is `"2027-01-15"`, and text such as
-  `"Café"` is not escaped beyond what JSON needs.
-- A value JSON can't write (a cycle, a delegate) makes the JSON output throw, so it gets an `Unexpected`
-  error for that line instead (see "Failures in an output" below).
+  `"Café"` is not escaped beyond what JSON needs. Text JSON can't hold (a lone UTF-16 surrogate) is written
+  as `\uFFFD`.
+- A value or request JSON can't write (a cycle, a delegate, a property that throws) makes the JSON output
+  throw, so it gets an `Unexpected` error for that line instead, with `"request":null` (see "Failures in an
+  output" below).
 
 `JsonFormatter` is the formatter behind it; pass it to `AddTextOutput` or use it in your own sink if you
 need it elsewhere. Its settings can't be changed yet.
@@ -82,8 +85,8 @@ public sealed class OrdersTextFormatter : IOutputFormatter
 {
     public string Format(SessionOutcome outcome) => outcome.Kind switch
     {
-        OutcomeKind.Exit => "Bye",
         _ when outcome.Result.IsFailure => outcome.Result.Error.ToString(),     // "[NotFound] No such order."
+        OutcomeKind.Exit => "Bye",
         OutcomeKind.Help => string.Join(Environment.NewLine,
             ((IReadOnlyList<CommandInfo>)outcome.Result.Value).Select(c => c.Usage)),
         _ => (outcome.Request, outcome.Result.Value) switch
@@ -109,23 +112,30 @@ public sealed class AuditSink(IAuditLog log) : IOutputSink
 {
     public ValueTask WriteAsync(SessionOutcome outcome, CancellationToken cancellationToken)
     {
-        if (outcome.Request is ICommand) log.Record(outcome.Line, outcome.Result.IsSuccess);
+        if (outcome.Request is { } request && IsCommand(request)) log.Record(outcome.Line, outcome.Result.IsSuccess);
         return ValueTask.CompletedTask;
     }
+
+    // ICommand or ICommand<T>; queries, Help() and Exit() are not recorded
+    private static bool IsCommand(object request) => request.GetType().GetInterfaces().Any(i =>
+        i == typeof(ICommand) || i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICommand<>));
 }
 ```
 
 ### Failures in an output
 
-If an output throws, it gets the same outcome again with an `Unexpected` failure carrying the exception's
-message, so it can still say something. If it throws again, that is ignored. The other outputs get the
-outcome unchanged and the session goes on. This holds for cancellation too: once a line has run, its outcome
-reaches every output, even if the caller cancels while the outputs are writing.
+If an output throws, it gets the outcome again with the same line and kind, no request (the request may be
+what it failed on) and an `Unexpected` failure carrying the exception's message, so it can still say
+something. If it throws again, that is ignored. The other outputs get the outcome unchanged and the session
+goes on. This holds for cancellation too: once a line has run, its outcome reaches every output, even if the
+caller cancels while the outputs are writing. In a formatter, check `IsFailure` before `Kind`, or a failed
+exit looks like a normal one.
 
 ## The prompt
 
 The console host writes `app.Console.Prompt` before each line is read; it may be several lines, such as a
-banner. It goes to `app.Console.Output` (`Console.Out` by default). The prompt is empty by default, so
+banner. It goes to `app.Console.Output`; until you set that, it is whatever `Console.Out` is when the
+prompt is written, so a `Console.SetOut` after `CreateBuilder` counts. The prompt is empty by default, so
 nothing is written.
 
 ```csharp

@@ -61,8 +61,8 @@ sealed class OrdersTextFormatter : IOutputFormatter
 {
     public string Format(SessionOutcome outcome) => outcome.Kind switch
     {
-        OutcomeKind.Exit => "Bye",
         _ when outcome.Result.IsFailure => outcome.Result.Error.ToString(),     // "[NotFound] No such order."
+        OutcomeKind.Exit => "Bye",
         OutcomeKind.Help => string.Join(Environment.NewLine,
             ((IReadOnlyList<CommandInfo>)outcome.Result.Value).Select(c => c.Usage)),
         _ => outcome.Result.Value switch

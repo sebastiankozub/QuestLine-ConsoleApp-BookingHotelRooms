@@ -91,13 +91,15 @@ public class BookRoomHandler(IBookingStore store, IAvailabilityReader availabili
 ```csharp
 public sealed class BookingTextFormatter : IOutputFormatter                                 // H2a, S4
 {
-    public string Format(SessionOutcome outcome) => outcome.Result switch
+    public string Format(SessionOutcome outcome) => outcome switch
     {
-        { IsFailure: true } failed => $"✗ {failed.Error.Message}",
-        { Value: IReadOnlyList<HotelSummary> hotels } => Table.Of(hotels, h => h.Id, h => h.Name, h => h.Rooms),
-        { Value: AvailabilityResponse a } => string.Join(Environment.NewLine, a.Days.Select(d => $"{d.Day:yyyyMMdd}  {d.Free}")),
-        { Value: Unit } => "✓",
-        var ok => $"✓ {ok.Value}",
+        { Result.IsFailure: true } => $"✗ {outcome.Result.Error.Message}",                 // first: a failed exit too
+        { Kind: OutcomeKind.Help } => Table.Of((IReadOnlyList<CommandInfo>)outcome.Result.Value, c => c.Usage),
+        { Kind: OutcomeKind.Exit } => "",                                                     // nothing to say on leaving
+        { Result.Value: IReadOnlyList<HotelSummary> hotels } => Table.Of(hotels, h => h.Id, h => h.Name, h => h.Rooms),
+        { Result.Value: AvailabilityResponse a } => string.Join(Environment.NewLine, a.Days.Select(d => $"{d.Day:yyyyMMdd}  {d.Free}")),
+        { Result.Value: Unit } => "✓",
+        _ => $"✓ {outcome.Result.Value}",
     };
 }
 ```

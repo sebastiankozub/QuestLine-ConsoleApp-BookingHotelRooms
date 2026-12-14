@@ -237,8 +237,9 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 * Only the caller's own cancellation passes through the dispatcher and the session. A handler whose own
   timeout throws `OperationCanceledException` (an `HttpClient` timeout, for example) gets
   `Error.Unexpected` with that exception's message, like any other fault.
-* `ShowError` also receives failures on the way to the screen: the session throwing, or the shell's own
-  `ShowResult`, `ShowHelp` or `ShowExit` throwing. The message is the exception's own (`ex.Message`).
+* Failures on the way to the screen got a message too (then `ShowError`, replaced by outputs in H2a): an
+  output that throws gets the outcome again as `Unexpected` with the exception's own message (`ex.Message`),
+  and a fault in the session itself ends `RunAsync`.
 * `Error.Conflict`, `Error.Forbidden` and `Error.Cancelled` are built in, and every error factory takes
   optional details: `Error.Validation("Dates are wrong.", new ErrorDetail("from", "must be before to"))`.
   `Error.ToString()` lists each detail on its own line under `[Code] Message`. Nothing in the framework
@@ -261,6 +262,11 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
   outcome as one JSON line (`line`, `kind`, `request`, then `value` or `error` with code, message and
   details) to `app.Console.Output`. `app.AddJsonOutput(writer)` attaches the same JSON to any writer;
   attaching any output replaces the default.
+* **Review leftovers (F8).** An output that throws gets its `Unexpected` retry without the request (the request
+  may be what it failed on), so a JSON output still writes a line with `"request":null`; a lone surrogate in
+  JSON text is written as `\uFFFD`. `app.Console.Output` reads `Console.Out` when the prompt is written, so a
+  `Console.SetOut` after `CreateBuilder` counts. The prompt goes to the same writer as the JSON default:
+  leave it empty when a program reads the JSON.
 
 ---
 

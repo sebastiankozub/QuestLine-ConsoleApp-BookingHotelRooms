@@ -87,8 +87,9 @@ internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispa
     // No ConfigureAwait(false): sinks run on the caller's context (design 6.1, H3).
     // The line has already run, so its outcome reaches every sink and the caller even when the caller cancels now:
     // a sink may stop its own write on the token, but what it throws, cancellation included, stays with it.
-    // A sink that throws gets the outcome again as Unexpected, with the same message rule as the dispatcher; a
-    // second throw has nowhere left to go and is dropped. The other sinks and the caller get the original.
+    // A sink that throws gets the outcome again as Unexpected, with the same message rule as the dispatcher and no
+    // request, since the request may be what it failed on (a JSON output that can't write it); a second throw has
+    // nowhere left to go and is dropped. The other sinks and the caller get the original.
     private async Task DeliverAsync(SessionOutcome outcome, CancellationToken cancellationToken)
     {
         foreach (var sink in _sinks)
@@ -101,7 +102,7 @@ internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispa
             {
                 try
                 {
-                    await sink.WriteAsync(outcome with { Result = Result.Failure<object>(Error.Unexpected(ex.Message)) }, cancellationToken);
+                    await sink.WriteAsync(outcome with { Request = null, Result = Result.Failure<object>(Error.Unexpected(ex.Message)) }, cancellationToken);
                 }
                 catch (Exception)
                 {

@@ -257,11 +257,15 @@ A formatter turns an outcome into text and knows nothing about where the text go
 ```csharp
 public sealed class OrdersTextFormatter : IOutputFormatter
 {
-    public string Format(SessionOutcome outcome) => outcome.Result switch
+    public string Format(SessionOutcome outcome) => outcome switch
     {
-        { IsFailure: true } failed => $"{outcome.Line}: {failed.Error}",
-        { Value: OrderList list } => string.Join(Environment.NewLine, list.Orders),
-        var ok => ok.Value.ToString() ?? "",
+        { Result.IsFailure: true } => $"{outcome.Line}: {outcome.Result.Error}",     // first: a failed exit too
+        { Kind: OutcomeKind.Help } => string.Join(Environment.NewLine,
+            ((IReadOnlyList<CommandInfo>)outcome.Result.Value).Select(c => c.Usage)),
+        { Kind: OutcomeKind.Exit } => "Bye",
+        { Result.Value: OrderList list } => string.Join(Environment.NewLine, list.Orders),
+        { Result.Value: Unit } => "OK",
+        _ => outcome.Result.Value.ToString() ?? "",
     };
 }
 ```

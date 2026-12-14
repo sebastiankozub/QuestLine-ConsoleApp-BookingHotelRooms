@@ -7,12 +7,16 @@ namespace Commandeer.Console;
 /// </summary>
 /// <remarks>
 /// Attach one with <see cref="CommandeerApp.AddOutput"/>; with none attached, the console host writes JSON
-/// (<see cref="JsonFormatter"/>). A sink that throws gets the same outcome again with an
-/// <see cref="Cqrs.Abstractions.Error.Unexpected"/> result; the other sinks and the session go on.
+/// (<see cref="JsonFormatter"/>). A sink that throws gets the outcome again without its request (it may be what
+/// failed) and with an <see cref="Cqrs.Abstractions.Error.Unexpected"/> result; the other sinks and the session go on.
 /// </remarks>
 public interface IOutputSink
 {
-    /// <summary>Takes one outcome. Called once per line, after the line was executed, and once when the session closes.</summary>
+    /// <summary>
+    /// Takes one outcome. Called for every line but blank ones, after the line was executed, and with one exit outcome
+    /// at the end of input unless <c>Exit()</c> already closed the session. When it throws, it is called once more
+    /// with the same line and kind, no request and an <see cref="Cqrs.Abstractions.Error.Unexpected"/> result.
+    /// </summary>
     /// <param name="outcome">What the line led to; its <see cref="SessionOutcome.Result"/> holds the handler's C# value.</param>
     /// <param name="cancellationToken">
     /// The token the line was executed with. A sink may stop its own write on it; what it throws stays with this sink
