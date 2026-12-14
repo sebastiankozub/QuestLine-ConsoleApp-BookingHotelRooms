@@ -3,6 +3,8 @@
     "path": "Commandeer.sln",
     "projects": [
       "Commandeer.Architecture.Tests\\Commandeer.Architecture.Tests.csproj",
+      "Commandeer.Asp.Tests\\Commandeer.Asp.Tests.csproj",
+      "Commandeer.Asp\\Commandeer.Asp.csproj",
       "Commandeer.Cmd.Tests\\Commandeer.Cmd.Tests.csproj",
       "Commandeer.Cmd\\Commandeer.Cmd.csproj",
       "Commandeer.Console.Tests\\Commandeer.Console.Tests.csproj",

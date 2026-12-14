@@ -14,6 +14,7 @@ public class NamingTests
         typeof(Commandeer.Cqrs.CqrsServiceCollectionExtensions).Assembly,
         typeof(Commandeer.Console.CommandeerApp).Assembly,
         Assembly.Load("Commandeer.Cmd"),
+        Assembly.Load("Commandeer.Asp"),
     ];
 
     [TestCaseSource(nameof(FrameworkAssemblies))]
