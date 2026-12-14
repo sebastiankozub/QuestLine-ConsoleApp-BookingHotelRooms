@@ -89,7 +89,10 @@ internal sealed class ForecastForm(string[] args) : Form
 
     /// <summary>
     /// The session of <see cref="WeatherDesktopApp.Create"/>, its outcomes going to <see cref="Show"/>; no console.
-    /// Built on the UI thread, so lines from a terminal (<c>-r</c>) run there too and are shown like typed ones.
+    /// Built on the UI thread, so lines from a terminal (<c>-r</c>) run there too and are shown like typed ones. That
+    /// holds because <see cref="StartSession"/> calls this synchronously from <see cref="OnLoad"/>, and the framework
+    /// captures <see cref="SynchronizationContext.Current"/> before its first await (<c>CommandeerApp.StartAsync</c>);
+    /// <c>DrivenFromTerminalTests.Remote_line_runs_on_the_forms_ui_thread</c> checks it.
     /// </summary>
     /// <returns>The open session.</returns>
     private async Task<ICommandSession> BuildSessionAsync()

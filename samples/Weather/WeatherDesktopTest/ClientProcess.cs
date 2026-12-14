@@ -23,10 +23,10 @@ internal sealed class ClientProcess : IDisposable
     private ClientProcess(Process process) => _process = process;
 
     /// <summary>Everything the process wrote to stdout so far, line endings as <c>\n</c>.</summary>
-    public string Output { get { lock (_output) return _output.ToString().Replace("\r\n", "\n"); } }
+    public string Output { get { lock (_output) return _output.ToString(); } }
 
     /// <summary>Everything the process wrote to stderr so far, line endings as <c>\n</c>.</summary>
-    public string Error { get { lock (_error) return _error.ToString().Replace("\r\n", "\n"); } }
+    public string Error { get { lock (_error) return _error.ToString(); } }
 
     /// <summary>
     /// Starts <c>WeatherDesktop.dll</c> from the test output folder with <paramref name="args"/>, its working folder
@@ -96,16 +96,36 @@ internal sealed class ClientProcess : IDisposable
         _process.Dispose();
     }
 
-    // copies what the process writes into text as it comes, until the stream ends; Output and Error turn line
-    // endings into \n when read, so a \r\n split across two reads is still one line ending
-    private static async Task ReadAsync(StreamReader reader, StringBuilder text)
+    /// <summary>
+    /// Copies what a process writes into <paramref name="text"/> as it comes, until the stream ends, with each
+    /// <c>\r\n</c> turned into <c>\n</c> once, as it is read. A <c>\r</c> at the end of a read waits for the next one, so
+    /// a pair split across two reads is still one line ending; a <c>\r</c> on its own is kept, also the last one. The
+    /// same copy as the booking tests' <c>AppProcess</c>: the test projects do not reference each other.
+    /// </summary>
+    /// <param name="reader">The process's stdout or stderr.</param>
+    /// <param name="text">The text read so far; locked while a chunk is appended.</param>
+    /// <returns>A task that ends with the stream.</returns>
+    internal static async Task ReadAsync(TextReader reader, StringBuilder text)
     {
         var buffer = new char[4096];
+        var pending = false;                                            // a \r ended the previous read
         int read;
         while ((read = await reader.ReadAsync(buffer)) > 0)
         {
+            var chunk = new string(buffer, 0, read);
+            if (pending)
+                chunk = "\r" + chunk;
+
+            pending = chunk.EndsWith('\r');
+            if (pending)
+                chunk = chunk[..^1];
+
             lock (text)
-                text.Append(buffer, 0, read);
+                text.Append(chunk.Replace("\r\n", "\n"));
         }
+
+        if (pending)
+            lock (text)
+                text.Append('\r');
     }
 }

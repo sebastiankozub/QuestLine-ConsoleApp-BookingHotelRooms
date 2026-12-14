@@ -79,18 +79,29 @@ internal sealed class AppProcess : IDisposable
         await _process.StandardInput.FlushAsync();
     }
 
-    /// <summary>Waits until stdout holds <paramref name="text"/>.</summary>
+    /// <summary>Waits until stdout holds <paramref name="text"/>, at least <paramref name="times"/> times.</summary>
     /// <param name="text">The text to wait for.</param>
+    /// <param name="times">How often it must be there, for a prompt written again after each line.</param>
     /// <exception cref="TimeoutException">It did not come within <see cref="Timeout"/>, or the process ended first.</exception>
-    public async Task WaitForOutputAsync(string text)
+    public async Task WaitForOutputAsync(string text, int times = 1)
     {
         var until = DateTime.UtcNow + Timeout;
-        while (!Output.Contains(text, StringComparison.Ordinal))
+        while (Count(Output, text) < times)
         {
             if (DateTime.UtcNow > until || _outputRead.IsCompleted)
-                throw new TimeoutException($"No '{text}' on stdout. Stdout: {Output} Stderr: {Error}");
+                throw new TimeoutException($"No '{text}' ({times} times) on stdout. Stdout: {Output} Stderr: {Error}");
             await Task.Delay(50);
         }
+    }
+
+    // how often text occurs in output, not overlapping
+    private static int Count(string output, string text)
+    {
+        var count = 0;
+        for (var at = output.IndexOf(text, StringComparison.Ordinal); at >= 0;
+             at = output.IndexOf(text, at + text.Length, StringComparison.Ordinal))
+            count++;
+        return count;
     }
 
     /// <summary>Waits until the process ends and its output is read.</summary>
@@ -128,15 +139,35 @@ internal sealed class AppProcess : IDisposable
         _process.Dispose();
     }
 
-    // copies what the process writes into text as it comes, until the stream ends; line endings become \n
-    private static async Task ReadAsync(StreamReader reader, StringBuilder text)
+    /// <summary>
+    /// Copies what a process writes into <paramref name="text"/> as it comes, until the stream ends, with each
+    /// <c>\r\n</c> turned into <c>\n</c> once, as it is read. A <c>\r</c> at the end of a read waits for the next one, so
+    /// a pair split across two reads is still one line ending; a <c>\r</c> on its own is kept, also the last one.
+    /// </summary>
+    /// <param name="reader">The process's stdout or stderr.</param>
+    /// <param name="text">The text read so far; locked while a chunk is appended.</param>
+    /// <returns>A task that ends with the stream.</returns>
+    internal static async Task ReadAsync(TextReader reader, StringBuilder text)
     {
         var buffer = new char[4096];
+        var pending = false;                                            // a \r ended the previous read
         int read;
         while ((read = await reader.ReadAsync(buffer)) > 0)
         {
+            var chunk = new string(buffer, 0, read);
+            if (pending)
+                chunk = "\r" + chunk;
+
+            pending = chunk.EndsWith('\r');
+            if (pending)
+                chunk = chunk[..^1];
+
             lock (text)
-                text.Append(buffer, 0, read).Replace("\r\n", "\n");
+                text.Append(chunk.Replace("\r\n", "\n"));
         }
+
+        if (pending)
+            lock (text)
+                text.Append('\r');
     }
 }
