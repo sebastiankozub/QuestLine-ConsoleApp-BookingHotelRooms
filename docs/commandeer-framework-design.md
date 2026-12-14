@@ -457,7 +457,7 @@ A **host** owns input and decides where output goes:
 | terminal window | input line with history in a full-screen terminal UI | output pane | add-on package (6.9) |
 | attach pipe | lines from an `-r` client in another window, into any of the hosts above | JSON back over the pipe | built in (6.10); as a hosted service in the Asp package (6.11, 2.2) |
 
-**Output** (plan slice H2) keeps the result a C# object to the end:
+**Output** (plan slices H2a and H2b) keeps the result a C# object to the end:
 
 ```csharp
 public interface IOutputSink   { ValueTask WriteAsync(SessionOutcome outcome, CancellationToken ct); }
@@ -489,7 +489,7 @@ the service provider. A constructor that rejects a value (F6) gives kind parse e
 `Validation`: the kind says where the line stopped, the code says why.
 
 `IConsoleShell` is today's single presentation class: the console host passes it each outcome
-(`ShowResult`, `ShowError`, `ShowHelp`, `ShowExit`) and it no longer sends requests. H2 deletes it: the
+(`ShowResult`, `ShowError`, `ShowHelp`, `ShowExit`) and it no longer sends requests. H2a deletes it: the
 booking sample's shell becomes its `BookingTextFormatter`, and the prompt it showed becomes a console-host option
 (`app.Console.Prompt`).
 

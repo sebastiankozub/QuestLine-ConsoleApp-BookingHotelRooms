@@ -25,7 +25,7 @@ Then type, for example, `Help()`, `Search(H1, 30, SGL)`, `Availability(H1, 20240
 ## What it shows
 
 * Typed queries and commands with handlers that hold only logic, and rules in validators.
-* The app's own text: today `BookingShell`; after plan slice H2 a `BookingTextFormatter` injected into
+* The app's own text: today `BookingShell`; after plan slice H2a a `BookingTextFormatter` injected into
   the framework, next to the built-in JSON output.
 * Planned polish (sample track 3.5.1): one consistent output layout (S4), Ctrl+C, colours, history and
   completion (S5), the smoke script as a `-p` script and driving the running app from another window
