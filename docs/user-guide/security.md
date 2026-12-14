@@ -83,7 +83,7 @@ Each guarantee is a test in `Commandeer.Cmd.Tests` (Windows and Linux tests run 
 | Local only: the Windows pipe denies NETWORK and admits only the app's account; a later Linux app never tightens the shared socket folder | `AttachEndpointTests.Pipe_denies_network`, `AttachEndpointTests.Linux_socket_is_private_to_the_user`, `Later_app_leaves_the_folders_mode_alone` |
 | An operators group is admitted by the pipe (ACL, socket group and modes) only when named, and an unknown one stops the app | `AttachSecurityTests.Operators_group_is_admitted_on_Windows`, `Operators_group_is_admitted_on_Linux`, `Unknown_operators_group_fails_at_startup` |
 | The client sends nothing to a pipe it does not trust | `AttachSecurityTests.Client_refuses_a_pipe_it_does_not_trust`, `Client_refuses_a_socket_it_does_not_trust`, `Client_refuses_a_socket_of_another_user` |
-| A remote caller's Windows identity is released with its connection | `AttachSecurityTests.Caller_identity_is_disposed_with_its_connection` |
+| A remote caller's Windows identity is released with its connection, and not before a line still running on it ends | `AttachSecurityTests.Caller_identity_is_disposed_with_its_connection`, `AttachSecurityTests.Caller_identity_outlives_a_line_running_at_stop` |
 | A persistent fault of the pipe does not spin | `AttachSecurityTests.Persistent_listener_fault_backs_off` |
 
 ## Production checklist

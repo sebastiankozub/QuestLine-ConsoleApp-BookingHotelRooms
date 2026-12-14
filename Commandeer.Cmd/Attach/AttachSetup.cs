@@ -63,6 +63,19 @@ internal sealed class AttachSetup : ISessionHook
     internal TimeSpan AcceptBackOff { get; set; } = TimeSpan.FromMilliseconds(50);
 
     /// <summary>
+    /// How long stopping the <see cref="AttachServer"/> waits for its connections, a line still running on one among
+    /// them, before <see cref="AttachServer.DisposeAsync"/> returns: 5 seconds, shortened by tests. A test seam; the line
+    /// itself is not cut off and keeps its caller until it ends.
+    /// </summary>
+    internal TimeSpan StopWait { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The <see cref="AttachServer"/> that <see cref="StartAsync"/> started last, or null before. A test seam, so a test
+    /// can stop the server while a line runs: the session's own dispose waits for the running line first.
+    /// </summary>
+    internal AttachServer? Server { get; private set; }
+
+    /// <summary>
     /// Checks what the app declared, before any <see cref="CommandeerApp.OnStart"/> action: the mapping against the app's
     /// commands, and, once <see cref="AttachExtensions.EnableAttach"/> was called, the app's name, the operators group and
     /// the limits, whatever the configuration says (a bad declaration is bad in code).
@@ -114,7 +127,8 @@ internal sealed class AttachSetup : ISessionHook
         var audit = new AttachAudit(loggers?.CreateLogger(AttachAudit.Category) ?? NullLogger.Instance);
 
         var listener = Listen(name, Environment.ProcessId);
-        var server = new AttachServer(listener, hosted, map, audit, Options, ReadCaller, AcceptBackOff);
+        var server = new AttachServer(listener, hosted, map, audit, Options, ReadCaller, AcceptBackOff, StopWait);
+        Server = server;
         server.Start();
 
         return Task.FromResult<IAsyncDisposable?>(server);

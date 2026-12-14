@@ -173,7 +173,7 @@ line. A leading UTF-8 byte order mark on the connection's first request, as Wind
 * **As its caller.** The line runs only when its caller may run it ([Who may run what](#who-may-run-what)), and
   its handlers get that caller through `ICaller`. The caller flows with the line's async context: a task or
   timer a handler starts keeps seeing it after the line ended (on Windows its identity is released when the
-  connection closes).
+  connection closes, and not before a line still running on it ends, also when the app stops).
 * **On your UI thread.** A line from the pipe runs on the `SynchronizationContext` that was current when the
   session was built: built from a form's `Load`, your outputs run on its UI thread as for a line typed there.
 * **Not mapped.** A line naming anything else gets exactly the parse error of an unknown command
@@ -211,7 +211,7 @@ connection that sends nothing (closed when idle) writes no event.
 | `Outcome` | When |
 |---|---|
 | `Succeeded` | the line ran and succeeded (a remote `Exit()` too, with request type `ExitCommand`) |
-| `Failed` | it ran and failed (a failed result, a parse error of a mapped command), or the session closed while it ran |
+| `Failed` | it ran and failed (a failed result, a parse error of a mapped command), or the session closed or the server stopped while it ran |
 | `Unmapped` | it named nothing that is mapped |
 | `Anonymous` | the caller could not be identified |
 | `Refused` | a caller failing a check (with its request type), not a request, a `token` field, an empty line, or the session closed while the line waited |

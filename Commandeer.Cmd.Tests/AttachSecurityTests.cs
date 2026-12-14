@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.Versioning;
@@ -426,6 +427,206 @@ public class AttachSecurityTests
             Assert.That(identity.Disposals, Is.EqualTo(1), "once");
             Assert.That(Code(anonymousReply), Is.EqualTo("Forbidden"), "an anonymous caller has nothing to dispose");
         });
+    }
+
+    // a caller reader that gives each new connection a DisposableIdentity named by the next of names, kept by name
+    private static Func<Stream, ClaimsPrincipal?> Callers(ConcurrentDictionary<string, DisposableIdentity> identities, params string[] names)
+    {
+        var next = new ConcurrentQueue<string>(names);
+        return _ =>
+        {
+            if (!next.TryDequeue(out var name))
+                return null;
+            var identity = new DisposableIdentity(name);
+            identities[name] = identity;
+            return new ClaimsPrincipal(identity);
+        };
+    }
+
+    [Test]
+    public async Task Caller_identity_outlives_a_line_running_at_stop()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _log.BeforeNote = note => note.Text == "a" ? release.Task : Task.CompletedTask;
+        var identities = new ConcurrentDictionary<string, DisposableIdentity>();
+        var app = CreateApp(app => app.MapAttach<NoteCommand>());
+        var setup = AttachExtensions.SetupOf(app);
+        setup.ReadCaller = Callers(identities, "alice");
+        await using var session = await BuildAsync(app);
+        await using var client = await ConnectAsync();
+
+        try
+        {
+            var reply = client.SendAsync("Note(a)");
+            await WaitUntil(() => _log.Entries.Contains("start a"), "Note(a) runs");
+            var alice = identities["alice"];
+
+            var stopping = setup.Server!.DisposeAsync().AsTask();
+            var replied = await reply.WaitAsync(Patience);
+            await Task.Delay(200);
+            var disposedWhileHeld = alice.Disposed;
+
+            release.SetResult();
+            await WaitUntil(() => alice.Disposed, "alice's identity is disposed");
+            await stopping.WaitAsync(Patience);
+            var events = AuditEvents;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(replied, Is.Null, "no reply: the connection closed at once");
+                Assert.That(disposedWhileHeld, Is.False, "kept while the handler runs");
+                Assert.That(alice.Disposals, Is.EqualTo(1), "once, after the line ended");
+                Assert.That(events, Has.Count.EqualTo(1));
+                Assert.That(events.Single().Fields["Line"], Is.EqualTo("Note(a)"));
+                Assert.That(events.Single().Fields["Outcome"], Is.EqualTo("Failed"), "it ran; the server stopped");
+                Assert.That(events.Single().Fields["RequestType"], Is.EqualTo(nameof(NoteCommand)));
+            });
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Test]
+    public async Task Line_cancelled_by_stop_is_audited_as_failed()
+    {
+        var identities = new ConcurrentDictionary<string, DisposableIdentity>();
+        bool? disposedWhenCancelled = null;
+        _log.BeforeNote = async _ =>
+        {
+            try
+            {
+                await Task.Delay(Timeout.Infinite, _log.NoteToken);
+            }
+            catch (OperationCanceledException)
+            {
+                // the handler takes a moment to wind up once cancelled: the caller is still its own meanwhile
+                _log.Entries.Enqueue("cancelled a");
+                await Task.Delay(200);
+                disposedWhenCancelled = identities["alice"].Disposed;
+                throw;
+            }
+        };
+        var app = CreateApp(app => app.MapAttach<NoteCommand>());
+        var setup = AttachExtensions.SetupOf(app);
+        setup.ReadCaller = Callers(identities, "alice");
+        await using var session = await BuildAsync(app);
+        await using var client = await ConnectAsync();
+
+        var reply = client.SendAsync("Note(a)");
+        await WaitUntil(() => _log.Entries.Contains("start a"), "Note(a) runs");
+
+        await setup.Server!.DisposeAsync().AsTask().WaitAsync(Patience);
+        await WaitUntil(() => identities["alice"].Disposed, "alice's identity is disposed");
+        var replied = await reply.WaitAsync(Patience);
+        var events = AuditEvents;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(replied, Is.Null, "no reply: the connection closed");
+            Assert.That(_log.Entries, Has.Some.EqualTo("cancelled a"), "the handler saw the stop on its token");
+            Assert.That(_log.Entries, Has.None.EqualTo("end a"));
+            Assert.That(disposedWhenCancelled, Is.False, "disposed only after the handler ended");
+            Assert.That(identities["alice"].Disposals, Is.EqualTo(1));
+            Assert.That(events, Has.Count.EqualTo(1));
+            Assert.That(events.Single().Fields["Line"], Is.EqualTo("Note(a)"));
+            Assert.That(events.Single().Fields["Outcome"], Is.EqualTo("Failed"), "it started, so it ran");
+            Assert.That(events.Single().Fields["RequestType"], Is.EqualTo(nameof(NoteCommand)));
+        });
+    }
+
+    [Test]
+    public async Task Line_waiting_at_stop_is_released_at_once()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _log.BeforeNote = note => note.Text == "a" ? release.Task : Task.CompletedTask;
+        var identities = new ConcurrentDictionary<string, DisposableIdentity>();
+        var app = CreateApp(app => app.MapAttach<NoteCommand>());
+        var setup = AttachExtensions.SetupOf(app);
+        setup.ReadCaller = Callers(identities, "alice", "bob");
+        await using var session = await BuildAsync(app);
+        await using var aliceClient = await ConnectAsync();
+        await using var bobClient = await ConnectAsync();
+
+        try
+        {
+            var aliceReply = aliceClient.SendAsync("Note(a)");
+            await WaitUntil(() => _log.Entries.Contains("start a"), "Note(a) runs");
+            var bobReply = bobClient.SendAsync("Note(b)");
+            await WaitUntil(() => identities.ContainsKey("bob"), "bob's line arrived");
+            await Task.Delay(200);
+            var alice = identities["alice"];
+            var bob = identities["bob"];
+
+            var stopping = setup.Server!.DisposeAsync().AsTask();
+            await WaitUntil(() => bob.Disposed, "bob's identity is disposed while Note(a) is held");
+            var aliceDisposedWhileHeld = alice.Disposed;
+            var bobEvent = AuditEvents.SingleOrDefault(e => (string?)e.Fields["Line"] == "Note(b)");
+
+            release.SetResult();
+            await WaitUntil(() => alice.Disposed, "alice's identity is disposed");
+            await stopping.WaitAsync(Patience);
+            var replies = await Task.WhenAll(aliceReply, bobReply).WaitAsync(Patience);
+            await Task.Delay(200);
+            var events = AuditEvents;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(replies, Is.EqualTo(new string?[] { null, null }), "no reply: the connections closed");
+                Assert.That(_log.Entries, Has.None.EqualTo("start b"), "the waiting line never ran");
+                Assert.That(aliceDisposedWhileHeld, Is.False, "alice's line was still running");
+                Assert.That(bobEvent?.Fields["Outcome"], Is.EqualTo("Refused"), "audited without waiting for Note(a)");
+                Assert.That(alice.Disposals, Is.EqualTo(1));
+                Assert.That(bob.Disposals, Is.EqualTo(1));
+                Assert.That(events, Has.Count.EqualTo(2), "never left out");
+                Assert.That(events.Single(e => (string?)e.Fields["Line"] == "Note(a)").Fields["Outcome"], Is.EqualTo("Failed"));
+            });
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Test]
+    public async Task Stop_wait_bounds_dispose_not_the_running_line()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _log.BeforeNote = note => note.Text == "a" ? release.Task : Task.CompletedTask;
+        var identities = new ConcurrentDictionary<string, DisposableIdentity>();
+        var app = CreateApp(app => app.MapAttach<NoteCommand>());
+        var setup = AttachExtensions.SetupOf(app);
+        setup.ReadCaller = Callers(identities, "alice");
+        setup.StopWait = TimeSpan.FromMilliseconds(200);
+        await using var session = await BuildAsync(app);
+        await using var client = await ConnectAsync();
+
+        try
+        {
+            _ = client.SendAsync("Note(a)");
+            await WaitUntil(() => _log.Entries.Contains("start a"), "Note(a) runs");
+            var alice = identities["alice"];
+
+            var watch = Stopwatch.StartNew();
+            await setup.Server!.DisposeAsync().AsTask().WaitAsync(Patience);
+            var took = watch.Elapsed;
+            var disposedAfterStop = alice.Disposed;
+
+            release.SetResult();
+            await WaitUntil(() => alice.Disposed, "alice's identity is disposed");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(took, Is.LessThan(TimeSpan.FromSeconds(3)), "about the stop wait, well under Patience");
+                Assert.That(disposedAfterStop, Is.False, "the line still runs, with its caller");
+                Assert.That(alice.Disposals, Is.EqualTo(1));
+            });
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [Test]

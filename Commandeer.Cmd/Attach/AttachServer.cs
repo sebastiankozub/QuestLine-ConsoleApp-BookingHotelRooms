@@ -41,9 +41,6 @@ internal sealed class AttachServer : IAsyncDisposable
     // a client such as Windows PowerShell 5's StreamWriter starts the connection with one
     private const char ByteOrderMark = '﻿';
 
-    // how long stopping waits for connections that are still running a line
-    private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(5);
-
     // the longest wait between two tries of a failing listener
     private static readonly TimeSpan MaxBackOff = TimeSpan.FromSeconds(1);
 
@@ -56,6 +53,7 @@ internal sealed class AttachServer : IAsyncDisposable
     private readonly AttachOptions _options;
     private readonly Func<Stream, ClaimsPrincipal?> _readCaller;
     private readonly TimeSpan _backOff;
+    private readonly TimeSpan _stopWait;
     private readonly JsonFormatter _json = new();
     private readonly CancellationTokenSource _stopping = new();
     private readonly ConcurrentDictionary<Stream, Task> _connections = new();
@@ -70,9 +68,10 @@ internal sealed class AttachServer : IAsyncDisposable
     /// <param name="options">The limits of each connection.</param>
     /// <param name="readCaller">Reads the caller of an accepted connection; null or an exception means anonymous.</param>
     /// <param name="backOff">The first wait after the listener failed twice in a row; it doubles up to a second.</param>
+    /// <param name="stopWait">How long <see cref="DisposeAsync"/> waits at most for the connections to end.</param>
     public AttachServer(
         AttachListener listener, HostedSession hosted, AttachMap map, AttachAudit audit, AttachOptions options,
-        Func<Stream, ClaimsPrincipal?> readCaller, TimeSpan backOff)
+        Func<Stream, ClaimsPrincipal?> readCaller, TimeSpan backOff, TimeSpan stopWait)
     {
         _listener = listener;
         _hosted = hosted;
@@ -81,16 +80,22 @@ internal sealed class AttachServer : IAsyncDisposable
         _options = options;
         _readCaller = readCaller;
         _backOff = backOff;
+        _stopWait = stopWait;
     }
 
     /// <summary>Starts accepting clients in the background.</summary>
     public void Start() => _accepting = Task.Run(() => AcceptAsync(_stopping.Token));
 
     /// <summary>
-    /// Stops the server: no new client is accepted, the connections are closed (a line that is running finishes or is
-    /// cancelled), and the pipe is closed, its socket file removed. Safe to call more than once.
+    /// Stops the server: no new client is accepted, the connections are closed without a reply, and the pipe is closed,
+    /// its socket file removed. A line still waiting for its turn is dropped and its caller released at once; a line
+    /// already running finishes or is cancelled (its token is the stop's) and keeps its connection's caller until it
+    /// ends. Safe to call more than once.
     /// </summary>
-    /// <returns>A task that completes when the pipe is closed.</returns>
+    /// <returns>
+    /// A task that completes when the pipe is closed and the connections ended, after the stop wait at the latest; a line
+    /// still running then goes on, and its caller is released when it ends.
+    /// </returns>
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _stopped, 1) == 1)
@@ -112,7 +117,7 @@ internal sealed class AttachServer : IAsyncDisposable
             await _listener.DisposeAsync();
         }
 
-        await Task.WhenAny(Task.WhenAll(_connections.Values), Task.Delay(StopWait));
+        await Task.WhenAny(Task.WhenAll(_connections.Values), Task.Delay(_stopWait));
     }
 
     private async Task AcceptAsync(CancellationToken stopping)
@@ -327,11 +332,13 @@ internal sealed class AttachServer : IAsyncDisposable
             return false;
         }
 
-        return await RunAsync(client, line, started, writer, stopping);
+        return await RunAsync(client, line, type, started, writer, stopping);
     }
 
-    // runs a line the caller may run through the host's session; false when the connection ends with it
-    private async Task<bool> RunAsync(Client client, string line, long started, StreamWriter writer, CancellationToken stopping)
+    // runs a line the caller may run through the host's session; false when the connection ends with it. A line that
+    // started keeps the connection, and so its caller, until it ends, also when the server stops (D34, F18).
+    private async Task<bool> RunAsync(
+        Client client, string line, Type? type, long started, StreamWriter writer, CancellationToken stopping)
     {
         var turn = new Turn();
         var remote = new Caller(client.Caller!, IsRemote: true);
@@ -362,34 +369,39 @@ internal sealed class AttachServer : IAsyncDisposable
             {
                 done = await running.WaitAsync(waiting.Token);
             }
-            catch (OperationCanceledException) when (!stopping.IsCancellationRequested)
+            catch (OperationCanceledException)
             {
+                // the time to start is over or the server stops: a line that has not started is dropped (timed out, or
+                // refused at stop) and its connection, with its caller, is let go at once
                 if (turn.TryDrop())
                 {
-                    _audit.Write(client.Name, line, null, AttachOutcome.TimedOut, Stopwatch.GetElapsedTime(started));
+                    var dropped = stopping.IsCancellationRequested ? AttachOutcome.Refused : AttachOutcome.TimedOut;
+                    _audit.Write(client.Name, line, null, dropped, Stopwatch.GetElapsedTime(started));
                     return false;
                 }
             }
 
-            // it started before the timeout: it runs to its end
+            // it started first: it runs to its end, also when the server stops meanwhile, so the caller is released
+            // only after it (the stop does not wait for it longer than its stop wait)
             outcome = done ?? await running;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            // stopped, or the session closed, while the line waited for its turn: no reply, but the attempt is audited
-            // (R8). A wait ends this way, as cancelled or as closed; a line already running is let finish by the session
-            // before the server stops, so anything else is a fault while it ran.
+            // the line ended without an outcome: dropped while it waited for its turn (the session closed, the server
+            // stopped), or, once it started, cancelled by the stop or faulted while it ran. No reply, but the attempt is
+            // audited (R8): refused when it never ran, failed when it ran.
             turn.TryDrop();
-            var neverRan = !turn.Started || ex is OperationCanceledException or InvalidOperationException;
-            _audit.Write(client.Name, line, null, neverRan ? AttachOutcome.Refused : AttachOutcome.Failed,
+            var ran = turn.Started;
+            _audit.Write(client.Name, line, ran ? type : null, ran ? AttachOutcome.Failed : AttachOutcome.Refused,
                 Stopwatch.GetElapsedTime(started));
             return false;
         }
 
-        // the session closed while the line ran: the connection goes with it, without a reply
+        // the session closed or the server stopped while the line ran: the connection goes with it, without a reply
         if (_hosted.Session.IsClosed || stopping.IsCancellationRequested)
         {
-            _audit.Write(client.Name, line, outcome.Request?.GetType(), AttachOutcome.Failed, Stopwatch.GetElapsedTime(started));
+            _audit.Write(client.Name, line, outcome.Request?.GetType() ?? type, AttachOutcome.Failed,
+                Stopwatch.GetElapsedTime(started));
             return false;
         }
 
