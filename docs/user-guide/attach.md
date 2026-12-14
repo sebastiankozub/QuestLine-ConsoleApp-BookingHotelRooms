@@ -333,6 +333,28 @@ does not, the terminal and the prompt both read the same console and take turns 
 not wait for a WinExe app: run it with `| Out-Host`, as in `.\WeatherDesktop.exe -r | Out-Host`. cmd.exe does not
 wait for a GUI app either: run it with `start /wait`, as in `start /wait WeatherDesktop.exe -r`.
 
+## Handing `args` to a host builder
+
+An app that passes its `args` to another builder, such as a generic host's `Host.CreateApplicationBuilder` or
+ASP.NET's `WebApplication.CreateBuilder`, gives it `CommandeerAttach.WithoutOwnArguments(args)` instead:
+
+```csharp
+if (await CommandeerAttach.TryRunClientAsync(args)) return;
+var builder = WebApplication.CreateBuilder(CommandeerAttach.WithoutOwnArguments(args));
+```
+
+That builder reads its command line into configuration, and it misreads Commandeer's switches: a line with `=`
+(`-p "AddReading(city=Oslo)"`) and `--pid 42`, `--timeout`, `--script` or `--output` become stray keys,
+`--continue` takes the next argument as its value (so `--continue --city Oslo` loses `city`), and `-p=A()` stops
+the app at startup with a `FormatException`. `WithoutOwnArguments` returns a new array without `-p` (`--process`), `-r`
+(`--running`), `--script`, `--continue`, `--output`, `--pid`, `--timeout`, their values and their forms written with
+`=`, and keeps the app's own arguments (`--city=Oslo`, `/region North`, `--urls ...`) in order.
+`CommandeerApp.CreateBuilder` already leaves out the same switches, so a console app needs nothing.
+
+These names are reserved for Commandeer: an app's own `--timeout 30` or `--output file` is left out with its value
+too, so give the app's settings other names. `-p` and `-r` take the next argument as their line only when it does
+not start with `-`, so a line such as `-5` stays in the app's arguments.
+
 ## Not yet
 
 * Cancelling the handler: when `-r` gives up (`--timeout`, Ctrl+C), the line still runs to its end in the running

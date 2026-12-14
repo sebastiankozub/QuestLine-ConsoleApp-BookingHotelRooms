@@ -1,4 +1,5 @@
 using Commandeer.Cmd.Attach;
+using Commandeer.Console.Core;
 
 namespace Commandeer.Cmd;
 
@@ -55,6 +56,30 @@ public static class CommandeerAttach
         var (input, output, error) = ParentConsole.Streams(arguments.IsPrompt);
         Environment.ExitCode = await RunClientAsync(arguments, configure, input, output, error);
         return true;
+    }
+
+    /// <summary>
+    /// The arguments without Commandeer's own switches (<c>-p</c>/<c>--process</c>, <c>-r</c>/<c>--running</c>,
+    /// <c>--script</c>, <c>--continue</c>, <c>--output</c>, <c>--pid</c>, <c>--timeout</c>), their values and their
+    /// forms written with <c>=</c>, for an app that hands <c>args</c> to another builder, such as a generic host's or
+    /// ASP.NET's <c>CreateBuilder</c>. That builder's command-line configuration would otherwise read <c>--pid 42</c>
+    /// as a stray key, let <c>--continue</c> swallow the next argument and throw a <see cref="FormatException"/> for
+    /// <c>-p=A()</c> (R0); <see cref="Commandeer.Console.CommandeerApp"/> leaves out the same switches, and the app's
+    /// own arguments are kept.
+    /// </summary>
+    /// <param name="args">The process's command-line arguments, as <c>Main</c> got them; not changed.</param>
+    /// <returns>A new array with the app's own arguments, in order.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
+    /// <example>
+    /// <code>
+    /// var builder = WebApplication.CreateBuilder(CommandeerAttach.WithoutOwnArguments(args));
+    /// </code>
+    /// </example>
+    public static string[] WithoutOwnArguments(string[] args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+
+        return CommandeerSwitches.RemoveFrom(args);
     }
 
     /// <summary>
