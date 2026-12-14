@@ -785,7 +785,7 @@ App and Console do not change.
 | params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, "did you mean", constructor rejections as validation, `DateRange`, `RequiredArgument` |
 | app | `CommandeerApp`, session API with the console host on top, outputs (`IOutputSink`, `TextSink` with the app's `IOutputFormatter`, several at once, a throwing one gets `Unexpected` without the request), the JSON standard (`JsonFormatter`, `AddJsonOutput`) and the default when no output is attached, `app.Console.Prompt`, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session; embedding (H3): `services.AddCommandeer(...)` and `ICommandSessionFactory` in any container, `app.BuildSessionAsync()`, `app.AddEventOutput()` (`EventSink`), one line at a time, outputs on the caller's context, disposable sessions |
 | samples | the booking console (polished output, S4); the weather sample library (D1) and the weather WinForms app hosting the session and drawing `Forecast` as a ScottPlot chart (D2, Windows only, outside the Linux CI's `Commandeer.Ci.slnf`) |
-| cross-cutting | tests for each segment; projects named after their packages (`Commandeer.Cqrs.Abstractions`, `Commandeer.Cqrs`, `Commandeer.Console`) and a test for the package graph |
+| cross-cutting | tests for each segment; projects named after their packages (`Commandeer.Cqrs.Abstractions`, `Commandeer.Cqrs`, `Commandeer.Console`, `Commandeer.Cmd`, still empty: N3) and a test for the package graph, which also keeps pipe code out of Console |
 
 What is open, and in which order, is in the plan's milestones (plan section 4).
 

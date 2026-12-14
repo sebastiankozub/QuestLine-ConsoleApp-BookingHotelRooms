@@ -1,7 +1,8 @@
 # Commandeer
 
 A .NET 8 framework giving text and attach access to CQRS handlers. The framework is `Commandeer.Cqrs.Abstractions`,
-`Commandeer.Cqrs` and `Commandeer.Console` (it was called QuickConsole until 2026-12-14). Everything under `samples/` is a sample only: `samples/BookingApp` today, and four more are planned (weather
+`Commandeer.Cqrs`, `Commandeer.Console` (it was called QuickConsole until 2026-12-14) and `Commandeer.Cmd` (the
+`-p` runner and the attach pipe, empty until A3 and R1). Everything under `samples/` is a sample only: `samples/BookingApp` today, and four more are planned (weather
 desktop, weather web, Hello Commandeer, Hotel California; plan 3.5).
 
 ```powershell

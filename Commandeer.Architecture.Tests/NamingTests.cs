@@ -13,6 +13,7 @@ public class NamingTests
         typeof(Commandeer.Cqrs.Abstractions.Result).Assembly,
         typeof(Commandeer.Cqrs.CqrsServiceCollectionExtensions).Assembly,
         typeof(Commandeer.Console.CommandeerApp).Assembly,
+        Assembly.Load("Commandeer.Cmd"),
     ];
 
     [TestCaseSource(nameof(FrameworkAssemblies))]
