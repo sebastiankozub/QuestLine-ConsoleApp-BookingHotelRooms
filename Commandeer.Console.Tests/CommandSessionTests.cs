@@ -183,6 +183,16 @@ public class CommandSessionTests
         });
     }
 
+    [TestCase("Fail()")]
+    [TestCase("Note(a)")]
+    public async Task SameLineTwice_GivesEqualOutcomes(string line)
+    {
+        var first = await _session.ExecuteAsync(line);
+        var second = await _session.ExecuteAsync(line);
+
+        Assert.That(second, Is.EqualTo(first));
+    }
+
     [Test]
     public async Task UnknownCommand_IsAParseError()
     {

@@ -37,19 +37,58 @@ A failure skips every later `Map` and `Bind` and passes through unchanged.
 
 ## Errors
 
-An `Error` is a `Code` that code can match on and a `Message` for the user. `ToString()` gives
-`[Code] Message`.
+An `Error` is a `Code` that code can match on, a `Message` for the user, and optional `Details`.
 
 | Code | Created with | Who produces it |
 |---|---|---|
 | `Parse` | `Error.Parse(msg)` | the binder: wrong number of arguments, or a value of the wrong type |
 | `Validation` | `Error.Validation(msg)` | your validators; the binder when a request's constructor throws `ArgumentException` |
 | `NotFound` | `Error.NotFound(msg)` | your handlers |
+| `Conflict` | `Error.Conflict(msg)` | your handlers: the request clashes with the current state (room already booked) |
+| `Forbidden` | `Error.Forbidden(msg)` | your handlers: the caller may not do this |
+| `Cancelled` | `Error.Cancelled(msg)` | your handlers today; the pipeline for the caller's own cancellation later (plan C3) |
 | `Unexpected` | `Error.Unexpected(msg)` | the dispatcher, for an exception thrown by a handler or a request with no handler |
 | `InvalidFormat` | constant `ConsoleCommands.InvalidFormatCode` | the parser: the line is not `Name(...)` |
 | `UnknownCommand` | constant `ConsoleCommands.UnknownCommandCode` | the parser: no such command or alias; suggests the closest name when it looks like a typo |
 
-You can define codes of your own: `new Error("Conflict", "The room is already booked.")`. Match on
+You can define codes of your own: `new Error("Overbooked", "The hotel is overbooked.")`. Match on
 `error.Code` in the shell to display them differently.
+
+### Details
+
+Every factory takes optional details, one `ErrorDetail(Field, Message)` per problem, in order. An empty
+field means the problem is about the whole request. A list goes through the constructor.
+
+```csharp
+return Error.Validation("Dates are wrong.",
+    new ErrorDetail("from", "must be before to"),
+    new ErrorDetail("", "the stay is longer than 30 days"));
+
+Error fromList = new(Error.ValidationCode, "Dates are wrong.", details);   // any IEnumerable<ErrorDetail>
+```
+
+`Details` is never null: an error without details has an empty list. The error keeps its own copy of
+the list you pass.
+
+`ToString()` gives `[Code] Message`, then each detail on its own line, indented two spaces:
+
+```
+[Validation] Dates are wrong.
+  from: must be before to
+  the stay is longer than 30 days
+```
+
+### Equality
+
+Errors compare by value: code, message and details in order. Results do too: two successes are equal,
+two failures are equal when their errors are, and a `Result<T>` also compares its value. A `Result` and
+a `Result<int>` are never equal. So in tests you can write
+`Assert.That(result, Is.EqualTo(Result.Failure<int>(Error.NotFound("x"))))`, and two `SessionOutcome`s
+for the same line and outcome are equal.
+
+The value is compared with its own `Equals`, so this holds when the value compares by value: records,
+strings, numbers, `Unit`. A list or a class without its own `Equals` compares by reference, so two results
+holding freshly built lists with the same items are **not** equal; compare the items instead
+(`Assert.That(result.Value, Is.EqualTo(expected))`, which NUnit compares item by item).
 
 Next: [The shell and the prompt](shell-and-prompt.md).
