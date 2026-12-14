@@ -20,7 +20,8 @@ public static class CommandeerAttach
     /// Runs the client when <paramref name="args"/> holds <c>-r</c> (<c>--running</c>): <c>-r "line"</c> (repeated, in
     /// order, on one connection) or <c>-r --script file</c>, with <c>--continue</c> to send every line, or <c>-r</c> alone
     /// for a prompt <c>&lt;app&gt;[&lt;pid&gt;]&gt; </c> that sends each line typed until <c>Exit()</c> or the end of input;
-    /// <c>--pid &lt;pid&gt;</c> chooses an instance when several run. Each reply, one line of the JSON standard, goes to
+    /// <c>--pid &lt;pid&gt;</c> chooses an instance when several run, and <c>--timeout &lt;seconds&gt;</c> bounds the wait for
+    /// each reply (60 s by default, <c>0</c> for no limit). A script is read whole before anything is sent. Each reply, one line of the JSON standard, goes to
     /// <see cref="System.Console.Out"/>; the client's own messages go to <see cref="System.Console.Error"/>; the prompt
     /// reads <see cref="System.Console.In"/>. On Windows a process without a console (a WinExe app run from a terminal)
     /// attaches to its parent's console first, so the reply appears there and the prompt reads its input there. Nothing of
@@ -34,8 +35,10 @@ public static class CommandeerAttach
     /// <returns>
     /// True when the client ran (<c>Main</c> returns at once): <see cref="Environment.ExitCode"/> is set to A3's code,
     /// 0, 1, 2 or 70 from the replies (0 when the prompt ends, whatever its lines did), 70 when no instance accepts
-    /// <c>-r</c> or the connection closes, 64 when the switches are misused or several instances run without <c>--pid</c>; a <c>Main</c> that returns an <c>int</c>
-    /// returns <see cref="Environment.ExitCode"/> then. False, with nothing done, without <c>-r</c>.
+    /// <c>-r</c>, the instance is busy (it did not accept within 5 s), a reply does not come within <c>--timeout</c> or
+    /// the connection closes (with <c>--continue</c> after a failed line, that line's code), 64 when the switches are
+    /// misused (a script that cannot be read included) or several instances run without <c>--pid</c>; a <c>Main</c> that
+    /// returns an <c>int</c> returns <see cref="Environment.ExitCode"/> then. False, with nothing done, without <c>-r</c>.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
     public static async Task<bool> TryRunClientAsync(string[] args, Action<AttachOptions>? configure = null)

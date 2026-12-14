@@ -1,25 +1,72 @@
+using System.Diagnostics.CodeAnalysis;
 using Commandeer.Console;
 using Commandeer.Console.Core;
 
 namespace Commandeer.Cmd;
 
 /// <summary>
-/// One thing a <c>-p</c> run executes, in the order given: a line (<c>-p "line"</c>) or a script file
-/// (<c>-p --script file</c>). Read by <see cref="ProcessArguments"/>, run by <see cref="ProcessRunner"/>.
+/// One thing a <c>-p</c> run (or the <c>-r</c> client) executes, in the order given: a line (<c>-p "line"</c>) or a script
+/// file (<c>-p --script file</c>). A script is read whole when the arguments are checked (<see cref="TryReadScript"/>,
+/// design D34), so nothing reads the file later. Read by <see cref="ProcessArguments"/> and <see cref="ClientArguments"/>,
+/// run by <see cref="ProcessRunner"/> and <see cref="Attach.AttachClient"/>.
 /// </summary>
-/// <param name="Line">The line to run; null for a script.</param>
-/// <param name="ScriptPath">The script file to run; null for a line.</param>
-internal sealed record ProcessItem(string? Line, string? ScriptPath)
+internal sealed class ProcessItem
 {
+    private readonly IReadOnlyList<string> _lines;
+
+    private ProcessItem(string? line, string? scriptPath, IReadOnlyList<string> lines)
+    {
+        Line = line;
+        ScriptPath = scriptPath;
+        _lines = lines;
+    }
+
+    /// <summary>The line to run; null for a script.</summary>
+    public string? Line { get; }
+
+    /// <summary>The script file the lines were read from; null for a line.</summary>
+    public string? ScriptPath { get; }
+
+    /// <summary>An item that runs one line.</summary>
+    /// <param name="line">The line, as given after <c>-p</c> or <c>-r</c>.</param>
+    /// <returns>The item.</returns>
+    public static ProcessItem ForLine(string line) => new(line, scriptPath: null, [line]);
+
     /// <summary>
-    /// The lines this item runs: the line itself, or the script's lines without blank lines and lines whose first
-    /// non-blank character is <c>#</c> (design D27).
+    /// Reads a script file whole, without blank lines and lines whose first non-blank character is <c>#</c> (design
+    /// D27). A file that cannot be read (gone since it was found, locked, a folder, or not open to this user) is a misuse
+    /// of the switches (design D34), not a fault.
     /// </summary>
-    /// <returns>The lines, in order; a script is read when enumerated.</returns>
-    public IEnumerable<string> Lines() =>
-        Line is not null
-            ? [Line]
-            : File.ReadLines(ScriptPath!).Where(line => line.Trim() is { Length: > 0 } text && !text.StartsWith('#'));
+    /// <param name="path">The script file, as given after <c>--script</c>.</param>
+    /// <param name="item">The item with the script's lines; null when the file could not be read.</param>
+    /// <param name="misuse">
+    /// <c>Cannot read script file &lt;path&gt;: &lt;reason&gt;.</c> for exit code 64, the reason being the exception's
+    /// message without its full stop; null when the file was read.
+    /// </param>
+    /// <returns>True when the file was read.</returns>
+    public static bool TryReadScript(
+        string path, [NotNullWhen(true)] out ProcessItem? item, [NotNullWhen(false)] out string? misuse)
+    {
+        try
+        {
+            var lines = File.ReadAllLines(path)
+                .Where(line => line.Trim() is { Length: > 0 } text && !text.StartsWith('#'))
+                .ToList();
+            item = new ProcessItem(line: null, path, lines);
+            misuse = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            item = null;
+            misuse = $"Cannot read script file {path}: {ex.Message.TrimEnd().TrimEnd('.')}.";
+            return false;
+        }
+    }
+
+    /// <summary>The lines this item runs: the line itself, or the script's lines as they were read.</summary>
+    /// <returns>The lines, in order; the script file is not read again.</returns>
+    public IEnumerable<string> Lines() => _lines;
 }
 
 /// <summary>
@@ -60,15 +107,15 @@ internal sealed class ProcessArguments
 
     /// <summary>
     /// Reads Commandeer's switches from <paramref name="args"/>. Each <c>-p</c> takes a line (an argument that does
-    /// not start with <c>-</c>) or <c>--script</c> with a file that exists. Misuse: <c>-p</c> without either, a
-    /// missing script, a <c>--script</c> that does not come straight after a <c>-p</c> (with or without other
+    /// not start with <c>-</c>) or <c>--script</c> with a file that exists, read whole here (<see cref="ProcessItem.TryReadScript"/>).
+    /// Misuse: <c>-p</c> without either, a missing script, one that cannot be read, a <c>--script</c> that does not come straight after a <c>-p</c> (with or without other
     /// <c>-p</c> items), <c>--continue</c> without <c>-p</c>, <c>--output</c> not followed by exactly <c>json</c> (another
-    /// value, a switch or nothing) or given without <c>-p</c>, <c>-r</c> at all, and <c>--pid</c> without <c>-r</c>.
+    /// value, a switch or nothing) or given without <c>-p</c>, <c>-r</c> at all, and <c>--pid</c> or <c>--timeout</c> without <c>-r</c>.
     /// An app with <c>if (await CommandeerAttach.TryRunClientAsync(args)) return;</c> first in <c>Main</c> never gets
     /// here with <c>-r</c>: the client reads those arguments first (<see cref="ClientArguments"/>) and reports their
     /// misuse, so the <c>-r</c> message here is for apps without that line. The checks below run in this order: a
     /// switch misused where it is read (<c>-p</c>, <c>--script</c> after <c>-p</c>, <c>--output</c>), then <c>-r</c>,
-    /// a stray <c>--script</c>, <c>--continue</c>, <c>--output</c> and <c>--pid</c> without their partner switch.
+    /// a stray <c>--script</c>, <c>--continue</c>, <c>--output</c>, <c>--pid</c> and <c>--timeout</c> without their partner switch.
     /// </summary>
     /// <param name="args">The raw command-line arguments.</param>
     /// <returns>The run to make, or its <see cref="Misuse"/>.</returns>
@@ -80,6 +127,7 @@ internal sealed class ProcessArguments
         string? running = null;
         string? strayScript = null;
         var pid = false;
+        var timeout = false;
 
         for (var i = 0; i < args.Count; i++)
         {
@@ -95,15 +143,17 @@ internal sealed class ProcessArguments
                         return Misused($"{CommandeerSwitches.Script} needs a file: {argument} {CommandeerSwitches.Script} <file>.");
                     if (!File.Exists(file))
                         return Misused($"The script file '{file}' was not found.");
+                    if (!ProcessItem.TryReadScript(file, out var script, out var unreadable))
+                        return Misused(unreadable);
 
-                    items.Add(new ProcessItem(null, file));
+                    items.Add(script);
                     i += 2;
                 }
                 else if (next is null || next.StartsWith('-'))
                     return Misused($"{argument} needs a line or a script: {argument} \"Command(...)\" or {argument} {CommandeerSwitches.Script} <file>.");
                 else
                 {
-                    items.Add(new ProcessItem(next, null));
+                    items.Add(ProcessItem.ForLine(next));
                     i++;
                 }
             }
@@ -129,6 +179,11 @@ internal sealed class ProcessArguments
                 pid = true;
                 i++;
             }
+            else if (argument == CommandeerSwitches.Timeout)
+            {
+                timeout = true;
+                i++;
+            }
         }
 
         if (running is not null)
@@ -143,6 +198,8 @@ internal sealed class ProcessArguments
             return Misused($"{CommandeerSwitches.Output} works only with -p: -p \"Command(...)\" {CommandeerSwitches.Output} {Json}.");
         if (pid)
             return Misused($"{CommandeerSwitches.Pid} works only with -r: -r \"Command(...)\" {CommandeerSwitches.Pid} <pid>.");
+        if (timeout)
+            return Misused($"{CommandeerSwitches.Timeout} works only with -r: -r \"Command(...)\" {CommandeerSwitches.Timeout} <seconds>.");
 
         return new ProcessArguments(items, continueOnFailure, outputJson, misuse: null);
     }

@@ -10,7 +10,9 @@ namespace Commandeer.Cmd.Attach;
 /// While it waits for input, a read of the connection stays pending, so the prompt learns that the running app closed an
 /// idle connection (its <c>IdleTimeout</c>, R8) and reconnects to the same pid quietly before the next line. When that
 /// reconnect fails, or the connection closes after a line was sent, it writes <see cref="AttachClient.ClosedMessage"/> and
-/// exits with 70.
+/// exits with 70. The wait for each line's reply is bounded by <see cref="ClientArguments.ReplyTimeout"/> (<c>--timeout</c>,
+/// D34): when it expires the prompt writes <see cref="AttachClient.TimeoutMessage"/>, closes the connection and exits with
+/// 70. The wait for input between lines is not bounded.
 /// </remarks>
 internal static class AttachPrompt
 {
@@ -25,8 +27,9 @@ internal static class AttachPrompt
     /// <param name="error">Where the client's own messages go (stderr).</param>
     /// <param name="cancellationToken">Cancels the connection, the read of input and the wait for a reply.</param>
     /// <returns>
-    /// 0 after <c>Exit()</c> or the end of input, whatever the lines did; 70 when no instance listens or the connection
-    /// is lost; 64 when several instances listen and no <c>--pid</c> chooses one. The last two before any prompt.
+    /// 0 after <c>Exit()</c> or the end of input, whatever the lines did; 70 when no instance listens or it is busy, or
+    /// the connection is lost or a reply does not come within <see cref="ClientArguments.ReplyTimeout"/>; 64 when several
+    /// instances listen and no <c>--pid</c> chooses one. No instance, busy and several come before any prompt.
     /// </returns>
     public static async Task<int> RunAsync(
         ClientArguments arguments, string appName, TextReader input, TextWriter output, TextWriter error,
@@ -73,7 +76,18 @@ internal static class AttachPrompt
                     link = reopened;
                 }
 
-                var reply = await link.ReplyAsync();
+                string? reply;
+                try
+                {
+                    reply = await link.ReplyAsync(arguments.ReplyTimeout);
+                }
+                catch (TimeoutException)
+                {
+                    // no reply within --timeout: the prompt ends, and the finally below closes the connection (D34)
+                    return await AttachClient.FailAsync(
+                        error, AttachClient.TimeoutMessage(arguments.ReplyTimeout), ExitCodes.Unexpected);
+                }
+
                 if (reply is null)
                 {
                     // the server answers Exit() by closing the connection without a reply (D31)
@@ -126,10 +140,10 @@ internal static class AttachPrompt
         // the pending read ended with the connection closed before a line was sent
         public bool ClosedWhileIdle => _pending.IsCompletedSuccessfully && _pending.Result is null;
 
-        // the reply to the line just written; the next read starts at once
-        public async Task<string?> ReplyAsync()
+        // the reply to the line just written, within the timeout (TimeoutException after it); the next read starts at once
+        public async Task<string?> ReplyAsync(TimeSpan timeout)
         {
-            var reply = await _pending;
+            var reply = await _pending.WaitAsync(timeout, _stop.Token);
             if (reply is not null)
                 _pending = Connection.ReadReplyAsync(_stop.Token);
             return reply;

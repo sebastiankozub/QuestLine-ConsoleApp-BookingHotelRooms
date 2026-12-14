@@ -33,7 +33,7 @@ return await app.RunOrProcessAsync();     // -p runs and exits; otherwise the pr
 
 The app's own arguments stay where they are (`app --orders o.json -p "ListOrders(C42)"`), and
 `app.RequiredArgument("orders")` reads them as before: Commandeer's switches (`-p`, `--process`, `-r`,
-`--running`, `--script`, `--continue`, `--output`, `--pid`) and their values are left out of them.
+`--running`, `--script`, `--continue`, `--output`, `--pid`, `--timeout`) and their values are left out of them.
 
 Give Commandeer's switches as separate arguments (`--script f.cmdr`); the `--script=f.cmdr` and
 `/script f.cmdr` forms are not recognised. The switches are found anywhere on the command line, so an app
@@ -43,7 +43,8 @@ value must not be spelled like one of them (`--title -p` takes `-p` as Commandee
 
 Any extension works (the booking sample uses `.cmdr`). One line per command, as typed at the prompt.
 Blank lines and lines starting with `#` (spaces before it allowed) are skipped. `Exit()` ends the script;
-the lines after it don't run.
+the lines after it don't run. The file is read whole while the switches are checked, before anything is built
+and before the first line runs, so changing or deleting it during the run changes nothing.
 
 ```
 # orders.cmdr
@@ -67,9 +68,11 @@ run exits with the **first** failure's code; `Exit()` after a failed line keeps 
 
 Misuse (64): `-p` without a line or `--script <file>`, `--script` without a file or not straight after a `-p` (so
 `app -p "A()" --script f.cmdr` is misuse; write `-p --script f.cmdr` for each script), a script file that doesn't
-exist, `--continue` without `-p`, `--output` without `json` after it (another value such as `xml` or `JSON`, a
-switch, or nothing: `app --output -p "A()"` is misuse) or without `-p`, `-p` together with `-r`, and `--pid`
-without `-r`. `-r` drives the running app instead, and `-r` alone opens a prompt there
+exist, or that exists but cannot be read (`Cannot read script file <path>: <reason>.`), `--continue` without
+`-p`, `--output` without `json` after it (another value such as `xml` or `JSON`, a switch, or nothing:
+`app --output -p "A()"` is misuse) or without `-p`, `-p` together with `-r`, and `--pid` or `--timeout` without
+`-r`. These switch names are Commandeer's: an app cannot read its own `--pid <value>` or `--timeout <value>`
+pair from the command line, since without `-r` it is misuse. `-r` drives the running app instead, and `-r` alone opens a prompt there
 ([Attaching from another window](attach.md#from-the-terminal--r));
 an app without `if (await CommandeerAttach.TryRunClientAsync(args)) return;` first in `Main` exits 64 on `-r`.
 

@@ -26,7 +26,15 @@ internal static class AttachEndpoint
     /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>).</param>
     /// <param name="processId">The process id of the running app.</param>
     /// <returns><c>commandeer.&lt;app&gt;.&lt;pid&gt;</c>.</returns>
-    public static string PipeName(string appName, int processId) => $"commandeer.{appName}.{processId}";
+    public static string PipeName(string appName, int processId) => $"{PipePrefix(appName)}{processId}";
+
+    /// <summary>
+    /// The start of the Windows pipe names of an app's instances, before the pid (<see cref="PipeName"/>), for listing
+    /// them (<see cref="Instances"/>).
+    /// </summary>
+    /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>).</param>
+    /// <returns><c>commandeer.&lt;app&gt;.</c>.</returns>
+    internal static string PipePrefix(string appName) => $"commandeer.{appName}.";
 
     /// <summary>The socket path of an app's instance on Linux.</summary>
     /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>).</param>
@@ -101,8 +109,7 @@ internal static class AttachEndpoint
     {
         if (OperatingSystem.IsWindows())
         {
-            var prefix = PipeName(appName, 0)[..^1];
-            var pipes = Pids(Directory.EnumerateFiles(PipeFolder).Select(Path.GetFileName), prefix, suffix: "",
+            var pipes = Pids(Directory.EnumerateFiles(PipeFolder).Select(Path.GetFileName), PipePrefix(appName), suffix: "",
                 StringComparison.OrdinalIgnoreCase);
             var admitted = new List<int>(pipes.Count);
             foreach (var pid in pipes)

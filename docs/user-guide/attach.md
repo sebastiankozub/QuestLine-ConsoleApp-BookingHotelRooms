@@ -226,6 +226,7 @@ app -r "ListOrders(C42)"                          # one line
 app -r "Reload()" -r "ListOrders(C42)"            # in order, on one connection
 app -r --script checks.cmdr --continue            # a script, every line
 app -r "ListOrders(C42)" --pid 4711               # one of several instances
+app -r "Rebuild()" --timeout 300                  # wait up to 5 minutes for each reply (0: no limit)
 app -r                                            # a prompt in this window (below)
 ```
 
@@ -234,7 +235,12 @@ app -r                                            # a prompt in this window (bel
   The client's own messages go to stderr.
 * **Lines and scripts** follow the rules of `-p` ([Runs and scripts](runs-and-scripts.md)): they stop at the
   first failure unless `--continue` is given, blank lines and `#` lines in a script are skipped, and `Exit()`
-  ends the run without a failure (the running app keeps running).
+  ends the run without a failure (the running app keeps running). A script is read whole before the first line
+  is sent.
+* **`--timeout <seconds>`** bounds the wait for each reply: 60 s by default, `0` for no limit (a value above
+  4294967, about 49.7 days, also means no limit). When a reply does not come in time the client writes
+  `The running app did not reply within <n> s.` on stderr, closes the connection and exits 70. The running app's
+  line goes on (cancelling the handler comes later).
 * **Exit codes** are those of `-p`, read from each reply: 0, 1 (failed result), 2 (parse error, an unmapped
   command included), 70 (unexpected). And:
 
@@ -242,10 +248,13 @@ app -r                                            # a prompt in this window (bel
 |---|---|
 | 70 | `No running <app> accepts -r. Start it with attach enabled, or use -p to run the line in a new process.` |
 | 64 | `<n> instances of <app> are running (pids: …). Choose one with --pid.` Nothing is sent. |
+| 64 | `Cannot read script file <path>: <reason>.` (the file exists but cannot be read) Nothing is sent. |
 | 70 | `No <app> with pid <pid> accepts -r.` |
-| 70 | `The running app closed the connection.` (before a line's reply) |
+| 70 | `<app> (pid <pid>) is running but did not accept the connection within 5 s. Try again.` (Windows: its pipe is listed, but busy with other clients; on Linux a busy socket is not told apart) |
+| 70 | `The running app closed the connection.` (before a line's reply; with `--continue` after a failed line, the run keeps that line's code) |
+| 70 | `The running app did not reply within <n> s.` (`--timeout`) |
 | 70 | `The attach pipe of <app> (pid <pid>) is not owned by that process; nothing was sent.` |
-| 64 | misused switches, nothing connected: a bare `-r` next to `-r "line"` or another `-r`, `--continue` with `-r` alone, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number |
+| 64 | misused switches, nothing connected: a bare `-r` next to `-r "line"` or another `-r`, `--continue` with `-r` alone, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number, `--timeout` without a whole number of seconds (0 or more) |
 
 An empty line (`-r ""`) is sent, and the running app refuses it as a parse error (2).
 
@@ -291,6 +300,9 @@ orders[4711]> Exit()
   Ctrl+D on Linux) ends this client with exit code 0, whatever its lines did. The running app keeps running.
 * **The instance** is found as for `-r "line"`, before any prompt: the 70 and 64 messages above, `--pid` to choose
   one of several. `--output json` is accepted; `--continue` is misuse (64), there is no first failure to stop at.
+* **`--timeout <seconds>`** bounds the wait for each line's reply as with `-r "line"` (60 s by default, `0` for no
+  limit); the wait for your next line is not bounded. When a reply does not come in time the prompt writes
+  `The running app did not reply within <n> s.`, closes the connection and exits 70.
 * **When the running app closes the connection** while the prompt waits for a line, the next line opens a new
   connection to the same instance without a message. When the app is gone by then, or the connection closes after
   a line was sent, the prompt writes `The running app closed the connection.` on stderr and exits 70.
@@ -300,8 +312,8 @@ waits for it: `.\WeatherDesktop.exe -r | Out-Host`.
 
 ## Not yet
 
-* The `-r` client has no reply timeout of its own: the server's `LineTimeout` bounds the wait for a line's turn,
-  but while a handler runs, `-r` waits for it (Ctrl+C ends the client; cancelling the handler comes later).
+* Cancelling the handler: when `-r` gives up (`--timeout`, Ctrl+C), the line still runs to its end in the running
+  app.
 * ASP.NET authorization policies (`RequireAuthorization("Ops")`), signed-in callers with tokens, generic-host and
   ASP.NET apps (`AddCommandeer(...).AddAttach()`) and `--watch` come later.
 

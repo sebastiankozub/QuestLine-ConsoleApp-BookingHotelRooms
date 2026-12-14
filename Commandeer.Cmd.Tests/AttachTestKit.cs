@@ -180,15 +180,45 @@ internal static class AttachStub
 {
     /// <summary>
     /// Accepts the first client that sends a request, keeps that request, answers with <paramref name="reply"/> or closes
-    /// without one when it is null.
+    /// without one when it is null. A positive <paramref name="delay"/> waits that long before answering, for a late
+    /// reply.
     /// </summary>
-    public static async Task<string> ServeOnceAsync(Commandeer.Cmd.Attach.AttachListener listener, string? reply)
+    public static async Task<string> ServeOnceAsync(
+        Commandeer.Cmd.Attach.AttachListener listener, string? reply, TimeSpan delay = default)
     {
         var (stream, request) = await AcceptRequestAsync(listener);
         await using (stream)
         {
+            if (delay > TimeSpan.Zero)
+                await Task.Delay(delay);
             if (reply is not null)
                 await WriteLineAsync(stream, reply);
+        }
+
+        return request;
+    }
+
+    /// <summary>
+    /// Accepts the first client that sends a request and never answers it: it reads on until the client closes the
+    /// connection.
+    /// </summary>
+    /// <returns>The request, once the client closed the connection (end of stream or a broken pipe).</returns>
+    public static async Task<string> ServeSilentAsync(Commandeer.Cmd.Attach.AttachListener listener)
+    {
+        var (stream, request) = await AcceptRequestAsync(listener);
+        await using (stream)
+        {
+            var buffer = new byte[256];
+            try
+            {
+                while (await stream.ReadAsync(buffer) > 0)
+                {
+                }
+            }
+            catch (IOException)
+            {
+                // the client went away
+            }
         }
 
         return request;

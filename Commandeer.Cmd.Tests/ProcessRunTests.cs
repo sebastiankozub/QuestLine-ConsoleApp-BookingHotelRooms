@@ -255,6 +255,66 @@ public class ProcessRunTests
         });
     }
 
+    [TestCase("--timeout", "5")]
+    [TestCase("-p", "Note(x)", "--timeout", "5")]
+    public async Task Timeout_without_r_gives_64(params string[] args)
+    {
+        var app = CreateApp(args);
+        app.AddOutput(_sink);
+        var started = false;
+        app.OnStart(_ => { started = true; return Task.CompletedTask; });
+
+        var code = await Run(app);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString(), Does.StartWith("--timeout works only with -r: "));
+            Assert.That(started, Is.False, "OnStart ran");
+            Assert.That(_sink.Outcomes, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void Script_removed_after_the_check_still_runs()
+    {
+        var script = Script("Note(a)", "", "# a comment", "Note(b)");
+
+        var arguments = ProcessArguments.Parse(["-p", "--script", script]);
+        File.Delete(script);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(arguments.Misuse, Is.Null);
+            Assert.That(arguments.Items.SelectMany(item => item.Lines()), Is.EqualTo(new[] { "Note(a)", "Note(b)" }));
+        });
+    }
+
+    [Test]
+    public async Task Unreadable_script_gives_64()
+    {
+        var script = Script("Note(a)");
+        var app = CreateApp(["-p", "--script", script]);
+        app.AddOutput(_sink);
+        var started = false;
+        app.OnStart(_ => { started = true; return Task.CompletedTask; });
+        int code;
+
+        using (new FileStream(script, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            code = await Run(app);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().Trim().Split(Environment.NewLine), Has.Length.EqualTo(1), "one message");
+            Assert.That(_error.ToString(), Does.StartWith($"Cannot read script file {script}: "));
+            Assert.That(_error.ToString().TrimEnd(), Does.EndWith(".").And.Not.EndWith(".."));
+            Assert.That(started, Is.False, "OnStart ran");
+            Assert.That(_sink.Outcomes, Is.Empty);
+            Assert.That(_console.ToString(), Is.Empty);
+        });
+    }
+
     [Test]
     public async Task JsonDefault_LeavesTheExitOutcomeOut()
     {

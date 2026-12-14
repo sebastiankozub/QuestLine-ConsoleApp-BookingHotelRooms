@@ -252,6 +252,26 @@ public class AttachPromptTests
     }
 
     [Test]
+    public async Task Reply_timeout_ends_the_prompt_with_70()
+    {
+        await using var listener = AttachEndpoint.Listen(_appName, Environment.ProcessId);
+        var served = AttachStub.ServeSilentAsync(listener);
+        var input = new CountingInput("Note(hi)", "Note(again)");
+
+        var code = await Client(input, "-r", "--timeout", "1");
+        var request = await served.WaitAsync(Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Json(request).GetProperty("line").GetString(), Is.EqualTo("Note(hi)"));
+            Assert.That(code, Is.EqualTo(70));
+            Assert.That(_error.ToString().Trim(), Is.EqualTo("The running app did not reply within 1 s."));
+            Assert.That(_out.ToString(), Is.EqualTo(Prompt()), "no reply, the prompt is not written again");
+            Assert.That(input.Reads, Is.EqualTo(1), "the input after the line is not read");
+        });
+    }
+
+    [Test]
     public async Task Prompt_finds_the_instance_like_a_line()
     {
         var none = new CountingInput("Note(a)");
@@ -297,6 +317,7 @@ public class AttachPromptTests
     [TestCase(new[] { "-r", "A()", "-r" }, "-r")]
     [TestCase(new[] { "-r", "--script" }, "--script")]
     [TestCase(new[] { "-p", "A()", "-r" }, "-p and -r")]
+    [TestCase(new[] { "-r", "--timeout", "x" }, "--timeout")]
     public async Task Prompt_misuse_gives_64(string[] args, string named)
     {
         await using var session = await StartAppAsync();

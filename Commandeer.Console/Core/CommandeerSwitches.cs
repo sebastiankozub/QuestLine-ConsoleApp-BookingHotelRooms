@@ -25,6 +25,9 @@ internal static class CommandeerSwitches
     /// <summary>Picks one running instance (R2).</summary>
     public const string Pid = "--pid";
 
+    /// <summary>How long the <c>-r</c> client waits for each reply, in seconds; <c>0</c> for no limit (design D34).</summary>
+    public const string Timeout = "--timeout";
+
     /// <summary>True for <c>-p</c> and <c>--process</c>.</summary>
     /// <param name="argument">One command-line argument.</param>
     /// <returns>Whether it asks for a <c>-p</c> run.</returns>
@@ -37,8 +40,9 @@ internal static class CommandeerSwitches
 
     /// <summary>
     /// The arguments without Commandeer's switches and their values, so the app's <c>--name value</c> pairs read as if
-    /// the switches were not there. <c>--script</c>, <c>--output</c> and <c>--pid</c> always take the next argument;
-    /// <c>-p</c> and <c>-r</c> take it when it is a line (does not start with <c>-</c>); <c>--continue</c> takes none.
+    /// the switches were not there. <c>--script</c>, <c>--output</c>, <c>--pid</c> and <c>--timeout</c> always take the next
+    /// argument; <c>-p</c> and <c>-r</c> take it when it is a line (does not start with <c>-</c>); <c>--continue</c> takes
+    /// none.
     /// </summary>
     /// <param name="args">The process's command-line arguments.</param>
     /// <returns>The app's own arguments, in order.</returns>
@@ -50,7 +54,7 @@ internal static class CommandeerSwitches
         {
             var argument = args[i];
 
-            if (argument is Script or Output or Pid)
+            if (argument is Script or Output or Pid or Timeout)
                 i++;
             else if (IsProcess(argument) || IsRunning(argument))
             {
