@@ -2,6 +2,8 @@
 
 The console prompt is one host. A desktop form, a service or a test can host the same session itself:
 it calls `ExecuteAsync` with each line and gets the outcomes through its outputs, with no console at all.
+[samples/Weather/WeatherDesktop](../../samples/Weather/WeatherDesktop) is a complete WinForms app built
+this way: a text box, a log and a chart drawn from the typed result.
 
 ## From the builder
 
@@ -29,10 +31,15 @@ public partial class ForecastForm(string[] args) : Form
             await _session.ExecuteAsync(input.Text);            // the outcome arrives in Show
     }
 
-    protected override async void OnFormClosed(FormClosedEventArgs e)
+    protected override async void OnFormClosing(FormClosingEventArgs e)
     {
-        if (_session is not null) await _session.DisposeAsync();
-        base.OnFormClosed(e);
+        base.OnFormClosing(e);
+        if (e.Cancel || _session is not { } session) return;
+
+        e.Cancel = true;                                        // close once the session is disposed
+        _session = null;
+        await session.DisposeAsync();
+        Close();
     }
 
     private void Show(SessionOutcome outcome) =>
@@ -92,5 +99,6 @@ for that session, in order; none is fine.
 ## Disposing
 
 Disposing a session closes it without an exit outcome, so a form that is closing gets no late call. It
-waits for a running line. A session from `BuildSessionAsync` owns the services it was built with and
-disposes them too. A session from `ICommandSessionFactory` leaves the container to you.
+waits for a running line. A form disposes it in `FormClosing`, as in the example above: an `async void`
+handler returns at its first `await`, so disposing in `FormClosed` may let the app end before the dispose
+finishes. A session from `BuildSessionAsync` owns the services it was built with and disposes them too. A session from `ICommandSessionFactory` leaves the container to you.

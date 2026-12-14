@@ -14,6 +14,7 @@ jobs:
 
     runs-on: ubuntu-latest
 
+    # Commandeer.Ci.slnf is the solution without the Windows-only weather desktop app (net8.0-windows).
     steps:
     - uses: actions/checkout@v4
     - name: Setup .NET
@@ -21,8 +22,8 @@ jobs:
       with:
         dotnet-version: 8.0.x
     - name: Restore dependencies
-      run: dotnet restore
+      run: dotnet restore Commandeer.Ci.slnf
     - name: Build
-      run: dotnet build --no-restore
+      run: dotnet build Commandeer.Ci.slnf --no-restore
     - name: Test
-      run: dotnet test --no-build --verbosity normal
+      run: dotnet test Commandeer.Ci.slnf --no-build --verbosity normal

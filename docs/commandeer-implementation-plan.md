@@ -62,6 +62,7 @@ say *when*, each ending in something a user can do that they could not do before
 | sample | `Hotels()`, `RoomTypes(hotelId)`, `Bookings(hotelId, roomType?)` and `AddRoom(hotelId, roomId, roomType)`, all record structs, on the in-memory data |
 | sample output (S4) | the booking console's one layout: the banner once at startup (written in `OnStart`), the prompt `booking> ` from `config.json`, `✓` with the value (short values on the same line, lists and tables below, `✓ none` for an empty list), `✗ [Code] message` with indented details, nothing on exit; aligned columns (the sample's `TextTable`) for `Hotels`, `RoomTypes`, `Bookings` and help, help with usage and alias; `BookingConsole.Configure` wires `Main` and the tests the same way; `Search` starts on the local tomorrow through `TimeProvider`; misspelled type names fixed. Every M1 slice is done; MVP 1.4's `Book` lines wait for S4b and S1 |
 | weather sample (D1) | `samples/Weather/WeatherSample`, the library both weather apps share: `Forecast(city, days)` → `WeatherForecast(City, Hours)` for 1–14 whole days from today's local midnight (a `TimeProvider`), `Cities()`, `AddReading(...)` replacing the hour it falls in; `NotFound` for an unknown city (names ignore case), validators for `days` and for rain and cloud cover; a generated in-memory `IWeatherStore` seeded per city and date, so the same city and day always give the same hours; `AddWeatherSample()` registers the store and the system clock, each unless the host registered its own; `WeatherSampleTest` includes a session wired with `AddCommandeer` |
+| weather desktop (D2) | `samples/Weather/WeatherDesktop` (net8.0-windows, WinForms): the session from `app.BuildSessionAsync()` with an `EventSink`, a text box (Enter, Run, auto-complete from `Commands`; Enter after a completed name does not run it), a log of every outcome with errors and validation details inline, and a ScottPlot.WinForms 5 chart of temperature (line, °C), rain (bars inside their hour, mm) and cloud cover (shaded area, 0–100 %) drawn when a value is a `WeatherForecast`; `Exit()` or closing the window disposes the session once, also while it is still being built. `ForecastChartModel`, `OutcomeLog` and `Completions` are tested in `WeatherDesktopTest`. `AddReading` rejects `NaN` and infinities. CI on Ubuntu builds and tests `Commandeer.Ci.slnf`, without the two desktop projects. M2's check is met |
 
 Plus the review fixes F1 and F3–F8 (3.0).
 
@@ -382,7 +383,7 @@ independent and can run in parallel with M3 to M5; M8 needs a stable surface to 
 | `-p` runs the app's startup code without the host | services that expect a started host fail, or code in `Program.cs` (migrations) runs | the host's services are built but not started; the app registers the startup work its commands need; `-r` is the main mode (R4, ASP.NET doc section 3) |
 | Attach is seen as unsafe, and teams refuse the framework | adoption stops at the security review | presented as an operations console like the Rails console, `dotnet-counters` or `kubectl exec`, never as a side door or a way to patch production; a security page with the threat model and a production checklist (R8); guarantees as named tests; `SECURITY.md` (N6) |
 | Samples need chart and UI libraries (ScottPlot, Chart.js) | a library change breaks a sample, or one creeps into the framework | only sample projects reference them; Chart.js is vendored in `wwwroot`; the chart series are built by plain, tested classes (D2) |
-| The WinForms sample builds only on Windows | the Linux CI cannot check it | excluded from the Linux CI; what it relies on is tested in H3 and D1 |
+| The WinForms sample builds only on Windows | the Linux CI cannot check it | the Linux CI builds `Commandeer.Ci.slnf`, the solution without `WeatherDesktop` and `WeatherDesktopTest`; what it relies on is tested in H3 and D1 |
 | The booking sample leaks into the framework | the framework fits one business | no framework slice depends on sample types; framework docs use a neutral example (design D17) |
 | Projection drift on files or external stores | stale reads | idempotent projections, rebuild at startup (S2) |
 
@@ -415,7 +416,7 @@ M2 Inside other apps
 
 - [x] H3 Embedding
 - [x] D1 Weather sample library
-- [ ] D2 Desktop shell and chart
+- [x] D2 Desktop shell and chart
 
 M3 From another window
 

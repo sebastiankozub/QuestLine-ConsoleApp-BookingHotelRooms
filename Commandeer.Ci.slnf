@@ -1,0 +1,21 @@
+{
+  "solution": {
+    "path": "Commandeer.sln",
+    "projects": [
+      "Commandeer.Architecture.Tests\\Commandeer.Architecture.Tests.csproj",
+      "Commandeer.Console.Tests\\Commandeer.Console.Tests.csproj",
+      "Commandeer.Console\\Commandeer.Console.csproj",
+      "Commandeer.Cqrs.Abstractions.Tests\\Commandeer.Cqrs.Abstractions.Tests.csproj",
+      "Commandeer.Cqrs.Abstractions\\Commandeer.Cqrs.Abstractions.csproj",
+      "Commandeer.Cqrs\\Commandeer.Cqrs.csproj",
+      "samples\\BookingApp\\BookingApp\\BookingApp.csproj",
+      "samples\\BookingApp\\BookingAppTest\\BookingAppTest.csproj",
+      "samples\\BookingApp\\BookingData\\BookingData.csproj",
+      "samples\\BookingApp\\BookingUtils\\BookingUtils.csproj",
+      "samples\\BookingApp\\ConsoleBookingApp\\ConsoleBookingApp.csproj",
+      "samples\\BookingApp\\ConsoleBookingAppTest\\ConsoleBookingAppTest.csproj",
+      "samples\\Weather\\WeatherSample\\WeatherSample.csproj",
+      "samples\\Weather\\WeatherSampleTest\\WeatherSampleTest.csproj"
+    ]
+  }
+}
