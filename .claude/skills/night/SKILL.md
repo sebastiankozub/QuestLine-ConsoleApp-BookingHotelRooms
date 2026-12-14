@@ -17,7 +17,9 @@ it is done), a number of slices (default 12 with a milestone, else 4) and a bran
    `args: { milestone: "<M# or empty>", maxSlices: <n or omit>, maxTries: 3, branch: "<branch or empty>" }`.
    Tell the user it runs in the background and that `/workflows` shows it live.
 3. When it returns, report from its result and from `.claude/night/night.log`:
-   - each slice done: id, milestone, commit, tries, open manual checks, reviewers' notes,
+   - each slice done: id, milestone, commit, tries, the Linux gate's state, open manual checks, reviewers'
+     notes; mark a slice with `addedOvernight` as **added overnight**, so the owner reviews the decision
+     that filed it (which review, and whether it belongs in this milestone) and not only its code,
    - why it stopped; if `.claude/night/BLOCKED.md` exists, quote its question for the owner,
    - the branch, and that nothing was pushed or merged.
 4. If the workflow dies midway, `.claude/night/active` may be left behind: run

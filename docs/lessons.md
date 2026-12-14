@@ -55,3 +55,9 @@ An app with attach on and no `AppName` listens as `testhost` in a test, like eve
 machine, and overlapping runs (night gates) can each have one. F13's flaky default-name test gave 64 ("2
 instances") when reproduced; the R3 gate's 70 was not seen again and is only most likely the same collision.
 A test that connects by a shared name passes `--pid` of its own process.
+
+## .NET deletes a Unix socket's file on dispose
+
+On Linux, disposing the `Socket` that bound a path removes the file, so "bind, then close" never makes a stale
+socket (R2's test passed on Windows only, since it never ran on Linux). Bind under another name and move the
+file into place. Run `nightctl gate -Linux` (WSL) before trusting a `[Platform("Linux")]` test.

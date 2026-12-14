@@ -637,11 +637,15 @@ public class AttachClientTests
     {
         var path = AttachEndpoint.Describe(_appName, Environment.ProcessId + 300_000);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        // .NET removes a socket's file when the socket that bound it is disposed, so a closed socket leaves nothing:
+        // bind under another name and move the file into place, as a killed process leaves its file behind
+        var bound = path + ".bound";
         using (var stale = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
         {
-            // bound and closed: the file stays behind and nothing listens on it
-            stale.Bind(new UnixDomainSocketEndPoint(path));
+            stale.Bind(new UnixDomainSocketEndPoint(bound));
+            File.Move(bound, path);
         }
+        Assert.That(File.Exists(path), Is.True, "the stale file was made");
 
         try
         {

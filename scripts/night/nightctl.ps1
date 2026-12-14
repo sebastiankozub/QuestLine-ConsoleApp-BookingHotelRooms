@@ -5,11 +5,19 @@
 
 .DESCRIPTION
   start   [-Branch b]          Check the tree is clean, go to the night branch, switch night mode on.
-  gate                         dotnet build (0 warnings) and dotnet test; writes .claude/night/gate.txt.
+  gate    [-Linux]             dotnet build (0 warnings), dotnet test and scripts/night/style.ps1 on the added
+                               lines; with -Linux also Commandeer.Ci.slnf's tests in WSL (see Linux below).
+                               Writes .claude/night/gate.txt.
   commit  -Slice id            Commit everything as the slice's one commit (message from commit-msg.txt).
   fail    -Slice id -Reason r  Park the attempt on failed/<id>-<stamp>, go back to the night branch.
   finish                       Switch night mode off and write the summary line.
   Every verb prints one JSON line last and exits 0 on success, 1 otherwise.
+
+  Linux: the working tree is copied (rsync, without bin, obj, .git, .vs and what .gitignore leaves out) to ~/guestline of the WSL account
+  $env:COMMANDEER_WSL_USER (default commandeer) in $env:COMMANDEER_WSL_DISTRO (default Ubuntu-26.04), and
+  dotnet test Commandeer.Ci.slnf runs there, so [Platform("Linux")] tests run before the push. The account
+  has the .NET 8 SDK and a secondary group (commandeer-ops) for the operators-group tests. When wsl, the
+  distro or the account is missing, the Linux step is skipped and says so; it never turns the gate red.
 #>
 param(
     [Parameter(Mandatory, Position = 0)]
@@ -17,7 +25,8 @@ param(
     [string]$Verb,
     [string]$Branch,
     [string]$Slice,
-    [string]$Reason = 'stopped'
+    [string]$Reason = 'stopped',
+    [switch]$Linux
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,8 +68,9 @@ switch ($Verb) {
         Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $night 'BLOCKED.md'), (Join-Path $night 'review.md'),
             (Join-Path $night 'commit-msg.txt'), (Join-Path $night 'last-green'), (Join-Path $night 'stop-tries')
         Set-Content -Path (Join-Path $night 'active') -Value $Branch -Encoding utf8
-        Write-NightLog "START on $Branch"
-        Out-Result $true @{ branch = $Branch; message = "Night mode on, branch $Branch." }
+        $sha = (git rev-parse --short HEAD).Trim()
+        Write-NightLog "START on $Branch at $sha"
+        Out-Result $true @{ branch = $Branch; sha = $sha; message = "Night mode on, branch $Branch at $sha." }
     }
 
     'gate' {
@@ -75,15 +85,43 @@ switch ($Verb) {
             $test = dotnet test --nologo --no-build 2>&1 | Out-String
             $testOk = $LASTEXITCODE -eq 0
         }
-        "## build`n$build`n## test`n$test" | Set-Content -Path $out -Encoding utf8
-        $green = $buildOk -and $warnings -eq 0 -and $testOk
-        $counts = ($test -split "`n" | Where-Object { $_ -match '(Passed|Failed)!\s+-' } | ForEach-Object { $_.Trim() }) -join ' | '
-        $tail = if ($green) { $counts } else {
-            $lines = ("$build`n$test" -split "`n") | Where-Object { $_ -match 'error|warning|Failed|Assert|Expected|But was' }
-            ($lines | Select-Object -Last 40) -join "`n"
+        $style = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'style.ps1') 2>&1 | Out-String
+        $styleOk = $LASTEXITCODE -eq 0
+        $linuxText = ''
+        $linuxOk = $true
+        $linuxState = 'not run'
+        if ($Linux) {
+            $distro = if ($env:COMMANDEER_WSL_DISTRO) { $env:COMMANDEER_WSL_DISTRO } else { 'Ubuntu-26.04' }
+            $user = if ($env:COMMANDEER_WSL_USER) { $env:COMMANDEER_WSL_USER } else { 'commandeer' }
+            $wslRoot = '/mnt/' + $root.Substring(0, 1).ToLower() + ($root.Substring(2) -replace '\\', '/')
+            $env:WSL_UTF8 = '1'   # wsl.exe's own messages in UTF-8, not UTF-16
+            $probe = if (Get-Command wsl -ErrorAction SilentlyContinue) {
+                wsl -d $distro -u $user -- bash -lc 'command -v dotnet >/dev/null && command -v rsync >/dev/null && echo ready' 2>&1 | Out-String
+            } else { 'wsl not found' }
+            if ($probe -match 'ready') {
+                $script = "set -e; mkdir -p ~/guestline; rsync -a --delete --exclude bin/ --exclude obj/ --exclude .git/ " +
+                    "--exclude .vs/ --exclude .claude/night/ --exclude TestResults/ --filter=':- .gitignore' " +
+                    "'$wslRoot/' ~/guestline/; cd ~/guestline; " +
+                    "dotnet test Commandeer.Ci.slnf --nologo 2>&1"
+                $linuxText = wsl -d $distro -u $user -- bash -lc $script 2>&1 | Out-String
+                $linuxOk = $LASTEXITCODE -eq 0
+                $linuxState = if ($linuxOk) { 'green' } else { 'red' }
+            } else {
+                $linuxState = "skipped ($distro as $user is not ready: $(($probe -replace "`0", '').Trim() -replace '\s+', ' '))"
+            }
         }
-        Write-NightLog "GATE green=$green warnings=$warnings $counts"
-        Out-Result $green @{ green = $green; warnings = $warnings; summary = $tail; log = '.claude/night/gate.txt' }
+        "## build`n$build`n## test`n$test`n## style`n$style`n## linux ($linuxState)`n$linuxText" | Set-Content -Path $out -Encoding utf8
+        $green = $buildOk -and $warnings -eq 0 -and $testOk -and $styleOk -and $linuxOk
+        $counts = ($test -split "`n" | Where-Object { $_ -match '(Passed|Failed)!\s+-' } | ForEach-Object { $_.Trim() }) -join ' | '
+        $tail = if ($green) { "$counts | linux $linuxState" } else {
+            $lines = ("$build`n$test`n$linuxText" -split "`n") | Where-Object { $_ -match 'error|warning|Failed|Assert|Expected|But was' }
+            $parts = @(($lines | Select-Object -Last 40) -join "`n")
+            if (-not $styleOk) { $parts += "Style (scripts/night/style.ps1, added lines only):`n$($style.Trim())" }
+            if (-not $linuxOk) { $parts += "Linux tests in WSL failed (section '## linux' of the log)." }
+            $parts -join "`n"
+        }
+        Write-NightLog "GATE green=$green warnings=$warnings style=$styleOk linux=$linuxState $counts"
+        Out-Result $green @{ green = $green; warnings = $warnings; style = $styleOk; linux = $linuxState; summary = $tail; log = '.claude/night/gate.txt' }
     }
 
     'commit' {
