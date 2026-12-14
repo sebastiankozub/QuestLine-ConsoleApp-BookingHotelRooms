@@ -153,4 +153,48 @@ public class AttachEndpointTests
             Assert.That(reply, Is.EqualTo("ok"), "the next client is accepted and answered");
         });
     }
+
+    [Test]
+    public void Too_long_socket_path_names_the_path()
+    {
+        var longName = AttachEndpoint.SocketPath(new string('a', 120), 4321, "/run/user/1000", 1000);
+        var longFolder = AttachEndpoint.SocketPath("orders", 4321, "/home/someone/" + new string('r', 100), 1000);
+        var wide = "/" + new string('\u00e9', 54);
+        var atLimit = "/" + new string('a', 106);
+        var overLimit = "/" + new string('a', 107);
+
+        Assert.Multiple(() =>
+        {
+            foreach (var path in new[] { longName, longFolder, wide, overLimit })
+            {
+                var error = Assert.Throws<IOException>(() => AttachEndpoint.CheckSocketPath(path), path);
+                Assert.That(error!.Message, Does.Contain(path));
+                Assert.That(error.Message, Does.Contain("too long"));
+                Assert.That(error.Message, Does.Contain("AppName"));
+            }
+
+            Assert.That(() => AttachEndpoint.CheckSocketPath(atLimit), Throws.Nothing, "107 bytes fit");
+            Assert.That(() => AttachEndpoint.CheckSocketPath("/run/user/1000/commandeer/orders.4321.sock"), Throws.Nothing);
+        });
+    }
+
+    [Test]
+    [Platform("Linux")]
+    [UnsupportedOSPlatform("windows")]
+    public void Linux_too_long_socket_path_fails_before_bind()
+    {
+        var name = _appName + new string('a', 120);
+        var app = CommandeerApp.CreateBuilder([]);
+        app.EnableAttach(o => o.AppName = name);
+        var path = AttachEndpoint.Describe(name, Environment.ProcessId);
+
+        var error = Assert.ThrowsAsync<IOException>(() => app.BuildSessionAsync(typeof(AttachEndpointTests).Assembly));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(error!.Message, Does.Contain(path));
+            Assert.That(error.Message, Does.Contain("too long"));
+            Assert.That(File.Exists(path), Is.False);
+        });
+    }
 }

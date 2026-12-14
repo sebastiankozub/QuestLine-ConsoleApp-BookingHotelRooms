@@ -14,7 +14,10 @@ internal enum AttachOutcome
     /// <summary>The line named a command that is not mapped (or does not exist); it never reached the session.</summary>
     Unmapped,
 
-    /// <summary>The request was not one JSON object with a string <c>line</c>; the connection was closed.</summary>
+    /// <summary>
+    /// The request was not one JSON object with a string <c>line</c> (the connection was closed), or its line was empty
+    /// or only white space (the connection stays open); it never reached the session.
+    /// </summary>
     Refused,
 }
 

@@ -220,10 +220,10 @@ public sealed class CommandeerApp
             ? _outputs.ToList()
             : [new TextSink(Console.Output, new JsonFormatter())];
 
-        // a line from elsewhere (the attach pipe) makes the host write its prompt again; the host exists only once the session does
+        // a line from elsewhere (the attach pipe) runs between the host's own lines; the host exists only once the session does
         ConsoleHost? host = null;
         await using var session = await StartAsync(assemblies, outputs, RunMode.Prompt,
-            () => host?.WritePromptAgainAsync() ?? Task.CompletedTask);
+            (run, cancellationToken) => host is null ? run() : host.RunElsewhereAsync(run, cancellationToken));
         host = new ConsoleHost(Input, session, Console);
         await host.RunAsync();
     }
@@ -231,7 +231,8 @@ public sealed class CommandeerApp
     // One setup for every host: the AddCommandeer registration and RunMode, the provider, the hooks' checks, OnStart,
     // then a session that owns the provider, and the hooks started with it (not for -p).
     private async Task<CommandSession> StartAsync(
-        Assembly[] assemblies, IReadOnlyList<IOutputSink> outputs, RunMode mode, Func<Task>? outcomeWrittenElsewhere = null)
+        Assembly[] assemblies, IReadOnlyList<IOutputSink> outputs, RunMode mode,
+        Func<Func<Task<SessionOutcome>>, CancellationToken, Task<SessionOutcome>>? runElsewhere = null)
     {
         // captured at build time: lines from a hook's server run where the host runs its own (a form's UI thread, D30)
         var context = SynchronizationContext.Current;
@@ -264,7 +265,7 @@ public sealed class CommandeerApp
             if (mode != RunMode.Process)
             {
                 var hosted = new HostedSession(session, provider, context, commands, mode,
-                    outcomeWrittenElsewhere ?? (() => Task.CompletedTask));
+                    runElsewhere ?? ((run, _) => run()));
 
                 foreach (var hook in _hooks)
                 {

@@ -256,10 +256,17 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 | Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; built-in JSON (`JsonFormatter`, `AddJsonOutput`), the default when no output is attached |
 | Embedding | ✅ `app.BuildSessionAsync()` and `app.AddEventOutput()` for a form or service; `services.AddCommandeer(assemblies)` and `ICommandSessionFactory` in any container, the same registration `RunAsync` uses; one line at a time, outputs on the caller's context |
 | Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches; `RunMode` in the services; ❌ `-r` not yet |
-| Attach pipe | ✅ `app.EnableAttach()` with `AttachOptions.AppName`, `MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()` (Cmd, R1): a named pipe with an ACL for the user on Windows, a 0600 socket on Linux, open with the prompt or an embedded session, never for `-p`; remote lines through the session on its captured context, unmapped ones refused, audit through `ILogger`; ❌ the `-r` client (R2), caller checks and limits (R8) not yet |
+| Attach pipe | ✅ `app.EnableAttach()` with `AttachOptions.AppName`, `MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()` (Cmd, R1): a named pipe with an ACL for the user on Windows, a 0600 socket on Linux, open with the prompt or an embedded session, never for `-p`; remote lines through the session on its captured context, unmapped ones refused, empty ones refused with the connection kept, a leading UTF-8 BOM skipped, a bad `AppName` stopping the app before `OnStart`, audit through `ILogger`; ❌ the `-r` client (R2), caller checks and limits (R8) not yet |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
+
+* The attach pipe (Cmd) fails early and cleanly: a bad `AttachOptions.AppName` stops the app when it is built,
+  before any `OnStart` action (also when configuration switches attach off); a Linux socket path that is too long
+  fails with an `IOException` naming it; a remote `{"line":""}` gets a `Validation` parse error, is audited
+  `Refused` and keeps the connection; a UTF-8 BOM before the first request is skipped; a fault of the pipe no
+  longer makes disposing the session throw; and at the prompt a remote outcome never lands between a typed line's
+  outcome and its prompt.
 
 * `app.EnableAttach()` (Cmd) opens a local pipe while the prompt is open or an embedded session lives, and
   `app.MapAttach<T>()`, `app.MapAttachQueries()` and `app.MapAttachAll()` choose what another process of the same

@@ -54,6 +54,12 @@ off for that run. Configuration never switches it on, and never maps anything.
 app.EnableAttach(o => o.AppName = "orders");
 ```
 
+A name that is empty, only white space, or holds `/` or `\` stops the app when it is built
+(`InvalidOperationException` naming `AttachOptions.AppName`), with the mapping check and before any `OnStart`
+action runs, also for a `-p` run and when configuration switches attach off. On Linux a socket path longer than
+107 bytes (a long name or `XDG_RUNTIME_DIR`) cannot be bound: starting the session (after the `OnStart` actions)
+fails with an `IOException` that names the path, before anything is created or bound; pick a shorter `AppName`.
+
 One process can attach several sessions only under different names. Building a second session with a name whose
 pipe is already open (in this process, or taken by another one) fails with an `IOException`, and the first keeps
 its pipe. On Linux a socket file nothing listens on, left by an earlier process with the same id, is replaced.
@@ -62,13 +68,16 @@ its pipe. On Linux a socket file nothing listens on, left by an earlier process 
 
 A client connects, sends each line as one JSON request `{"line":"ListOrders(C42)"}` and reads one line back,
 in the JSON standard of [Output and the prompt](output-and-prompt.md). The connection stays open for the next
-line.
+line. A leading UTF-8 byte order mark on the connection's first request, as Windows PowerShell 5's
+`StreamWriter` writes, is skipped; anywhere else it makes the request malformed.
 
 * **Like a typed line.** A mapped line runs through the app's own session: its validators, its DI scope, and
   your outputs see the outcome too, so a form shows what a remote line did and the console prints it. The
-  console host writes its prompt again after it.
+  console host writes its prompt again after it, and never prints it between a typed line's outcome and the
+  prompt after that line.
 * **One at a time.** Remote lines and the ones typed at the prompt or in a form take turns, as in
-  [Hosting the session in your own app](embedding.md).
+  [Hosting the session in your own app](embedding.md). A remote line that arrives while a typed command still
+  runs waits for it, however long it takes: there is no timeout on the pipe yet (see [Not yet](#not-yet)).
 * **On your UI thread.** A line from the pipe runs on the `SynchronizationContext` that was current when the
   session was built: built from a form's `Load`, your outputs run on its UI thread as for a line typed there.
 * **Not mapped.** A line naming anything else gets exactly the parse error of an unknown command
@@ -77,6 +86,8 @@ line.
 * **`Help()`** runs through the session (your outputs see the whole list), and the client gets only the mapped
   commands, then `Help` and `Exit`.
 * **`Exit()`** ends that client's connection, without a reply. The app keeps running.
+* **An empty line.** A `line` that is empty or only white space gets a `parseError` with code `Validation`
+  ("The request's line is empty."). It never reaches the session, and the connection stays open.
 * **Not a request.** Anything that is not one JSON object with a string `line` gets a `parseError` with code
   `Validation` and the connection closes.
 
@@ -91,7 +102,7 @@ Lines typed into the session directly are not audited.
 | category | `Commandeer.Attach` |
 | `Line` | the line, or the raw request when it was not one |
 | `RequestType` | the request's type name, such as `ListOrdersQuery`; none when the line became no request |
-| `Outcome` | `Succeeded` (a remote `Exit()` too, with request type `ExitCommand`), `Failed` (a failed result or a parse error of a mapped command), `Unmapped`, `Refused` (not a request) |
+| `Outcome` | `Succeeded` (a remote `Exit()` too, with request type `ExitCommand`), `Failed` (a failed result or a parse error of a mapped command), `Unmapped`, `Refused` (not a request, or an empty line; no request type) |
 | `DurationMs` | from reading the request to answering it |
 
 ## Not yet

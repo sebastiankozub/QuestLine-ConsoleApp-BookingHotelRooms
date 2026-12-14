@@ -42,6 +42,24 @@ internal static class AttachEndpoint
         return Path.Combine(folder, $"{appName}.{processId}.sock");
     }
 
+    /// <summary>The longest socket path Linux binds, in UTF-8 bytes: <c>sun_path</c> holds 108 with the terminating NUL.</summary>
+    internal const int MaxSocketPathBytes = 107;
+
+    /// <summary>
+    /// Checks that a socket path (<see cref="SocketPath"/>) fits the Unix limit (<see cref="MaxSocketPathBytes"/>), so a
+    /// path too long fails with a message naming it instead of a bare <see cref="SocketException"/> from the bind.
+    /// </summary>
+    /// <param name="path">The socket path.</param>
+    /// <exception cref="IOException">The path is longer than <see cref="MaxSocketPathBytes"/> UTF-8 bytes.</exception>
+    internal static void CheckSocketPath(string path)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetByteCount(path);
+        if (bytes > MaxSocketPathBytes)
+            throw new IOException(
+                $"The attach socket path '{path}' is too long: {bytes} bytes, where at most {MaxSocketPathBytes} fit. "
+                + "Give a shorter AttachOptions.AppName, or a shorter XDG_RUNTIME_DIR.");
+    }
+
     /// <summary>The endpoint of an app's instance on this machine: the pipe name on Windows, the socket path elsewhere.</summary>
     /// <param name="appName">The app's name.</param>
     /// <param name="processId">The process id of the running app.</param>
@@ -74,7 +92,8 @@ internal static class AttachEndpoint
     /// <returns>The listener; disposing it closes the pipe (and removes the socket file).</returns>
     /// <exception cref="IOException">
     /// The pipe or socket exists already (another session of this process with the same app name, or another process
-    /// that took the name), or cannot be created. A socket file nothing listens on is left over and is replaced.
+    /// that took the name), or cannot be created, or the socket path is too long (<see cref="CheckSocketPath"/>). A
+    /// socket file nothing listens on is left over and is replaced.
     /// </exception>
     public static AttachListener Listen(string appName, int processId) =>
         OperatingSystem.IsWindows()
@@ -214,6 +233,7 @@ internal static class AttachEndpoint
 
         public SocketListener(string path)
         {
+            CheckSocketPath(path);
             _path = path;
             var folder = Path.GetDirectoryName(path)!;
 

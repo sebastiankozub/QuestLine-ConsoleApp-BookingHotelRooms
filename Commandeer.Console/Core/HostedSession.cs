@@ -13,9 +13,11 @@ namespace Commandeer.Console.Core;
 /// </param>
 /// <param name="Commands">The app's commands with their aliases, the built-in ones included.</param>
 /// <param name="Mode">How the app was started: <see cref="RunMode.Prompt"/> or <see cref="RunMode.Embedded"/>.</param>
-/// <param name="OutcomeWrittenElsewhere">
-/// Called after a line that did not come from the host's own input has reached the outputs, so the console host
-/// writes its prompt again; does nothing for an embedded host.
+/// <param name="RunElsewhere">
+/// Runs a line that did not come from the host's own input, given as the function that runs it, and returns its
+/// outcome. The console host runs it between its own lines: never between a typed line's outcome and the prompt after
+/// it, and writes its prompt again after it (design D30); the token cancels the wait for that turn. An embedded host
+/// just runs it.
 /// </param>
 internal sealed record HostedSession(
     ICommandSession Session,
@@ -23,7 +25,7 @@ internal sealed record HostedSession(
     SynchronizationContext? Context,
     ConsoleCommands Commands,
     RunMode Mode,
-    Func<Task> OutcomeWrittenElsewhere);
+    Func<Func<Task<SessionOutcome>>, CancellationToken, Task<SessionOutcome>> RunElsewhere);
 
 /// <summary>
 /// A seam for a package above Console (<see cref="CommandeerApp.AddSessionHook"/>): checked when the app is built,

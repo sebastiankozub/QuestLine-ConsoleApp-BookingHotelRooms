@@ -117,3 +117,56 @@ internal sealed class BlockingInput : TextReader
 
     public override string? ReadLine() => _lines.Take();
 }
+
+/// <summary>A listener whose every <see cref="AcceptAsync"/> throws, as a pipe the system refuses to create would.</summary>
+internal sealed class ThrowingListener : Commandeer.Cmd.Attach.AttachListener
+{
+    private readonly TaskCompletionSource _accepted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Completes once the server asked for a client.</summary>
+    public Task Accepted => _accepted.Task;
+
+    public bool Disposed { get; private set; }
+
+    public override Task<Stream> AcceptAsync(CancellationToken cancellationToken)
+    {
+        _accepted.TrySetResult();
+        throw new UnauthorizedAccessException("The pipe cannot be created.");
+    }
+
+    public override ValueTask DisposeAsync()
+    {
+        Disposed = true;
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>A service that records whether the app's services were disposed.</summary>
+internal sealed class DisposalProbe : IDisposable
+{
+    public bool Disposed { get; private set; }
+
+    public void Dispose() => Disposed = true;
+}
+
+/// <summary>
+/// The console's output, slow to write every prompt after the first: a remote outcome that does not wait for the
+/// typed line's prompt lands before it.
+/// </summary>
+internal sealed class SlowPromptWriter(string prompt) : StringWriter
+{
+    private int _prompts;
+
+    public override void Write(string? value)
+    {
+        if (value == prompt && Interlocked.Increment(ref _prompts) > 1)
+            Thread.Sleep(200);
+        base.Write(value);
+    }
+
+    public override Task WriteAsync(string? value)
+    {
+        Write(value);
+        return Task.CompletedTask;
+    }
+}

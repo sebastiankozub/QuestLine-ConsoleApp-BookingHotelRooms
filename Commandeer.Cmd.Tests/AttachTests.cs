@@ -448,4 +448,242 @@ public class AttachTests
             Assert.That(_sink.Outcomes, Is.Empty);
         });
     }
+
+    [Test]
+    public async Task Listener_that_throws_stops_the_server_cleanly()
+    {
+        var listener = new ThrowingListener();
+        var app = CreateAttachedApp(app => app.MapAttach<NoteCommand>());
+        AttachExtensions.SetupOf(app).Listen = (_, _) => listener;
+        app.Services.AddSingleton<DisposalProbe>();
+        DisposalProbe? probe = null;
+        app.OnStart(services =>
+        {
+            probe = services.GetRequiredService<DisposalProbe>();
+            return Task.CompletedTask;
+        });
+
+        var session = await BuildAsync(app);
+        await listener.Accepted.WaitAsync(Patience);
+        await Task.Delay(100);
+
+        Assert.That(async () => await session.DisposeAsync(), Throws.Nothing);
+        Assert.Multiple(() =>
+        {
+            Assert.That(listener.Disposed, Is.True, "the listener was disposed");
+            Assert.That(probe!.Disposed, Is.True, "the session's services were disposed");
+        });
+    }
+
+    [TestCase("")]
+    [TestCase("  ")]
+    [TestCase("a/b")]
+    [TestCase("a\\b")]
+    public void Bad_app_name_fails_before_OnStart(string name)
+    {
+        var started = false;
+        var app = CreateApp(app =>
+        {
+            app.EnableAttach(o => o.AppName = name);
+            app.MapAttach<NoteCommand>();
+        });
+        AttachExtensions.SetupOf(app).Listen = (_, _) => throw new AssertionException("No pipe may be opened.");
+        app.OnStart(_ =>
+        {
+            started = true;
+            return Task.CompletedTask;
+        });
+
+        var error = Assert.ThrowsAsync<InvalidOperationException>(() => BuildAsync(app));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(error!.Message, Does.Contain("AttachOptions.AppName"));
+            Assert.That(started, Is.False, "no OnStart action ran");
+        });
+    }
+
+    [Test]
+    public void Bad_app_name_fails_even_when_switched_off()
+    {
+        var app = CreateApp(app =>
+        {
+            app.EnableAttach(o => o.AppName = "a/b");
+            app.Configuration["Commandeer:Attach:Enabled"] = "false";
+        });
+
+        var error = Assert.ThrowsAsync<InvalidOperationException>(() => BuildAsync(app));
+
+        Assert.That(error!.Message, Does.Contain("AttachOptions.AppName"));
+    }
+
+    [TestCase("")]
+    [TestCase("   ")]
+    public async Task Blank_line_is_refused_and_audited(string line)
+    {
+        await using var session = await BuildAsync(CreateAttachedApp(app => app.MapAttach<NoteCommand>()));
+        await using var client = await ConnectAsync();
+
+        var reply = Json(await SendAsync(client, line));
+        var outputsBefore = _sink.Outcomes.Count;
+        var next = Json(await SendAsync(client, "Note(x)"));
+        var events = AuditEvents;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(reply.GetProperty("kind").GetString(), Is.EqualTo("parseError"));
+            Assert.That(reply.GetProperty("error").GetProperty("code").GetString(), Is.EqualTo("Validation"));
+            Assert.That(reply.GetProperty("error").GetProperty("message").GetString(), Is.EqualTo("The request's line is empty."));
+            Assert.That(outputsBefore, Is.Zero, "the app's outputs saw nothing");
+            Assert.That(next.GetProperty("kind").GetString(), Is.EqualTo("result"), "the connection stays open");
+            Assert.That(events, Has.Count.EqualTo(2));
+            Assert.That(events[0].Fields["Line"], Is.EqualTo(line));
+            Assert.That(events[0].Fields["RequestType"], Is.Null);
+            Assert.That(events[0].Fields["Outcome"], Is.EqualTo("Refused"));
+        });
+    }
+
+    [Test]
+    public async Task Bom_prefixed_first_request_runs()
+    {
+        await using var session = await BuildAsync(CreateAttachedApp(app => app.MapAttach<NoteCommand>()));
+        await using var client = await ConnectAsync();
+
+        var reply = await client.SendRawAsync("\uFEFF{\"line\":\"Note(x)\"}").WaitAsync(Patience)
+            ?? throw new AssertionException("No reply.");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Json(reply).GetProperty("kind").GetString(), Is.EqualTo("result"));
+            Assert.That(Json(reply).GetProperty("line").GetString(), Is.EqualTo("Note(x)"));
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("x") }));
+            Assert.That(AuditEvents.Single().Fields["Outcome"], Is.EqualTo("Succeeded"));
+        });
+    }
+
+    [Test]
+    public async Task Bom_later_in_the_connection_is_malformed()
+    {
+        await using var session = await BuildAsync(CreateAttachedApp(app => app.MapAttach<NoteCommand>()));
+        await using var client = await ConnectAsync();
+
+        var first = Json(await SendAsync(client, "Note(x)"));
+        var reply = await client.SendRawAsync("\uFEFF{\"line\":\"Note(y)\"}").WaitAsync(Patience)
+            ?? throw new AssertionException("No reply.");
+        var after = await client.ReadReplyAsync().WaitAsync(Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.GetProperty("kind").GetString(), Is.EqualTo("result"));
+            Assert.That(Json(reply).GetProperty("error").GetProperty("message").GetString(), Is.EqualTo(AttachServer.MalformedMessage));
+            Assert.That(after, Is.Null, "the server closed the connection");
+            Assert.That(AuditEvents.Select(e => e.Fields["Outcome"]), Is.EqualTo(new[] { "Succeeded", "Refused" }));
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("x") }));
+        });
+    }
+
+    [Test]
+    public async Task Remote_outcome_waits_for_the_typed_lines_prompt()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _log.BeforeNote = note => note.Text == "a" ? release.Task : Task.CompletedTask;
+
+        var output = new SlowPromptWriter("> ");
+        var input = new BlockingInput();
+        var app = CommandeerApp.CreateBuilder([]);
+        app.Console.Prompt = "> ";
+        app.Console.Output = output;
+        app.Input = input;
+        app.Services.AddSingleton(_log);
+        app.EnableAttach(o => o.AppName = _appName);
+        app.MapAttach<NoteCommand>();
+
+        var running = Task.Run(() => app.RunAsync(typeof(AttachTests).Assembly));
+        try
+        {
+            await WaitUntil(() => AttachEndpoint.Exists(_appName, Environment.ProcessId) && output.ToString() == "> ",
+                "the prompt waits");
+            await using var client = await ConnectAsync();
+
+            input.Give("Note(a)");
+            await WaitUntil(() => _log.Entries.Contains("start a"), "the typed line runs");
+
+            var remote = client.SendAsync("Note(x)");
+            await Task.Delay(300);
+            release.SetResult();
+            var reply = await remote.WaitAsync(Patience) ?? throw new AssertionException("No reply.");
+            await WaitUntil(() => output.ToString().Split(Environment.NewLine).Length >= 3
+                && output.ToString().EndsWith("> ", StringComparison.Ordinal), "both outcomes and a prompt are written");
+            await Task.Delay(300);
+
+            var parts = output.ToString().Split(Environment.NewLine);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(parts, Has.Length.EqualTo(3), output.ToString());
+                Assert.That(parts[0], Does.StartWith("> {"), "the typed outcome follows the first prompt");
+                Assert.That(Json(parts[0][2..]).GetProperty("line").GetString(), Is.EqualTo("Note(a)"));
+                Assert.That(parts[1], Is.EqualTo("> " + reply), "the remote outcome follows the typed line's prompt");
+                Assert.That(parts[2], Is.EqualTo("> "));
+            });
+        }
+        finally
+        {
+            release.TrySetResult();
+            input.Give("Exit()");
+            await running.WaitAsync(Patience);
+        }
+    }
+
+    [Test]
+    public async Task Exit_typed_while_a_remote_line_waits_ends_promptly()
+    {
+        // the typed Exit() is held while its outcome is written, so the remote line waits behind it
+        var exitWriting = new ManualResetEventSlim();
+        var release = new ManualResetEventSlim();
+        _sink.OnWrite = outcome =>
+        {
+            if (outcome.Kind != OutcomeKind.Exit)
+                return;
+            exitWriting.Set();
+            release.Wait(Patience);
+        };
+
+        var input = new BlockingInput();
+        var app = CommandeerApp.CreateBuilder([]);
+        app.Console.Output = new StringWriter();
+        app.Input = input;
+        app.AddOutput(_sink);
+        app.EnableAttach(o => o.AppName = _appName);
+        app.MapAttach<NoteCommand>();
+
+        var running = Task.Run(() => app.RunAsync(typeof(AttachTests).Assembly));
+        try
+        {
+            await WaitUntil(() => AttachEndpoint.Exists(_appName, Environment.ProcessId), "the pipe is open");
+            await using var client = await ConnectAsync();
+
+            input.Give("Exit()");
+            await WaitUntil(() => exitWriting.IsSet, "Exit() is written");
+            var remote = client.SendAsync("Note(x)");
+            await Task.Delay(300);
+
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            release.Set();
+            await running.WaitAsync(Patience);
+            stopwatch.Stop();
+            await remote.WaitAsync(Patience);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(2)), "the app ended well under the stop wait");
+                Assert.That(_sink.Requests, Has.None.InstanceOf<NoteCommand>(), "the remote line never ran");
+            });
+        }
+        finally
+        {
+            release.Set();
+            input.Give(null);
+        }
+    }
 }

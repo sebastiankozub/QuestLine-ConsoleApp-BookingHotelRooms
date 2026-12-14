@@ -21,6 +21,12 @@ internal sealed class AttachServer : IAsyncDisposable
     /// <summary>The message of a request that is not one JSON object with a string <c>line</c>.</summary>
     internal const string MalformedMessage = "The request must be one JSON line of the form {\"line\":\"...\"}.";
 
+    /// <summary>The message of a request whose <c>line</c> is empty or only white space.</summary>
+    internal const string EmptyLineMessage = "The request's line is empty.";
+
+    // a client such as Windows PowerShell 5's StreamWriter starts the connection with one
+    private const char ByteOrderMark = '\uFEFF';
+
     // how long stopping waits for connections that are still running a line
     private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(5);
 
@@ -68,8 +74,16 @@ internal sealed class AttachServer : IAsyncDisposable
         foreach (var stream in _connections.Keys)
             await stream.DisposeAsync();
 
-        await _accepting;
-        await _listener.DisposeAsync();
+        try
+        {
+            // the accept loop ends on any fault of the listener: awaited only to let it finish, never rethrown
+            await _accepting.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        finally
+        {
+            await _listener.DisposeAsync();
+        }
+
         await Task.WhenAny(Task.WhenAll(_connections.Values), Task.Delay(StopWait));
     }
 
@@ -82,14 +96,16 @@ internal sealed class AttachServer : IAsyncDisposable
             {
                 stream = await _listener.AcceptAsync(stopping);
             }
-            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
-            {
-                return;
-            }
-            catch (IOException)
+            catch (IOException) when (!stopping.IsCancellationRequested)
             {
                 // a client that broke off while connecting; the listener has a fresh instance for the next one
                 continue;
+            }
+            catch (Exception)
+            {
+                // stopped (cancelled, disposed) or a fault of the listener, such as a pipe the system refuses to
+                // create: no new client is accepted; the open connections and the session go on until it closes
+                return;
             }
 
             // registered before it runs, so a connection that ends at once is still removed
@@ -111,11 +127,17 @@ internal sealed class AttachServer : IAsyncDisposable
             using var reader = new StreamReader(stream, Utf8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
             await using var writer = new StreamWriter(stream, Utf8, leaveOpen: true) { NewLine = "\n", AutoFlush = true };
 
+            var first = true;
             while (!stopping.IsCancellationRequested)
             {
                 var request = await reader.ReadLineAsync(stopping);
                 if (request is null)
                     return;
+
+                // only the connection's first request may start with a UTF-8 BOM (D31)
+                if (first && request.Length > 0 && request[0] == ByteOrderMark)
+                    request = request[1..];
+                first = false;
 
                 if (!await AnswerAsync(request, writer, stopping))
                     return;
@@ -149,6 +171,15 @@ internal sealed class AttachServer : IAsyncDisposable
             return false;
         }
 
+        // an empty line is no request: refused, without reaching the session; the client spoke the protocol, so it stays
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            var empty = new SessionOutcome(line, OutcomeKind.ParseError, null, Result.Failure<object>(Error.Validation(EmptyLineMessage)));
+            _audit.Write(line, null, AttachOutcome.Refused, Stopwatch.GetElapsedTime(started));
+            await writer.WriteLineAsync(_json.Format(empty));
+            return true;
+        }
+
         // parsed against the mapped commands only: anything else is unknown here and never reaches the session (D32)
         var parsed = _map.Commands.Parse(line);
 
@@ -167,10 +198,8 @@ internal sealed class AttachServer : IAsyncDisposable
             return false;
         }
 
-        var outcome = await RunOnHostAsync(() => _hosted.Session.ExecuteAsync(line, stopping));
-
-        if (outcome.Kind != OutcomeKind.Blank)
-            await _hosted.OutcomeWrittenElsewhere();
+        // the host runs it between its own lines' outputs and prompts; stopping the server cancels the wait for that
+        var outcome = await _hosted.RunElsewhere(() => RunOnHostAsync(() => _hosted.Session.ExecuteAsync(line, stopping)), stopping);
 
         // the app's outputs saw the whole list; the client sees only what it can reach (D31)
         var reply = outcome.Kind == OutcomeKind.Help

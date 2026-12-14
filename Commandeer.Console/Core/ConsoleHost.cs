@@ -9,7 +9,8 @@ namespace Commandeer.Console.Core;
 /// <param name="options">The prompt and where it is written.</param>
 internal sealed class ConsoleHost(TextReader input, ICommandSession session, ConsoleHostOptions options)
 {
-    // the prompt is written by the loop and again after a line from elsewhere: one at a time
+    // held by the loop from running a typed line until its next prompt is written, and by a line from elsewhere while
+    // it runs, so their outputs and prompts never interleave; taken before the session's own gate, never after it
     private readonly SemaphoreSlim _writing = new(1, 1);
 
     // true while the loop waits for the user's line, the only time a prompt written again belongs on the screen
@@ -22,45 +23,63 @@ internal sealed class ConsoleHost(TextReader input, ICommandSession session, Con
     /// <returns>A task that completes after <c>Exit()</c> or the end of input.</returns>
     public async Task RunAsync()
     {
-        while (!session.IsClosed)
+        await _writing.WaitAsync();
+        try
         {
-            await _writing.WaitAsync();
-            try
+            while (!session.IsClosed)
             {
                 await WritePromptAsync();
+
+                // released only while the user types: a line from elsewhere runs then, and nowhere else
+                string? line;
                 _waiting = true;
-            }
-            finally
-            {
                 _writing.Release();
+                try
+                {
+                    line = input.ReadLine();
+                }
+                finally
+                {
+                    _waiting = false;
+                    await _writing.WaitAsync();
+                }
+
+                // the end of the input leaves too; it is the host's concern, not a line for the session
+                if (line is null)
+                {
+                    await session.CloseAsync();
+                    return;
+                }
+
+                await session.ExecuteAsync(line);
             }
-
-            var line = input.ReadLine();
-            _waiting = false;
-
-            // the end of the input leaves too; it is the host's concern, not a line for the session
-            if (line is null)
-            {
-                await session.CloseAsync();
-                return;
-            }
-
-            await session.ExecuteAsync(line);
+        }
+        finally
+        {
+            _writing.Release();
         }
     }
 
     /// <summary>
-    /// Writes the prompt again after a line that came from elsewhere, such as the attach pipe (design D30), has reached
-    /// the outputs, so the user sees where to type. Does nothing unless the loop is waiting for the user's line.
+    /// Runs a line that came from elsewhere, such as the attach pipe (design D30), while the loop waits for the user's
+    /// line, so its outcome never lands between a typed line's outcome and its prompt; then writes the prompt again
+    /// unless the outcome is blank, so the user sees where to type.
     /// </summary>
-    /// <returns>A task that completes when the prompt is written.</returns>
-    public async Task WritePromptAgainAsync()
+    /// <param name="run">Runs the line through the session and returns its outcome.</param>
+    /// <param name="cancellationToken">Cancels the wait for the loop's turn, for example when the server stops.</param>
+    /// <returns>The line's outcome.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled while waiting.</exception>
+    public async Task<SessionOutcome> RunElsewhereAsync(Func<Task<SessionOutcome>> run, CancellationToken cancellationToken)
     {
-        await _writing.WaitAsync();
+        await _writing.WaitAsync(cancellationToken);
         try
         {
-            if (_waiting && !session.IsClosed)
+            var outcome = await run();
+
+            if (outcome.Kind != OutcomeKind.Blank && _waiting && !session.IsClosed)
                 await WritePromptAsync();
+
+            return outcome;
         }
         finally
         {
