@@ -14,7 +14,8 @@ driven from another window with `-r` and `-p`, ASP.NET as a host, JSON or your o
 [design](../docs/commandeer-framework-design.md#direction) and the
 [implementation plan](../docs/commandeer-implementation-plan.md).
 
-[samples/BookingApp](../samples/BookingApp) is only a sample that uses the framework.
+[samples/BookingApp](../samples/BookingApp) and [samples/Weather](../samples/Weather) are only samples that use the
+framework.
 
 > **Building an app?** The [user guide](../docs/user-guide/README.md) is the step-by-step version of
 > section 2, with a page for each topic.

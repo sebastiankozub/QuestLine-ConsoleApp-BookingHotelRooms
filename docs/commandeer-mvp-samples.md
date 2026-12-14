@@ -166,37 +166,55 @@ Assert.That(run.Outcomes.Single().Result.Value, Is.EqualTo("B-0001"));
 
 ## 2. Weather library (shared)
 
-**Slice:** D1 (events added with C6). One class library, referenced by both weather apps. It needs only
-`Commandeer.Cqrs.Abstractions` and FluentValidation. D1 comes before C4, so its validator starts as today's
-`IValidator<T>` and moves to `AbstractValidator<T>` when C4 ports the validators.
+**Slice:** D1 (done; events added with C6). One class library, `samples/Weather/WeatherSample`, referenced by
+both weather apps. It needs only `Commandeer.Cqrs.Abstractions` and the DI abstractions; C4 adds
+FluentValidation. D1 came before C4, so its validators use today's `IValidator<T>` (shown below) and move to
+`AbstractValidator<T>` when C4 ports the validators. Forecasts cover whole days from today's local midnight,
+taken from a `TimeProvider`; a reading replaces the hour it falls in.
 
 ```csharp
-public record HourlyWeather(DateTime Time, double TemperatureC, double RainMm, int CloudCoverPercent);
-public record WeatherForecast(string City, IReadOnlyList<HourlyWeather> Hours);
+public sealed record HourlyWeather(DateTime Time, double TemperatureC, double RainMm, int CloudCoverPercent);
+public sealed record WeatherForecast(string City, IReadOnlyList<HourlyWeather> Hours);
 
-public record ForecastQuery(string City, int Days) : IQuery<WeatherForecast>;               // Forecast(Oslo, 3)
-public record CitiesQuery : IQuery<IReadOnlyList<string>>;                                   // Cities()
-public record AddReadingCommand(string City, DateTime Time, double TemperatureC, double RainMm, int CloudCoverPercent)
+public sealed record ForecastQuery(string City, int Days) : IQuery<WeatherForecast>;        // Forecast(Oslo, 3)
+public sealed record CitiesQuery : IQuery<IReadOnlyList<string>>;                            // Cities()
+public sealed record AddReadingCommand(string City, DateTime Time, double TemperatureC, double RainMm, int CloudCoverPercent)
     : ICommand;                                                                              // AddReading(Oslo, 2027-01-10T12:00, 3.5, 0.2, 80)
 public record ReadingAdded(string City, HourlyWeather Reading) : IEvent;                    // C6
 
-public class ForecastValidator : AbstractValidator<ForecastQuery>
+public interface IWeatherStore                                    // public: a host such as W1 may register its own
 {
-    public ForecastValidator() => RuleFor(q => q.Days).InclusiveBetween(1, 14);
+    IReadOnlyList<string> Cities { get; }
+    bool Knows(string city);
+    WeatherForecast Forecast(string city, int days);              // deterministic, seeded per city and date
+    void Add(string city, HourlyWeather reading);
 }
 
-public class ForecastHandler(IWeatherStore store) : IQueryHandler<ForecastQuery, WeatherForecast>
+internal sealed class ForecastValidator : IValidator<ForecastQuery>   // AbstractValidator<T> from C4
 {
-    public Task<Result<WeatherForecast>> HandleAsync(ForecastQuery q, CancellationToken ct) =>
-        Task.FromResult<Result<WeatherForecast>>(store.Knows(q.City)
-            ? store.Forecast(q.City, q.Days)                     // deterministic, seeded per city: stable tests
-            : Error.NotFound($"Unknown city {q.City}."));
+    public Result Validate(ForecastQuery query) =>
+        query.Days is >= 1 and <= 14
+            ? Result.Success()
+            : Error.Validation("days must be between 1 and 14.", new ErrorDetail("days", "must be between 1 and 14."));
+}
+// AddReadingValidator: rain not negative, cloud cover 0–100, a detail per bad field
+
+internal sealed class ForecastHandler(IWeatherStore store) : IQueryHandler<ForecastQuery, WeatherForecast>
+{
+    public Task<Result<WeatherForecast>> HandleAsync(ForecastQuery query, CancellationToken cancellationToken = default) =>
+        Task.FromResult<Result<WeatherForecast>>(store.Knows(query.City)
+            ? store.Forecast(query.City, query.Days)
+            : Error.NotFound($"Unknown city {query.City}."));
 }
 
 public static class WeatherServices
 {
-    public static IServiceCollection AddWeatherSample(this IServiceCollection services) =>
+    public static IServiceCollection AddWeatherSample(this IServiceCollection services)
+    {
+        services.TryAddSingleton(TimeProvider.System);            // a host or test may bring its own clock
         services.AddSingleton<IWeatherStore, GeneratedWeatherStore>();
+        return services;
+    }
 }
 ```
 
