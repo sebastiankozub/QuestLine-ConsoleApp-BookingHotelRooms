@@ -49,6 +49,9 @@ public static class CommandeerAppExtensions
         ArgumentNullException.ThrowIfNull(app);
         ArgumentNullException.ThrowIfNull(error);
 
+        // a handler may take the caller: here always the process's own user (D32)
+        Attach.Caller.Register(app.Services);
+
         var arguments = ProcessArguments.Parse(app.Arguments);
 
         if (arguments.Misuse is not null)

@@ -62,6 +62,10 @@ internal class ConsoleBookingAppEntry
             ?? new UserInterfaceOptions();
         BookingConsole.Configure(app, userInterface);
 
+        // ATTACH: while the prompt is open, the same user can drive it from another terminal (MVP samples 1.5, D32)
+        app.EnableAttach();
+        app.MapAttachAll().Require(AttachChecks.SameUser);
+
         // loading finishes before the first prompt
         app.OnStart(services => services.GetRequiredService<IDataContext>().Initialization);
 

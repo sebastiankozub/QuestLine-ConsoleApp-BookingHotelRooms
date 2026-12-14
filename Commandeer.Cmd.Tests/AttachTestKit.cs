@@ -268,3 +268,31 @@ internal static class AttachStub
         await stream.FlushAsync();
     }
 }
+
+/// <summary>The user this test process runs as, read without the code under test.</summary>
+internal static class CurrentUser
+{
+    /// <summary>On Windows <c>DOMAIN\user</c>, elsewhere the user name.</summary>
+    public static string Name =>
+        OperatingSystem.IsWindows() ? System.Security.Principal.WindowsIdentity.GetCurrent().Name : Environment.UserName;
+
+    /// <summary>The uid as the kernel reports it (Linux only).</summary>
+    public static uint UserId =>
+        uint.Parse(File.ReadLines("/proc/self/status").First(line => line.StartsWith("Uid:", StringComparison.Ordinal))
+            .Split((char[])['\t', ' '], StringSplitOptions.RemoveEmptyEntries)[1]);
+
+    /// <summary>The primary gid as the kernel reports it (Linux only).</summary>
+    public static uint GroupId =>
+        uint.Parse(File.ReadLines("/proc/self/status").First(line => line.StartsWith("Gid:", StringComparison.Ordinal))
+            .Split((char[])['\t', ' '], StringSplitOptions.RemoveEmptyEntries)[1]);
+
+    /// <summary>The name of the primary group, from <c>/etc/group</c> (Linux only).</summary>
+    public static string PrimaryGroupName
+    {
+        get
+        {
+            var gid = GroupId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return File.ReadLines("/etc/group").Select(line => line.Split(':')).First(parts => parts.Length > 2 && parts[2] == gid)[0];
+        }
+    }
+}

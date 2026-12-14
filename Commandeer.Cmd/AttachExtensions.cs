@@ -7,12 +7,15 @@ namespace Commandeer.Cmd;
 /// <summary>
 /// Turns on the attach pipe of a <see cref="CommandeerApp"/> and maps what it may reach (design 6.10, 6.13): while
 /// the prompt is open or an embedded session lives, a process of the same user on the same machine sends lines to the
-/// running app and gets one JSON line back for each. Nothing is reachable until it is mapped.
+/// running app and gets one JSON line back for each. Nothing is reachable until it is mapped; each mapping can require
+/// checks of the caller (<see cref="AttachRequestBuilder.Require"/>), and handlers see the caller through
+/// <see cref="ICaller"/>.
 /// </summary>
 /// <example>
 /// <code>
 /// app.EnableAttach();
 /// app.MapAttach&lt;ListOrdersQuery&gt;();
+/// app.MapAttach&lt;ReindexCommand&gt;().Require(caller =&gt; caller.IsInRole("ops"));
 /// </code>
 /// </example>
 public static class AttachExtensions
@@ -28,7 +31,7 @@ public static class AttachExtensions
     /// with <see cref="MapAttach{T}"/>, <see cref="MapAttachQueries"/> or <see cref="MapAttachAll"/>.
     /// </summary>
     /// <param name="app">The app, not yet built.</param>
-    /// <param name="configure">Changes the <see cref="AttachOptions"/>, such as the app's name; none when null.</param>
+    /// <param name="configure">Changes the <see cref="AttachOptions"/>, such as the app's name, the operators group or the limits; none when null.</param>
     /// <exception cref="ArgumentNullException"><paramref name="app"/> is null.</exception>
     public static void EnableAttach(this CommandeerApp app, Action<AttachOptions>? configure = null)
     {
@@ -39,17 +42,30 @@ public static class AttachExtensions
 
     /// <summary>
     /// Makes the request <typeparamref name="T"/> reachable through the attach pipe; anything not mapped is refused like
-    /// an unknown command. Checked when the app is built: a type that is not one of the app's commands stops it.
+    /// an unknown command. Checked when the app is built: a type that is not one of the app's commands stops it. A caller
+    /// reaches it only when it passes every check of every mapping that covers it.
     /// </summary>
     /// <typeparam name="T">One of the app's request types.</typeparam>
     /// <param name="app">The app, not yet built.</param>
     /// <exception cref="ArgumentNullException"><paramref name="app"/> is null.</exception>
-    public static void MapAttach<T>(this CommandeerApp app) => SetupOf(app).Mapped.Add(typeof(T));
+    /// <returns>The mapping, to add checks with <see cref="AttachRequestBuilder.Require"/>.</returns>
+    public static AttachRequestBuilder MapAttach<T>(this CommandeerApp app)
+    {
+        var builder = new AttachRequestBuilder();
+        SetupOf(app).Mapped.Add((typeof(T), builder));
+        return builder;
+    }
 
     /// <summary>Makes every query of the app (each <c>IQuery&lt;TResponse&gt;</c>) reachable through the attach pipe.</summary>
     /// <param name="app">The app, not yet built.</param>
     /// <exception cref="ArgumentNullException"><paramref name="app"/> is null.</exception>
-    public static void MapAttachQueries(this CommandeerApp app) => SetupOf(app).AllQueries = true;
+    /// <returns>The mapping, to add checks with <see cref="AttachRequestBuilder.Require"/>.</returns>
+    public static AttachRequestBuilder MapAttachQueries(this CommandeerApp app)
+    {
+        var builder = new AttachRequestBuilder();
+        SetupOf(app).Queries.Add(builder);
+        return builder;
+    }
 
     /// <summary>
     /// Makes every request of the app reachable through the attach pipe, commands included: for local tools where
@@ -57,9 +73,15 @@ public static class AttachExtensions
     /// </summary>
     /// <param name="app">The app, not yet built.</param>
     /// <exception cref="ArgumentNullException"><paramref name="app"/> is null.</exception>
-    public static void MapAttachAll(this CommandeerApp app) => SetupOf(app).AllRequests = true;
+    /// <returns>The mapping, to add checks with <see cref="AttachRequestBuilder.Require"/>.</returns>
+    public static AttachRequestBuilder MapAttachAll(this CommandeerApp app)
+    {
+        var builder = new AttachRequestBuilder();
+        SetupOf(app).All.Add(builder);
+        return builder;
+    }
 
-    /// <summary>The attach setup of <paramref name="app"/>, created and hooked into it on first use.</summary>
+    /// <summary>The attach setup of <paramref name="app"/>, created and hooked into it on first use, with <see cref="ICaller"/> registered.</summary>
     /// <param name="app">The app.</param>
     /// <returns>The one setup of this app.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="app"/> is null.</exception>
@@ -71,6 +93,7 @@ public static class AttachExtensions
         {
             var setup = new AttachSetup(created);
             created.AddSessionHook(setup);
+            Caller.Register(created.Services);
             return setup;
         });
     }

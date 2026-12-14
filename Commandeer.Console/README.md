@@ -228,14 +228,20 @@ banner stays out of `-p` runs. See [the user guide](../docs/user-guide/runs-and-
 ```csharp
 app.EnableAttach();                       // a local pipe commandeer.<app>.<pid> (a socket on Linux), own account only
 app.MapAttach<ListOrdersQuery>();         // nothing is reachable until mapped; or MapAttachQueries(), MapAttachAll()
+app.MapAttach<ReindexCommand>().Require(c => c.IsInRole("ops"));   // a check of the caller read from the pipe
 ```
 
 While the prompt is open or a session from `BuildSessionAsync` lives, a process of the same user sends
 `{"line":"ListOrders(C42)"}` and gets one JSON line back. The line runs through the app's own session (one at a
 time, on the context the session was built on, the app's outputs see it); an unmapped one is refused like an
 unknown command; `Exit()` ends that client only. A `-p` run opens no pipe, and `Commandeer:Attach:Enabled = false`
-in `app.Configuration` switches it off. Every remote line is audited through the app's `ILogger` (category
-`Commandeer.Attach`).
+in `app.Configuration` switches it off. Every caller is read from the pipe itself (Windows identity, Linux
+uid and groups); an anonymous one, or one failing a mapping's checks (`Require`, `AttachChecks.SameUser`), gets
+`Forbidden`, and handlers see the caller through `ICaller`. Requests are limited in size and time
+(`AttachOptions.MaxLineLength`, `LineTimeout`, `IdleTimeout`), and `AttachOptions.OperatorsGroup` admits a group
+besides the app's account to the pipe (its members need a client of their own: `-r` talks only to its own account's
+pipes). Every attempt, refused ones included, is audited through the app's `ILogger` (category
+`Commandeer.Attach`, with the caller). See [the security page](../docs/user-guide/security.md).
 
 From a terminal, `app -r "line"` sends lines to the running instance when `Main` starts with the client line:
 
@@ -271,10 +277,19 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 | Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; built-in JSON (`JsonFormatter`, `AddJsonOutput`), the default when no output is attached |
 | Embedding | ✅ `app.BuildSessionAsync()` and `app.AddEventOutput()` for a form or service; `services.AddCommandeer(assemblies)` and `ICommandSessionFactory` in any container, the same registration `RunAsync` uses; one line at a time, outputs on the caller's context |
 | Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches (`--pid` without `-r` included); `RunMode` in the services; ✅ `-r "line"` (repeatable), `-r --script file`, `--pid` against the running app (`CommandeerAttach.TryRunClientAsync`, R2); ✅ `-r` alone, a prompt `<app>[<pid>]> ` that drives it until `Exit()` or the end of input, reconnecting quietly when the app closed an idle connection (R3) |
-| Attach pipe | ✅ `app.EnableAttach()` with `AttachOptions.AppName`, `MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()` (Cmd, R1): a named pipe with an ACL for the user on Windows, a 0600 socket on Linux, open with the prompt or an embedded session, never for `-p`; remote lines through the session on its captured context, unmapped ones refused, empty ones refused with the connection kept, a leading UTF-8 BOM skipped, a bad `AppName` stopping the app before `OnStart`, audit through `ILogger`; the `-r` client finds the instance by app name (or `--pid`) without building the app; ❌ caller checks and limits (R8) not yet |
+| Attach pipe | ✅ `app.EnableAttach()` with `AttachOptions.AppName`, `MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()` (Cmd, R1): a named pipe with an ACL for the user on Windows, a 0600 socket on Linux, open with the prompt or an embedded session, never for `-p`; remote lines through the session on its captured context, unmapped ones refused, empty ones refused with the connection kept, a leading UTF-8 BOM skipped, a bad `AppName` stopping the app before `OnStart`, audit through `ILogger`; the `-r` client finds the instance by app name (or `--pid`) without building the app; ✅ caller identity and audit (R8): the caller read from the pipe (`WindowsPrincipal`, Linux uid and group names as roles) and given to handlers as `ICaller`, anonymous callers refused, `MapAttach*().Require(...)` and `AttachChecks.SameUser` (`Forbidden` for a failed check), `AttachOptions.OperatorsGroup` (ACL, socket group), limits of 64 KiB, 10 s per request and 10 min idle, a `token` field refused, every attempt audited with its caller, a failing listener backing off, and the `-r` client sending nothing to a pipe its instance does not hold for this user; ❌ ASP.NET policies (R9) and tokens (R10) not yet |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
+
+* Attach (Cmd) identifies, checks and audits every caller (R8): `MapAttach<T>()`, `MapAttachQueries()` and
+  `MapAttachAll()` now return an `AttachRequestBuilder` whose `Require(principal => ...)` adds a check
+  (`AttachChecks.SameUser` admits the app's own account); an anonymous caller or one failing a check gets
+  `Forbidden` (exit 1 in `-r`); handlers can take `ICaller`; `AttachOptions` gains `OperatorsGroup`,
+  `MaxLineLength`, `LineTimeout` and `IdleTimeout`; the audit event gains `Caller` and the outcomes `Anonymous`,
+  `TooLong` and `TimedOut`. A remote line waiting longer than `LineTimeout` for its turn is dropped, and the `-r`
+  client exits 70 without sending anything when the pipe is not its instance's for this user. Code that ignored
+  the `void` result of the `MapAttach` calls compiles unchanged.
 
 * `app -r` without a line (Cmd, through `CommandeerAttach.TryRunClientAsync(args)`) opens a prompt
   `<app>[<pid>]> ` in this window: each line typed runs in the running instance and its JSON reply is printed,

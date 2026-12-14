@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Commandeer.Console;
@@ -9,12 +10,15 @@ using Commandeer.Cqrs.Abstractions;
 namespace Commandeer.Cmd.Attach;
 
 /// <summary>
-/// The server behind an app's attach pipe (design 6.10, D30-D32). Each client gets its own connection; each request
-/// on it is one JSON line <c>{"line":"..."}</c> and gets one line of the JSON standard (<see cref="JsonFormatter"/>)
-/// back. A mapped line runs through the host's own session, on the <see cref="SynchronizationContext"/> captured when
-/// it was built, so the app's outputs see it and lines run one at a time; anything not mapped is refused like an
-/// unknown command without reaching the session. <c>Exit()</c> ends that client's connection only. Every request is
-/// audited (<see cref="AttachAudit"/>). Disposing stops the server: no new client, open connections closed.
+/// The server behind an app's attach pipe (design 6.10, 6.13, D30-D32). Each client gets its own connection, whose
+/// caller is read from the pipe once; each request on it is one JSON line <c>{"line":"..."}</c> within the limits of
+/// <see cref="AttachOptions"/> and gets one line of the JSON standard (<see cref="JsonFormatter"/>) back. A line the
+/// caller may run (<see cref="AttachMap.For"/>) runs through the host's own session, as that caller
+/// (<see cref="ICaller"/>), on the <see cref="SynchronizationContext"/> captured when it was built, so the app's
+/// outputs see it and lines run one at a time; an anonymous caller and a caller failing a check get <c>Forbidden</c>,
+/// anything not mapped is refused like an unknown command, all without reaching the session. <c>Exit()</c> ends that
+/// client's connection only. Every request is audited (<see cref="AttachAudit"/>). Disposing stops the server: no new
+/// client, open connections closed.
 /// </summary>
 internal sealed class AttachServer : IAsyncDisposable
 {
@@ -24,11 +28,23 @@ internal sealed class AttachServer : IAsyncDisposable
     /// <summary>The message of a request whose <c>line</c> is empty or only white space.</summary>
     internal const string EmptyLineMessage = "The request's line is empty.";
 
+    /// <summary>The message of a request with a <c>token</c> field, reserved until tokens are supported (R10).</summary>
+    internal const string TokenMessage = "Tokens are not supported yet.";
+
+    /// <summary>The message for a caller that could not be identified.</summary>
+    internal const string AnonymousMessage = "The caller could not be identified.";
+
+    /// <summary>How many failures of the listener in a row stop accepting clients.</summary>
+    internal const int MaxAcceptFailures = 10;
+
     // a client such as Windows PowerShell 5's StreamWriter starts the connection with one
-    private const char ByteOrderMark = '\uFEFF';
+    private const char ByteOrderMark = '﻿';
 
     // how long stopping waits for connections that are still running a line
     private static readonly TimeSpan StopWait = TimeSpan.FromSeconds(5);
+
+    // the longest wait between two tries of a failing listener
+    private static readonly TimeSpan MaxBackOff = TimeSpan.FromSeconds(1);
 
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -36,6 +52,9 @@ internal sealed class AttachServer : IAsyncDisposable
     private readonly HostedSession _hosted;
     private readonly AttachMap _map;
     private readonly AttachAudit _audit;
+    private readonly AttachOptions _options;
+    private readonly Func<Stream, ClaimsPrincipal?> _readCaller;
+    private readonly TimeSpan _backOff;
     private readonly JsonFormatter _json = new();
     private readonly CancellationTokenSource _stopping = new();
     private readonly ConcurrentDictionary<Stream, Task> _connections = new();
@@ -45,14 +64,22 @@ internal sealed class AttachServer : IAsyncDisposable
     /// <summary>Creates the server; nothing is accepted until <see cref="Start"/>.</summary>
     /// <param name="listener">The open pipe, owned by the server from now on.</param>
     /// <param name="hosted">The host's session and where its lines run.</param>
-    /// <param name="map">What may be reached.</param>
+    /// <param name="map">What may be reached, and with which checks.</param>
     /// <param name="audit">Where each request is audited.</param>
-    public AttachServer(AttachListener listener, HostedSession hosted, AttachMap map, AttachAudit audit)
+    /// <param name="options">The limits of each connection.</param>
+    /// <param name="readCaller">Reads the caller of an accepted connection; null or an exception means anonymous.</param>
+    /// <param name="backOff">The first wait after the listener failed twice in a row; it doubles up to a second.</param>
+    public AttachServer(
+        AttachListener listener, HostedSession hosted, AttachMap map, AttachAudit audit, AttachOptions options,
+        Func<Stream, ClaimsPrincipal?> readCaller, TimeSpan backOff)
     {
         _listener = listener;
         _hosted = hosted;
         _map = map;
         _audit = audit;
+        _options = options;
+        _readCaller = readCaller;
+        _backOff = backOff;
     }
 
     /// <summary>Starts accepting clients in the background.</summary>
@@ -89,16 +116,25 @@ internal sealed class AttachServer : IAsyncDisposable
 
     private async Task AcceptAsync(CancellationToken stopping)
     {
+        var failures = 0;
         while (!stopping.IsCancellationRequested)
         {
             Stream stream;
             try
             {
                 stream = await _listener.AcceptAsync(stopping);
+                failures = 0;
             }
             catch (IOException) when (!stopping.IsCancellationRequested)
             {
-                // a client that broke off while connecting; the listener has a fresh instance for the next one
+                // a client that broke off while connecting: the listener has a fresh instance for the next one. A fault
+                // that stays (a broken socket) would loop without end, so the tries slow down and stop after a few.
+                if (++failures >= MaxAcceptFailures)
+                    return;
+
+                if (failures > 1 && !await WaitAsync(BackOff(failures), stopping))
+                    return;
+
                 continue;
             }
             catch (Exception)
@@ -119,37 +155,73 @@ internal sealed class AttachServer : IAsyncDisposable
         }
     }
 
-    // one client: requests in, one reply each, until it leaves, sends Exit(), sends a bad request or the server stops
+    // 1x, 2x, 4x ... the first back-off from the second failure in a row, never more than a second
+    private TimeSpan BackOff(int failures)
+    {
+        var factor = Math.Pow(2, Math.Min(failures - 2, 20));
+        var wait = TimeSpan.FromTicks((long)Math.Min(_backOff.Ticks * factor, MaxBackOff.Ticks));
+        return wait;
+    }
+
+    // false when the server stopped during the wait
+    private static async Task<bool> WaitAsync(TimeSpan wait, CancellationToken stopping)
+    {
+        try
+        {
+            await Task.Delay(wait, stopping);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    // one client: requests in, one reply each, until it leaves, sends Exit(), breaks a limit, sends a bad request or the
+    // server stops
     private async Task ServeAsync(Stream stream, CancellationToken stopping)
     {
         try
         {
-            using var reader = new StreamReader(stream, Utf8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            // read once the first bytes are in: Windows lets a pipe server impersonate its client only after a read
+            Client? known = null;
+            Client Who() => known ??= new Client(ReadCaller(stream), _map);
+
+            var reader = new AttachLineReader(stream, _options.MaxLineLength, _options.LineTimeout, _options.IdleTimeout);
             await using var writer = new StreamWriter(stream, Utf8, leaveOpen: true) { NewLine = "\n", AutoFlush = true };
 
             var first = true;
             while (!stopping.IsCancellationRequested)
             {
-                var request = await reader.ReadLineAsync(stopping);
-                if (request is null)
-                    return;
+                var read = await reader.ReadAsync(stopping);
+                switch (read.Status)
+                {
+                    case LineReadStatus.End or LineReadStatus.Idle:
+                        // the client left, or said nothing for too long: no line, nothing to audit
+                        return;
+
+                    case LineReadStatus.TooLong:
+                        await RefuseTooLongAsync(Who(), read, writer);
+                        return;
+
+                    case LineReadStatus.TimedOut:
+                        _audit.Write(Who().Name, read.Text, null, AttachOutcome.TimedOut, Stopwatch.GetElapsedTime(read.Started));
+                        return;
+                }
 
                 // only the connection's first request may start with a UTF-8 BOM (D31)
+                var request = read.Text;
                 if (first && request.Length > 0 && request[0] == ByteOrderMark)
                     request = request[1..];
                 first = false;
 
-                if (!await AnswerAsync(request, writer, stopping))
+                if (!await AnswerAsync(Who(), request, read.Started, writer, stopping))
                     return;
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException)
         {
             // the server stopped or the client left
-        }
-        catch (InvalidOperationException) when (_hosted.Session.IsClosed)
-        {
-            // the session closed while the line waited for its turn
         }
         finally
         {
@@ -158,59 +230,163 @@ internal sealed class AttachServer : IAsyncDisposable
         }
     }
 
-    // answers one request, audit first; false when the connection ends with it
-    private async Task<bool> AnswerAsync(string request, StreamWriter writer, CancellationToken stopping)
+    private ClaimsPrincipal? ReadCaller(Stream stream)
     {
-        var started = Stopwatch.GetTimestamp();
-
-        if (ReadLine(request) is not { } line)
+        try
         {
-            var refused = new SessionOutcome(request, OutcomeKind.ParseError, null, Result.Failure<object>(Error.Validation(MalformedMessage)));
-            _audit.Write(request, null, AttachOutcome.Refused, Stopwatch.GetElapsedTime(started));
-            await writer.WriteLineAsync(_json.Format(refused));
-            return false;
+            return _readCaller(stream) is { Identity.IsAuthenticated: true } caller ? caller : null;
         }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private async Task RefuseTooLongAsync(Client client, LineRead read, StreamWriter writer)
+    {
+        var message = $"The request is longer than {_options.MaxLineLength} bytes.";
+        var refused = new SessionOutcome(read.Text, OutcomeKind.ParseError, null, Result.Failure<object>(Error.Validation(message)));
+        _audit.Write(client.Name, read.Text, null, AttachOutcome.TooLong, Stopwatch.GetElapsedTime(read.Started));
+        await writer.WriteLineAsync(_json.Format(refused));
+    }
+
+    // answers one request, audit first; false when the connection ends with it
+    private async Task<bool> AnswerAsync(Client client, string request, long started, StreamWriter writer, CancellationToken stopping)
+    {
+        var (line, token) = ReadRequest(request);
+
+        if (line is null)
+            return await RefuseAsync(client, request, started, writer, OutcomeKind.ParseError, Error.Validation(MalformedMessage),
+                AttachOutcome.Refused, keepOpen: false);
+
+        // a token is a protocol the server does not speak yet (R10): nothing of the request runs
+        if (token)
+            return await RefuseAsync(client, line, started, writer, OutcomeKind.ParseError, Error.Validation(TokenMessage),
+                AttachOutcome.Refused, keepOpen: false);
 
         // an empty line is no request: refused, without reaching the session; the client spoke the protocol, so it stays
         if (string.IsNullOrWhiteSpace(line))
-        {
-            var empty = new SessionOutcome(line, OutcomeKind.ParseError, null, Result.Failure<object>(Error.Validation(EmptyLineMessage)));
-            _audit.Write(line, null, AttachOutcome.Refused, Stopwatch.GetElapsedTime(started));
-            await writer.WriteLineAsync(_json.Format(empty));
-            return true;
-        }
+            return await RefuseAsync(client, line, started, writer, OutcomeKind.ParseError, Error.Validation(EmptyLineMessage),
+                AttachOutcome.Refused, keepOpen: true);
 
-        // parsed against the mapped commands only: anything else is unknown here and never reaches the session (D32)
-        var parsed = _map.Commands.Parse(line);
+        // nobody is named: nothing runs, not even Help() (D32)
+        if (client.Caller is null)
+            return await RefuseAsync(client, line, started, writer, OutcomeKind.Result, Error.Forbidden(AnonymousMessage),
+                AttachOutcome.Anonymous, keepOpen: true);
+
+        // parsed against what this caller may run; anything else never reaches the session (D32)
+        var parsed = client.Commands.Parse(line);
 
         if (parsed.IsFailure && parsed.Error.Code == ConsoleCommands.UnknownCommandCode)
         {
-            var unmapped = new SessionOutcome(line, OutcomeKind.ParseError, null, Result.Failure<object>(parsed.Error));
-            _audit.Write(line, null, AttachOutcome.Unmapped, Stopwatch.GetElapsedTime(started));
-            await writer.WriteLineAsync(_json.Format(unmapped));
-            return true;
+            // mapped, but not for this caller: refused by name; otherwise unknown, with "did you mean" among its commands
+            var mapped = _map.Commands.Parse(line);
+            if (mapped.IsFailure && mapped.Error.Code == ConsoleCommands.UnknownCommandCode)
+                return await RefuseAsync(client, line, started, writer, OutcomeKind.ParseError, parsed.Error,
+                    AttachOutcome.Unmapped, keepOpen: true);
+
+            var type = mapped.IsSuccess ? mapped.Value.GetType() : null;
+            var name = type is null ? TypedName(line) : _map.NameOf(type);
+            return await RefuseAsync(client, line, started, writer, OutcomeKind.Result,
+                Error.Forbidden($"{name} is not allowed for {client.Name}."), AttachOutcome.Refused, keepOpen: true, type);
         }
 
         // a remote Exit() ends this client only: no reply, the session stays open (D29, D31)
         if (parsed.IsSuccess && parsed.Value is ExitCommand)
         {
-            _audit.Write(line, typeof(ExitCommand), AttachOutcome.Succeeded, Stopwatch.GetElapsedTime(started));
+            _audit.Write(client.Name, line, typeof(ExitCommand), AttachOutcome.Succeeded, Stopwatch.GetElapsedTime(started));
             return false;
         }
 
-        // the host runs it between its own lines' outputs and prompts; stopping the server cancels the wait for that
-        var outcome = await _hosted.RunElsewhere(() => RunOnHostAsync(() => _hosted.Session.ExecuteAsync(line, stopping)), stopping);
+        return await RunAsync(client, line, started, writer, stopping);
+    }
+
+    // runs a line the caller may run through the host's session; false when the connection ends with it
+    private async Task<bool> RunAsync(Client client, string line, long started, StreamWriter writer, CancellationToken stopping)
+    {
+        var turn = new Turn();
+        var remote = new Caller(client.Caller!, IsRemote: true);
+
+        // the caller is set inside this async method, so it holds for the line's handlers and ends with it
+        async Task<SessionOutcome> RunAsCallerAsync()
+        {
+            Caller.Current = remote;
+            return await _hosted.Session.ExecuteAsync(line, stopping);
+        }
+
+        // a line whose turn came too late is dropped before it runs, wherever it waited
+        Task<SessionOutcome> Run() => turn.TryStart()
+            ? RunAsCallerAsync()
+            : Task.FromCanceled<SessionOutcome>(new CancellationToken(canceled: true));
+
+        SessionOutcome outcome;
+        try
+        {
+            // the line timeout runs from the first byte until the line starts: a line waiting behind a slow typed command
+            // or a blocked UI thread is dropped; a line that runs is never cut off (D31)
+            var left = _options.LineTimeout - Stopwatch.GetElapsedTime(started);
+            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+            waiting.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+
+            // the host runs it between its own lines' outputs and prompts
+            var running = _hosted.RunElsewhere(() => RunOnHostAsync(Run), waiting.Token);
+            SessionOutcome? done = null;
+            try
+            {
+                done = await running.WaitAsync(waiting.Token);
+            }
+            catch (OperationCanceledException) when (!stopping.IsCancellationRequested)
+            {
+                if (turn.TryDrop())
+                {
+                    _audit.Write(client.Name, line, null, AttachOutcome.TimedOut, Stopwatch.GetElapsedTime(started));
+                    return false;
+                }
+            }
+
+            // it started before the timeout: it runs to its end
+            outcome = done ?? await running;
+        }
+        catch (Exception ex)
+        {
+            // stopped, or the session closed, while the line waited for its turn: no reply, but the attempt is audited
+            // (R8). A wait ends this way, as cancelled or as closed; a line already running is let finish by the session
+            // before the server stops, so anything else is a fault while it ran.
+            turn.TryDrop();
+            var neverRan = !turn.Started || ex is OperationCanceledException or InvalidOperationException;
+            _audit.Write(client.Name, line, null, neverRan ? AttachOutcome.Refused : AttachOutcome.Failed,
+                Stopwatch.GetElapsedTime(started));
+            return false;
+        }
+
+        // the session closed while the line ran: the connection goes with it, without a reply
+        if (_hosted.Session.IsClosed || stopping.IsCancellationRequested)
+        {
+            _audit.Write(client.Name, line, outcome.Request?.GetType(), AttachOutcome.Failed, Stopwatch.GetElapsedTime(started));
+            return false;
+        }
 
         // the app's outputs saw the whole list; the client sees only what it can reach (D31)
         var reply = outcome.Kind == OutcomeKind.Help
-            ? outcome with { Result = Result.Success<object>(_map.Help) }
+            ? outcome with { Result = Result.Success<object>(client.Help) }
             : outcome;
 
         // audited before the reply, so a client that has its reply finds the event written
-        _audit.Write(line, outcome.Request?.GetType(),
+        _audit.Write(client.Name, line, outcome.Request?.GetType(),
             outcome.Result.IsSuccess ? AttachOutcome.Succeeded : AttachOutcome.Failed, Stopwatch.GetElapsedTime(started));
         await writer.WriteLineAsync(Format(reply));
         return true;
+    }
+
+    // a refusal: audited first, then answered; false when the connection ends with it
+    private async Task<bool> RefuseAsync(
+        Client client, string line, long started, StreamWriter writer, OutcomeKind kind, Error error, AttachOutcome outcome,
+        bool keepOpen, Type? requestType = null)
+    {
+        var refused = new SessionOutcome(line, kind, null, Result.Failure<object>(error));
+        _audit.Write(client.Name, line, requestType, outcome, Stopwatch.GetElapsedTime(started));
+        await writer.WriteLineAsync(_json.Format(refused));
+        return keepOpen;
     }
 
     // as the session does for an output that cannot write an outcome: Unexpected, without the request
@@ -240,6 +416,10 @@ internal sealed class AttachServer : IAsyncDisposable
             {
                 done.SetResult(await run());
             }
+            catch (OperationCanceledException ex)
+            {
+                done.TrySetCanceled(ex.CancellationToken);
+            }
             catch (Exception ex)
             {
                 // handed back to the connection, which ends on it
@@ -250,21 +430,69 @@ internal sealed class AttachServer : IAsyncDisposable
         return done.Task;
     }
 
-    // the request's "line", or null when it is not one JSON object with a string "line"
-    private static string? ReadLine(string request)
+    // the request's "line" (null when it is not one JSON object with a string "line") and whether it carries a "token"
+    private static (string? Line, bool Token) ReadRequest(string request)
     {
         try
         {
             using var json = JsonDocument.Parse(request);
-            return json.RootElement.ValueKind == JsonValueKind.Object
-                && json.RootElement.TryGetProperty("line", out var line)
-                && line.ValueKind == JsonValueKind.String
-                    ? line.GetString()
-                    : null;
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("line", out var line)
+                || line.ValueKind != JsonValueKind.String)
+                return (null, false);
+
+            return (line.GetString(), root.TryGetProperty("token", out _));
         }
         catch (JsonException)
         {
-            return null;
+            return (null, false);
         }
+    }
+
+    // the command name as typed, before its brackets
+    private static string TypedName(string line)
+    {
+        var open = line.IndexOf('(');
+        return (open >= 0 ? line[..open] : line).Trim();
+    }
+
+    /// <summary>One connection's caller and what it may run, read once when it connects.</summary>
+    private sealed class Client
+    {
+        public Client(ClaimsPrincipal? caller, AttachMap map)
+        {
+            Caller = caller;
+            Name = caller?.Identity?.Name;
+            (Commands, Help) = caller is null ? (map.Commands, []) : map.For(caller);
+        }
+
+        /// <summary>The caller; null when anonymous.</summary>
+        public ClaimsPrincipal? Caller { get; }
+
+        /// <summary>The caller's name, as the audit and the refusals give it; null when anonymous.</summary>
+        public string? Name { get; }
+
+        /// <summary>The commands the caller may run, <c>Help</c> and <c>Exit</c> included.</summary>
+        public ConsoleCommands Commands { get; }
+
+        /// <summary>What a remote <c>Help()</c> lists for the caller.</summary>
+        public IReadOnlyList<CommandInfo> Help { get; }
+    }
+
+    /// <summary>Whether a line started running or was dropped while it waited for its turn; the first to decide wins.</summary>
+    private sealed class Turn
+    {
+        private const int Waiting = 0;
+        private const int Running = 1;
+        private const int Dropped = 2;
+
+        private int _state;
+
+        public bool Started => Volatile.Read(ref _state) == Running;
+
+        public bool TryStart() => Interlocked.CompareExchange(ref _state, Running, Waiting) == Waiting;
+
+        public bool TryDrop() => Interlocked.CompareExchange(ref _state, Dropped, Waiting) == Waiting;
     }
 }

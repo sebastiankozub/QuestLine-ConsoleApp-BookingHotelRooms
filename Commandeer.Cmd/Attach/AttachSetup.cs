@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Commandeer.Console;
 using Commandeer.Console.Core;
 using Microsoft.Extensions.DependencyInjection;
@@ -8,15 +9,25 @@ namespace Commandeer.Cmd.Attach;
 
 /// <summary>
 /// What an app declared with <see cref="AttachExtensions"/>: whether attach is on, its <see cref="AttachOptions"/>
-/// and what is mapped. Hooked into the app as an <see cref="ISessionHook"/>, it checks the mapping and the name before the app's
+/// and what is mapped with which checks (<see cref="AttachRequestBuilder"/>). Hooked into the app as an
+/// <see cref="ISessionHook"/>, it checks the mapping, the name, the operators group and the limits before the app's
 /// <see cref="CommandeerApp.OnStart"/> actions and starts an <see cref="AttachServer"/> with each prompt or embedded
-/// session (design D26, D30, D32).
+/// session (design D26, D30-D32).
 /// </summary>
-/// <param name="app">The app this setup belongs to; its configuration can switch attach off.</param>
-internal sealed class AttachSetup(CommandeerApp app) : ISessionHook
+internal sealed class AttachSetup : ISessionHook
 {
     /// <summary>The configuration key that switches attach off with <c>false</c>; <c>true</c> never switches it on.</summary>
     internal const string EnabledKey = "Commandeer:Attach:Enabled";
+
+    private readonly CommandeerApp _app;
+
+    /// <summary>Creates the setup of <paramref name="app"/>, with nothing mapped and attach off.</summary>
+    /// <param name="app">The app this setup belongs to; its configuration can switch attach off.</param>
+    public AttachSetup(CommandeerApp app)
+    {
+        _app = app;
+        Listen = (name, processId) => AttachEndpoint.Listen(name, processId, Options.OperatorsGroup);
+    }
 
     /// <summary>True once the app's code called <see cref="AttachExtensions.EnableAttach"/>.</summary>
     public bool Enabled { get; set; }
@@ -24,39 +35,62 @@ internal sealed class AttachSetup(CommandeerApp app) : ISessionHook
     /// <summary>The options the app's code set.</summary>
     public AttachOptions Options { get; } = new();
 
-    /// <summary>The request types mapped one by one with <see cref="AttachExtensions.MapAttach{T}"/>.</summary>
-    public List<Type> Mapped { get; } = [];
+    /// <summary>The request types mapped one by one with <see cref="AttachExtensions.MapAttach{T}"/>, each with its mapping.</summary>
+    public List<(Type Type, AttachRequestBuilder Builder)> Mapped { get; } = [];
 
-    /// <summary>True after <see cref="AttachExtensions.MapAttachQueries"/>.</summary>
-    public bool AllQueries { get; set; }
+    /// <summary>The mappings of <see cref="AttachExtensions.MapAttachQueries"/>, one per call.</summary>
+    public List<AttachRequestBuilder> Queries { get; } = [];
 
-    /// <summary>True after <see cref="AttachExtensions.MapAttachAll"/>.</summary>
-    public bool AllRequests { get; set; }
+    /// <summary>The mappings of <see cref="AttachExtensions.MapAttachAll"/>, one per call.</summary>
+    public List<AttachRequestBuilder> All { get; } = [];
 
     /// <summary>
-    /// Opens the pipe for an app name and process id: <see cref="AttachEndpoint.Listen"/>, replaced by tests that need a
-    /// listener of their own.
+    /// Opens the pipe for an app name and process id: <see cref="AttachEndpoint.Listen"/> with the operators group,
+    /// replaced by tests that need a listener of their own.
     /// </summary>
-    internal Func<string, int, AttachListener> Listen { get; set; } = AttachEndpoint.Listen;
+    internal Func<string, int, AttachListener> Listen { get; set; }
+
+    /// <summary>
+    /// Reads the caller of an accepted connection: <see cref="AttachCaller.Read"/>, replaced by tests that give an
+    /// anonymous or foreign caller on any system. Null means anonymous; an exception counts as null.
+    /// </summary>
+    internal Func<Stream, ClaimsPrincipal?> ReadCaller { get; set; } = AttachCaller.Read;
+
+    /// <summary>The first wait after the listener failed twice in a row; it doubles with each failure, up to a second.</summary>
+    internal TimeSpan AcceptBackOff { get; set; } = TimeSpan.FromMilliseconds(50);
 
     /// <summary>
     /// Checks what the app declared, before any <see cref="CommandeerApp.OnStart"/> action: the mapping against the app's
-    /// commands, and, once <see cref="AttachExtensions.EnableAttach"/> was called, the app's name, whatever the
-    /// configuration says (a bad declaration is bad in code).
+    /// commands, and, once <see cref="AttachExtensions.EnableAttach"/> was called, the app's name, the operators group and
+    /// the limits, whatever the configuration says (a bad declaration is bad in code).
     /// </summary>
     /// <param name="commands">The app's commands, the built-in ones included.</param>
     /// <exception cref="InvalidOperationException">
-    /// A mapped type is not one of the app's commands, or <see cref="AttachOptions.AppName"/> is empty, white space or
-    /// holds a path separator.
+    /// A mapped type is not one of the app's commands; <see cref="AttachOptions.AppName"/> is empty, white space or holds
+    /// a path separator; <see cref="AttachOptions.OperatorsGroup"/> names no group the system knows; or a limit is not
+    /// positive.
     /// </exception>
     public void Check(ConsoleCommands commands)
     {
         AttachMap.Create(commands, this);
 
+        if (!Enabled)
+            return;
+
         var name = Options.AppName;
-        if (Enabled && (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(['/', '\\']) >= 0))
+        if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(['/', '\\']) >= 0)
             throw new InvalidOperationException(
                 $"AttachOptions.AppName '{name}' cannot name the attach pipe: give a name without '/' or '\\'.");
+
+        if (Options.MaxLineLength <= 0)
+            throw new InvalidOperationException($"AttachOptions.MaxLineLength must be positive; it is {Options.MaxLineLength}.");
+        if (Options.LineTimeout <= TimeSpan.Zero)
+            throw new InvalidOperationException($"AttachOptions.LineTimeout must be positive; it is {Options.LineTimeout}.");
+        if (Options.IdleTimeout <= TimeSpan.Zero)
+            throw new InvalidOperationException($"AttachOptions.IdleTimeout must be positive; it is {Options.IdleTimeout}.");
+
+        if (Options.OperatorsGroup is { } group)
+            AttachEndpoint.ResolveGroup(group);
     }
 
     /// <inheritdoc />
@@ -72,7 +106,7 @@ internal sealed class AttachSetup(CommandeerApp app) : ISessionHook
         var audit = new AttachAudit(loggers?.CreateLogger(AttachAudit.Category) ?? NullLogger.Instance);
 
         var listener = Listen(name, Environment.ProcessId);
-        var server = new AttachServer(listener, hosted, map, audit);
+        var server = new AttachServer(listener, hosted, map, audit, Options, ReadCaller, AcceptBackOff);
         server.Start();
 
         return Task.FromResult<IAsyncDisposable?>(server);
@@ -80,5 +114,5 @@ internal sealed class AttachSetup(CommandeerApp app) : ISessionHook
 
     // only "false" counts: configuration can switch attach off, never on (D32)
     private bool IsSwitchedOff() =>
-        bool.TryParse(app.Configuration[EnabledKey], out var enabled) && !enabled;
+        bool.TryParse(_app.Configuration[EnabledKey], out var enabled) && !enabled;
 }

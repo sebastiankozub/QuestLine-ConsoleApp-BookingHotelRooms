@@ -12,8 +12,8 @@ parsing, argument binding, dispatching and the prompt loop.
 The CQRS core underneath is small and standard, and also works on its own with no text at all. The value
 is in what sits on top of it. Today that's structured console apps and the same session hosted inside
 your own app, such as a desktop form, and running the app's handlers from scripts and CI with `-p`
-(this guide). A running app can open a local pipe so another window sends it lines (attach); the `-r`
-client in the terminal that uses it is planned next.
+(this guide). A running app can open a local pipe so another window sends it lines (attach), with `-r` from
+the terminal; every caller is identified, checked and audited.
 
 ## Pages
 
@@ -24,7 +24,8 @@ client in the terminal that uses it is planned next.
 | [Results and errors](results-and-errors.md) | return failures, compose results, know which error codes reach the user |
 | [Output and the prompt](output-and-prompt.md) | decide what the user sees and what they can type |
 | [Runs and scripts with `-p`](runs-and-scripts.md) | run lines and script files from the command line or CI, with exit codes |
-| [Attaching from another window](attach.md) | let another process of your user send lines to the running app over a local pipe, and choose what it may reach |
+| [Attaching from another window](attach.md) | let another process of your user send lines to the running app over a local pipe, and choose what it may reach and who may run it |
+| [Security of attach](security.md) | review attach: threat model, trust boundary, defaults, the guarantees and their tests, a production checklist |
 | [Hosting the session in your own app](embedding.md) | type lines into the session from a form, a service or a test, with outputs on your UI thread |
 | [Using the CQRS core without a console](dispatcher-only.md) | send commands and queries from your own code, such as a service, a web endpoint or a test |
 | [Testing](testing.md) | test handlers, validators and the whole app |
@@ -38,7 +39,7 @@ There are no NuGet packages yet: reference the projects.
 | `Commandeer.Cqrs.Abstractions` | `Commandeer.Cqrs.Abstractions` | `IQuery<T>`, `ICommand`, `ICommand<T>`, handler interfaces, `IValidator<T>`, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Result<T>`, `Error`, `Unit`, `DateRange` |
 | `Commandeer.Cqrs` | `Commandeer.Cqrs` | `services.AddCommandeerCqrs(assemblies)`: registers the dispatchers, handlers and validators |
 | `Commandeer.Console` | `Commandeer.Console`, `Commandeer.Console.Commands` | `CommandeerApp`, `services.AddCommandeer(assemblies)`, `ICommandSessionFactory`, `IOutputSink`, `IOutputFormatter`, `TextSink`, `EventSink`, `SessionOutcome`, `CommandInfo`, `ConsoleCommands`, `ICommandSession`, `RunMode`, `[ConsoleCommand]` |
-| `Commandeer.Cmd` | `Commandeer.Cmd` | `app.RunOrProcessAsync(assemblies)`: `-p` runs and scripts with exit codes, otherwise the prompt; `app.EnableAttach()`, `AttachOptions`, `app.MapAttach<T>()`, `app.MapAttachQueries()`, `app.MapAttachAll()`: the attach pipe |
+| `Commandeer.Cmd` | `Commandeer.Cmd` | `app.RunOrProcessAsync(assemblies)`: `-p` runs and scripts with exit codes, otherwise the prompt; `app.EnableAttach()`, `AttachOptions`, `app.MapAttach<T>()`, `app.MapAttachQueries()`, `app.MapAttachAll()`, `AttachRequestBuilder.Require(...)`, `AttachChecks.SameUser`, `ICaller`: the attach pipe; `CommandeerAttach.TryRunClientAsync(args)`: the `-r` client |
 
 A library that only declares requests and handlers needs `Commandeer.Cqrs.Abstractions` alone.
 
@@ -68,8 +69,8 @@ the prompt you set.
 
 This guide covers the framework as of December 2026 (.NET 8). Planned changes are described in the
 [implementation plan](../commandeer-implementation-plan.md), not here:
-- driving a running app with `-r` from the terminal (the app's side, the attach pipe, is here)
-- ASP.NET hosting
+- ASP.NET hosting, with ASP.NET authorization policies and signed-in callers for attach
+- watching a running app's events (`-r --watch`)
 
 When those land, this guide changes with them. To see where it is going, the
 [MVP samples](../commandeer-mvp-samples.md) show the three demo apps in their target code.

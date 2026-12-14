@@ -78,7 +78,7 @@ public class AttachTests
     private IReadOnlyList<LogEvent> AuditEvents => _loggers.Events.Where(e => e.Category == "Commandeer.Attach").ToList();
 
     [Test]
-    public async Task Attach_is_off_unless_code_enables_it()
+    public async Task Attach_is_off_by_default()
     {
         var exists = new List<bool>();
 
@@ -146,7 +146,7 @@ public class AttachTests
     }
 
     [Test]
-    public async Task Unmapped_request_is_refused_like_an_unknown_command()
+    public async Task Unmapped_request_is_refused()
     {
         await using var session = await BuildAsync(CreateAttachedApp(app => app.MapAttach<NoteCommand>()));
         await using var client = await ConnectAsync();
@@ -169,6 +169,8 @@ public class AttachTests
                 Is.EqualTo("Command 'Nte' not found. Did you mean Note? Usage: Note(text)"));
             Assert.That(_log.Entries, Is.Empty, "no handler ran");
             Assert.That(_sink.Outcomes, Is.Empty, "the app's output got nothing");
+            Assert.That(AuditEvents.Select(e => e.Fields["Outcome"]), Is.EqualTo(new[] { "Unmapped", "Unmapped", "Unmapped" }));
+            Assert.That(AuditEvents.Select(e => e.Fields["Caller"]), Has.All.EqualTo(CurrentUser.Name), "audited with the caller");
         });
     }
 
@@ -388,6 +390,7 @@ public class AttachTests
                 Is.EqualTo(new object?[] { nameof(NoteCommand), nameof(FailCommand), null }));
             Assert.That(events.Select(e => e.Fields["Outcome"]), Is.EqualTo(new[] { "Succeeded", "Failed", "Unmapped" }));
             Assert.That(events.Select(e => e.Fields["DurationMs"]), Has.All.InstanceOf<long>().And.All.GreaterThanOrEqualTo(0L));
+            Assert.That(events.Select(e => e.Fields["Caller"]), Has.All.EqualTo(CurrentUser.Name), "the caller, read from the pipe");
         });
     }
 

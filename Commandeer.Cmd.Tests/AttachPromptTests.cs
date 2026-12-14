@@ -259,7 +259,8 @@ public class AttachPromptTests
         var noneError = _error.ToString().Trim();
         var noneOut = _out.ToString();
 
-        int first = Environment.ProcessId, second = Environment.ProcessId + 100_000;
+        // the chosen instance is this process, so its pipe passes the client's owner check (R8)
+        int first = Environment.ProcessId + 100_000, second = Environment.ProcessId;
         await using var a = AttachEndpoint.Listen(_appName, first);
         await using var b = AttachEndpoint.Listen(_appName, second);
 
@@ -282,7 +283,7 @@ public class AttachPromptTests
             Assert.That(none.Reads, Is.Zero, "nothing read");
             Assert.That(severalCode, Is.EqualTo(64));
             Assert.That(severalError,
-                Is.EqualTo($"2 instances of {_appName} are running (pids: {first}, {second}). Choose one with --pid."));
+                Is.EqualTo($"2 instances of {_appName} are running (pids: {second}, {first}). Choose one with --pid."));
             Assert.That(severalOut, Is.Empty, "no prompt");
             Assert.That(several.Reads, Is.Zero, "nothing read");
             Assert.That(chosenCode, Is.EqualTo(0));

@@ -41,11 +41,8 @@ internal sealed class AttachConnection : IAsyncDisposable
     /// <param name="line">The command line, such as <c>Help()</c>.</param>
     /// <param name="cancellationToken">Cancels the write and the read.</param>
     /// <returns>The reply, one line of the JSON standard; null when the server closed the connection instead.</returns>
-    public async Task<string?> SendAsync(string line, CancellationToken cancellationToken = default)
-    {
-        await WriteAsync(line, cancellationToken);
-        return await ReadReplyAsync(cancellationToken);
-    }
+    public Task<string?> SendAsync(string line, CancellationToken cancellationToken = default) =>
+        SendRawAsync(JsonSerializer.Serialize(new { line }), cancellationToken);
 
     /// <summary>
     /// Sends <paramref name="line"/> as one request, without reading its reply, so a caller that already has a read
@@ -57,16 +54,21 @@ internal sealed class AttachConnection : IAsyncDisposable
     public Task<bool> WriteAsync(string line, CancellationToken cancellationToken = default) =>
         WriteRawAsync(JsonSerializer.Serialize(new { line }), cancellationToken);
 
-    /// <summary>Sends <paramref name="request"/> as it is, as one line, and reads the reply.</summary>
+    /// <summary>
+    /// Sends <paramref name="request"/> as it is, as one line, and reads the reply. The read starts before the write: a
+    /// request longer than the server's limit is answered (and the connection closed) before all of it is written, and
+    /// a Windows pipe without a buffer would otherwise hold both sides in their writes.
+    /// </summary>
     /// <param name="request">The request's text, without the newline.</param>
     /// <param name="cancellationToken">Cancels the write and the read.</param>
     /// <returns>The reply; null when the server closed the connection instead.</returns>
     public async Task<string?> SendRawAsync(string request, CancellationToken cancellationToken = default)
     {
-        await WriteRawAsync(request, cancellationToken);
+        var reply = ReadReplyAsync(cancellationToken);
 
-        // when the write failed, the server closed the connection; the read says so
-        return await ReadReplyAsync(cancellationToken);
+        // when the write fails, the server closed the connection; the read says whether it answered first
+        await WriteRawAsync(request, cancellationToken);
+        return await reply;
     }
 
     // writes one request line; false when the server had closed the connection

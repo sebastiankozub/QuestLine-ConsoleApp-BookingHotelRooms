@@ -15,8 +15,9 @@ using Commandeer.Console;
 
 var app = CommandeerApp.CreateBuilder(args);
 // ... services, outputs, OnStart as usual
-app.EnableAttach();                     // the pipe; nothing is reachable yet
-app.MapAttach<ListOrdersQuery>();       // this request may be sent from another window
+app.EnableAttach();                                        // the pipe; nothing is reachable yet
+app.MapAttach<ListOrdersQuery>();                          // any identified caller may send this request
+app.MapAttach<ReindexCommand>().Require(c => c.IsInRole("ops")); // only callers that pass the check
 return await app.RunOrProcessAsync();
 ```
 
@@ -28,9 +29,12 @@ Attach is off unless your code calls `EnableAttach`. Nothing is reachable until 
 | `app.MapAttachQueries()` | every query (`IQuery<T>`) of the app |
 | `app.MapAttachAll()` | every request of the app, commands included: for local tools where that is the point |
 
-`Help()` and `Exit()` are always reachable. Mapping a type that is not one of the app's commands stops the app
-when it is built (`InvalidOperationException` naming the type), before any `OnStart` action runs. Mapping
-without `EnableAttach` opens nothing.
+Each call returns an `AttachRequestBuilder`, to which `Require(...)` adds checks of the caller
+([Who may run what](#who-may-run-what)). `Help()` and `Exit()` are always reachable and need no check. Mapping a
+type that is not one of the app's commands stops the app when it is built (`InvalidOperationException` naming the
+type), before any `OnStart` action runs. Mapping without `EnableAttach` opens nothing.
+
+The [security page](security.md) has the threat model, the defaults and a production checklist.
 
 ## When the pipe is open
 
@@ -39,14 +43,87 @@ for your own host (`BuildSessionAsync`), and closes when the session does: `Exit
 `CloseAsync` or disposing it. A `-p` run never opens one.
 
 `Commandeer:Attach:Enabled = false` in `app.Configuration` (for example in `appsettings.json`) switches attach
-off for that run. Configuration never switches it on, and never maps anything.
+off for that run. Configuration never switches it on, never maps anything and never changes the options below.
+
+## Who may run what
+
+Every connection's caller is read from the pipe itself; nothing is typed and nothing can be claimed:
+
+| | The caller |
+|---|---|
+| Windows | the client's `WindowsIdentity`: a `WindowsPrincipal` named `DOMAIN\user`, whose groups are its roles (`IsInRole(@"CONTOSO\ops")`) |
+| Linux | the socket peer's uid (`SO_PEERCRED`): a `ClaimsPrincipal` named after the user, the uid as `ClaimTypes.NameIdentifier`, and one `ClaimTypes.Role` claim per group name (`IsInRole("ops")`) |
+
+* **Anonymous callers are refused.** A caller that cannot be identified gets `Forbidden` ("The caller could not
+  be identified.", kind `result`, exit 1 in the `-r` client) for every line, `Help()` included. Nothing reaches
+  the session; the connection stays open.
+* **Checks.** `Require(principal => ...)` adds a check to a mapping; call it again for more, and all must pass.
+  A request covered by several mappings (by `MapAttach<T>()` and by `MapAttachAll()`) must pass every check of
+  each. A caller that fails one gets `Forbidden` ("Reindex is not allowed for CONTOSO\bob."), and nothing reaches
+  the session. A check that throws refuses. `Require(null)` throws `ArgumentNullException`.
+* **`AttachChecks.SameUser`** admits only the app's own account (its SID on Windows, its uid on Linux):
+  `app.MapAttachAll().Require(AttachChecks.SameUser)`, as the booking sample does.
+* **`Help()`** lists only what this caller may run, then `Help` and `Exit`. A mapped command the caller may not
+  run is refused by name; anything not mapped stays an unknown command.
+
+Handlers see the caller through `ICaller` (`Principal`, `IsRemote`), taken in their constructor like any service:
+
+```csharp
+internal sealed class ReindexHandler(ICaller caller, ILogger<ReindexHandler> log) : ICommandHandler<ReindexCommand>
+{
+    public Task<Result<Unit>> HandleAsync(ReindexCommand request, CancellationToken cancellationToken)
+    {
+        log.LogInformation("Reindex asked by {Caller}", caller.Principal.Identity?.Name);
+        // ...
+    }
+}
+```
+
+A line that came through the pipe gives its caller and `IsRemote` true; a line typed at the prompt, in a form or
+run with `-p` gives the process's own user and `IsRemote` false. `ICaller` is registered by `EnableAttach`, the
+`MapAttach` calls and `RunOrProcessAsync`. Handlers rarely need it: the checks run before the line is dispatched.
+
+**An operators group.** By default the pipe admits only the app's own account. To let a group in too (people
+who operate an IIS app pool or a service account's app, for example), name it:
+
+```csharp
+app.EnableAttach(o => o.OperatorsGroup = @"CONTOSO\ops");   // Linux: o.OperatorsGroup = "ops"
+```
+
+On Windows the pipe's ACL then also allows that group to read and write (never to create the pipe); on Linux
+the socket folder becomes 0750 and the socket 0660, both with that group. Its members are still identified and
+checked: map with a check that admits them, such as `Require(c => c.IsInRole(@"CONTOSO\ops"))`. A group the
+system does not know stops the app when it is built (`InvalidOperationException` naming
+`AttachOptions.OperatorsGroup`), before any `OnStart` action.
+
+What the group gets is the right to open the pipe, not a client: **the `-r` client talks only to a pipe that
+your own account owns** (the check that keeps another user's pipe from receiving your lines, see
+[Security](security.md)). A member of the group who runs `app -r ...` against an app under another account is
+refused with "The attach pipe of <app> (pid <pid>) is not owned by that process; nothing was sent." (exit 70).
+Operators therefore need a client of their own for now: one that connects to the pipe, checks for itself that
+the pipe belongs to the app's account, and speaks the one-JSON-line protocol above. A `-r` that trusts a named
+app account is not in the framework yet. On Linux the socket must also live where the group can reach it: the
+default `$XDG_RUNTIME_DIR` (`/run/user/<uid>`, mode 0700) cannot be traversed by anyone else, so an app that
+admits a group runs without `XDG_RUNTIME_DIR` (the socket goes to `/tmp/commandeer-<uid>/`) or with it pointing to
+a folder the group can traverse.
+
+## Limits
+
+| `AttachOptions` | Default | When it is broken |
+|---|---|---|
+| `MaxLineLength` | 64 KiB (65536 bytes, without the newline) | `parseError`, code `Validation`, "The request is longer than 65536 bytes."; the connection closes (`-r` exits 2). The server never reads more than that. |
+| `LineTimeout` | 10 s, from a request's first byte until its line starts running | the connection closes without a reply (`-r`: "The running app closed the connection.", exit 70). It covers a client that stops in the middle of a request and a line that waits too long behind a slow typed command or a blocked UI thread; a line that runs is never cut off. |
+| `IdleTimeout` | 10 min without a request | the connection closes quietly; the `-r` prompt reconnects on the next line |
+
+Set them in code only, like the name: `app.EnableAttach(o => o.LineTimeout = TimeSpan.FromSeconds(30))`. A
+value that is not positive stops the app when it is built.
 
 ## Its name
 
 | | Where |
 |---|---|
-| Windows | the named pipe `commandeer.<app>.<pid>`, which admits only your own account and denies network logons |
-| Linux | the socket `$XDG_RUNTIME_DIR/commandeer/<app>.<pid>.sock` (or `/tmp/commandeer-<uid>/` without that variable), in a folder only you can open (0700), the socket itself 0600 |
+| Windows | the named pipe `commandeer.<app>.<pid>`, owned by your account, which admits only that account (and the operators group, if set) and denies network logons |
+| Linux | the socket `$XDG_RUNTIME_DIR/commandeer/<app>.<pid>.sock` (or `/tmp/commandeer-<uid>/` without that variable), in a folder only you can open (0700), the socket itself 0600; 0750 and 0660 with an operators group |
 
 `<app>` is the entry assembly's name unless you give another, and `<pid>` the app's process id:
 
@@ -77,7 +154,9 @@ line. A leading UTF-8 byte order mark on the connection's first request, as Wind
   prompt after that line.
 * **One at a time.** Remote lines and the ones typed at the prompt or in a form take turns, as in
   [Hosting the session in your own app](embedding.md). A remote line that arrives while a typed command still
-  runs waits for it, however long it takes: there is no timeout on the pipe yet (see [Not yet](#not-yet)).
+  runs waits for it, up to `LineTimeout` ([Limits](#limits)); then it is dropped without running.
+* **As its caller.** The line runs only when its caller may run it ([Who may run what](#who-may-run-what)), and
+  its handlers get that caller through `ICaller`.
 * **On your UI thread.** A line from the pipe runs on the `SynchronizationContext` that was current when the
   session was built: built from a form's `Load`, your outputs run on its UI thread as for a line typed there.
 * **Not mapped.** A line naming anything else gets exactly the parse error of an unknown command
@@ -90,20 +169,37 @@ line. A leading UTF-8 byte order mark on the connection's first request, as Wind
   ("The request's line is empty."). It never reaches the session, and the connection stays open.
 * **Not a request.** Anything that is not one JSON object with a string `line` gets a `parseError` with code
   `Validation` and the connection closes.
+* **A `token` field** (`{"line":"...","token":"..."}`) is reserved for signed-in callers, which come later: the
+  request gets a `parseError` with code `Validation` ("Tokens are not supported yet."), does not run, and the
+  connection closes.
+* **When the session closes** while a remote line waits for its turn or runs, that client gets no reply (its
+  connection closes; `-r` exits 70), and the line is still audited.
 
 ## The audit
 
-Every request that comes through the pipe is logged through the app's `ILogger`: register an `ILoggerFactory`
-in `app.Services` (for example with `services.AddLogging(...)`) to receive it. Without one, nothing is logged.
-Lines typed into the session directly are not audited.
+Every request that comes through the pipe is logged through the app's `ILogger`, refused ones included, before
+its reply is sent: register an `ILoggerFactory` in `app.Services` (for example with `services.AddLogging(...)`)
+to receive it. Without one, nothing is logged. Lines typed into the session directly are not audited. A
+connection that sends nothing (closed when idle) writes no event.
 
 | Field | Value |
 |---|---|
 | category | `Commandeer.Attach` |
-| `Line` | the line, or the raw request when it was not one |
+| `Caller` | the caller's name, such as `CONTOSO\alice` or `alice`; none for an anonymous caller |
+| `Line` | the line, or the raw request when it was not one (cut to `MaxLineLength` when too long) |
 | `RequestType` | the request's type name, such as `ListOrdersQuery`; none when the line became no request |
-| `Outcome` | `Succeeded` (a remote `Exit()` too, with request type `ExitCommand`), `Failed` (a failed result or a parse error of a mapped command), `Unmapped`, `Refused` (not a request, or an empty line; no request type) |
-| `DurationMs` | from reading the request to answering it |
+| `Outcome` | see below |
+| `DurationMs` | from the request's first byte to answering it |
+
+| `Outcome` | When |
+|---|---|
+| `Succeeded` | the line ran and succeeded (a remote `Exit()` too, with request type `ExitCommand`) |
+| `Failed` | it ran and failed (a failed result, a parse error of a mapped command), or the session closed while it ran |
+| `Unmapped` | it named nothing that is mapped |
+| `Anonymous` | the caller could not be identified |
+| `Refused` | a caller failing a check (with its request type), not a request, a `token` field, an empty line, or the session closed while the line waited |
+| `TooLong` | the request was longer than `MaxLineLength` |
+| `TimedOut` | the request did not arrive, or its line did not start, within `LineTimeout` |
 
 ## From the terminal: `-r`
 
@@ -148,6 +244,7 @@ app -r                                            # a prompt in this window (bel
 | 64 | `<n> instances of <app> are running (pids: …). Choose one with --pid.` Nothing is sent. |
 | 70 | `No <app> with pid <pid> accepts -r.` |
 | 70 | `The running app closed the connection.` (before a line's reply) |
+| 70 | `The attach pipe of <app> (pid <pid>) is not owned by that process; nothing was sent.` |
 | 64 | misused switches, nothing connected: a bare `-r` next to `-r "line"` or another `-r`, `--continue` with `-r` alone, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number |
 
 An empty line (`-r ""`) is sent, and the running app refuses it as a parse error (2).
@@ -155,7 +252,11 @@ An empty line (`-r ""`) is sent, and the running app refuses it as a parse error
 The switches are read left to right and the first misuse is reported, so `-p "X()" -r "Y()" --output xml` names
 `-p` with `-r`. Only your own instances count: on Linux a socket file left by a process that is gone does not, and on
 Windows, where pipe names are seen machine-wide, neither does another user's instance on the same host (its pipe
-refuses you, so `--pid` naming it gives the 70 message).
+refuses you, so `--pid` naming it gives the 70 message). Before it sends anything, the client checks that the pipe
+belongs to the instance it chose: on Windows that the pipe's server process is that pid and the pipe is owned by
+your account, on Linux that the socket's peer is that pid and runs as you. Another user could otherwise create a
+pipe by your app's name and an ACL open to everyone, and read your lines; then nothing is sent and the client
+exits 70 with the message above.
 
 An app without the client line exits 64 on `-r` with a message that names the line to add.
 
@@ -199,10 +300,9 @@ waits for it: `.\WeatherDesktop.exe -r | Out-Host`.
 
 ## Not yet
 
-* Caller checks (`Require(...)`, an operators group), size limits and timeouts on the pipe, and the caller in
-  the audit come with R8. Until then, mapped requests are reachable by your own account only, and the `-r`
-  client has no timeout either: while the running app's session is busy (a modal dialog, a long handler), `-r`
-  waits for the reply.
-* Generic-host and ASP.NET apps (`AddCommandeer(...).AddAttach()`) and `--watch` come later.
+* The `-r` client has no reply timeout of its own: the server's `LineTimeout` bounds the wait for a line's turn,
+  but while a handler runs, `-r` waits for it (Ctrl+C ends the client; cancelling the handler comes later).
+* ASP.NET authorization policies (`RequireAuthorization("Ops")`), signed-in callers with tokens, generic-host and
+  ASP.NET apps (`AddCommandeer(...).AddAttach()`) and `--watch` come later.
 
 Next: [Hosting the session in your own app](embedding.md).

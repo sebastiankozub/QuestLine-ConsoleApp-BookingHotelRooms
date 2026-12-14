@@ -70,7 +70,7 @@ public class AttachEndpointTests
     [Test]
     [Platform("Win")]
     [SupportedOSPlatform("windows")]
-    public async Task Windows_pipe_admits_only_the_user_and_denies_network()
+    public async Task Pipe_denies_network()
     {
         await using var session = await BuildAttachedAsync();
 
@@ -93,6 +93,8 @@ public class AttachEndpointTests
             Assert.That(allowed.Single().PipeAccessRights & PipeAccessRights.FullControl, Is.EqualTo(PipeAccessRights.FullControl));
             Assert.That(denied.Select(r => r.IdentityReference.Value), Is.EqualTo(new[] { "S-1-5-2" }), "NETWORK is denied");
             Assert.That(denied.Single().PipeAccessRights & PipeAccessRights.FullControl, Is.EqualTo(PipeAccessRights.FullControl));
+            Assert.That(pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)), Is.EqualTo(identity.User),
+                "owned by the user, which the -r client checks");
         });
     }
 

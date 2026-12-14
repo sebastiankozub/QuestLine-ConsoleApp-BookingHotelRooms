@@ -4,7 +4,7 @@ using Commandeer.Cqrs.Abstractions;
 namespace Commandeer.Cmd.Tests;
 
 // This assembly is scanned as the app by ProcessRunTests and AttachTests: its public requests become the commands
-// Note(text), Fail(), Boom(), Count() and Secret().
+// Note(text), Fail(), Boom(), Count(), Secret() and WhoAmI().
 
 /// <summary>A command that succeeds; its handler can be held with <see cref="HandlerLog.BeforeNote"/>.</summary>
 public record NoteCommand(string Text) : ICommand;
@@ -20,6 +20,9 @@ public record CountQuery : IQuery<int>;
 
 /// <summary>A command that no attach test maps.</summary>
 public record SecretCommand : ICommand;
+
+/// <summary>A query whose handler answers with the caller's name and whether it is remote: <c>name|True</c>.</summary>
+public record WhoAmIQuery : IQuery<string>;
 
 /// <summary>
 /// What the handlers did, when a test registers one in the app's services: each handler writes <c>start ...</c> and
@@ -69,5 +72,21 @@ internal sealed class SecretCommandHandler(HandlerLog? log = null) : ICommandHan
     {
         log?.Entries.Enqueue("start secret");
         return Task.FromResult(Result.Success(Unit.Value));
+    }
+}
+
+/// <summary>The last <see cref="ICaller"/> a <see cref="WhoAmIQuery"/> handler got, when a test registers one.</summary>
+internal sealed class CallerProbe
+{
+    public ICaller? Caller { get; set; }
+}
+
+internal sealed class WhoAmIQueryHandler(ICaller caller, CallerProbe? probe = null) : IQueryHandler<WhoAmIQuery, string>
+{
+    public Task<Result<string>> HandleAsync(WhoAmIQuery request, CancellationToken cancellationToken)
+    {
+        if (probe is not null)
+            probe.Caller = caller;
+        return Task.FromResult(Result.Success($"{caller.Principal.Identity?.Name}|{caller.IsRemote}"));
     }
 }

@@ -225,7 +225,8 @@ public class AttachClientTests
     [Test]
     public async Task Several_instances_need_pid()
     {
-        int first = Environment.ProcessId, second = Environment.ProcessId + 100_000;
+        // the chosen instance is this process, so its pipe passes the client's owner check (R8)
+        int first = Environment.ProcessId + 100_000, second = Environment.ProcessId;
         await using var a = AttachEndpoint.Listen(_appName, first);
         await using var b = AttachEndpoint.Listen(_appName, second);
 
@@ -241,7 +242,7 @@ public class AttachClientTests
         {
             Assert.That(ambiguous, Is.EqualTo(64));
             Assert.That(ambiguousError.Trim(),
-                Is.EqualTo($"2 instances of {_appName} are running (pids: {first}, {second}). Choose one with --pid."));
+                Is.EqualTo($"2 instances of {_appName} are running (pids: {second}, {first}). Choose one with --pid."));
             Assert.That(ambiguousOut, Is.Empty);
             Assert.That(chosen, Is.EqualTo(0));
             Assert.That(Json(request).GetProperty("line").GetString(), Is.EqualTo("Note(hi)"), "the line reached that pid");

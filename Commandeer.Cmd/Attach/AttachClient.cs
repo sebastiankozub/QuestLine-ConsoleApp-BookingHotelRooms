@@ -46,7 +46,8 @@ internal static class AttachClient
     /// <param name="cancellationToken">Cancels the connection.</param>
     /// <returns>
     /// The open connection and the instance's process id; or no connection and the exit code: 70 when no instance
-    /// listens (or not the one <c>--pid</c> names), 64 when several listen and no <c>--pid</c> chooses one.
+    /// listens (or not the one <c>--pid</c> names) or its pipe is not that process's for this user, 64 when several
+    /// listen and no <c>--pid</c> chooses one.
     /// </returns>
     internal static async Task<(AttachConnection? Connection, int ProcessId, int Code)> OpenAsync(
         ClientArguments arguments, string appName, TextWriter error, CancellationToken cancellationToken)
@@ -72,13 +73,26 @@ internal static class AttachClient
         else
             processId = instances[0];
 
-        var connection = await TryConnectAsync(appName, processId, cancellationToken);
-        return connection is null
-            ? (null, processId, await FailAsync(error, notListening, ExitCodes.Unexpected))
-            : (connection, processId, ExitCodes.Success);
+        try
+        {
+            var connection = await AttachConnection.ConnectAsync(appName, processId, cancellationToken);
+            return (connection, processId, ExitCodes.Success);
+        }
+        catch (UntrustedPipeException untrusted)
+        {
+            // a pipe by the app's name that its process does not hold for this user: not one line goes to it (R8)
+            return (null, processId, await FailAsync(error, untrusted.Message, ExitCodes.Unexpected));
+        }
+        catch (Exception ex) when (IsNotListening(ex))
+        {
+            return (null, processId, await FailAsync(error, notListening, ExitCodes.Unexpected));
+        }
     }
 
-    /// <summary>Connects to an instance's attach pipe; null when it does not accept this user (<see cref="IsNotListening"/>).</summary>
+    /// <summary>
+    /// Connects to an instance's attach pipe; null when it does not accept this user (<see cref="IsNotListening"/>) or is
+    /// not that instance's pipe for this user (<see cref="UntrustedPipeException"/>).
+    /// </summary>
     /// <param name="appName">The app's name.</param>
     /// <param name="processId">The instance's process id.</param>
     /// <param name="cancellationToken">Cancels the connection.</param>
@@ -89,7 +103,7 @@ internal static class AttachClient
         {
             return await AttachConnection.ConnectAsync(appName, processId, cancellationToken);
         }
-        catch (Exception ex) when (IsNotListening(ex))
+        catch (Exception ex) when (IsNotListening(ex) || ex is UntrustedPipeException)
         {
             return null;
         }

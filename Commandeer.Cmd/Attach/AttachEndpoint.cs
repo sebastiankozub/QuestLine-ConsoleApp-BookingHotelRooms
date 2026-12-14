@@ -9,10 +9,11 @@ namespace Commandeer.Cmd.Attach;
 
 /// <summary>
 /// Where the attach pipe of an app is, per operating system (design D30): on Windows the named pipe
-/// <c>commandeer.&lt;app&gt;.&lt;pid&gt;</c> with an ACL that admits the current user and denies NETWORK; elsewhere a
-/// Unix domain socket <c>&lt;app&gt;.&lt;pid&gt;.sock</c> in <c>$XDG_RUNTIME_DIR/commandeer/</c> (or
-/// <c>/tmp/commandeer-&lt;uid&gt;/</c>), folder 0700 and socket 0600. Opens the server side (<see cref="Listen"/>) and the
-/// client side (<see cref="ConnectAsync"/>).
+/// <c>commandeer.&lt;app&gt;.&lt;pid&gt;</c>, owned by the current user, with an ACL that admits that user (and the
+/// operators group, if set) and denies NETWORK; elsewhere a Unix domain socket <c>&lt;app&gt;.&lt;pid&gt;.sock</c> in
+/// <c>$XDG_RUNTIME_DIR/commandeer/</c> (or <c>/tmp/commandeer-&lt;uid&gt;/</c>), folder 0700 and socket 0600, or 0750 and
+/// 0660 with the operators group as their group. Opens the server side (<see cref="Listen"/>) and the client side
+/// (<see cref="ConnectAsync"/>), which only talks to a pipe its app's process holds for this user (R8).
 /// </summary>
 internal static class AttachEndpoint
 {
@@ -90,7 +91,7 @@ internal static class AttachEndpoint
     /// The process ids of an app's instances whose attach pipe is open now and open to this user, for the <c>-r</c>
     /// client (R2). On Windows the pipes <c>commandeer.&lt;app&gt;.&lt;pid&gt;</c> listed in <c>\\.\pipe\</c> (the name
     /// case-insensitive, the pid all digits) that do not refuse this user (<see cref="AdmitsUser"/>): pipe names are
-    /// machine-wide, so on a shared host the list holds other users' instances, whose ACL (<see cref="PipeSecurity()"/>)
+    /// machine-wide, so on a shared host the list holds other users' instances, whose ACL (<see cref="PipeSecurity(SecurityIdentifier)"/>)
     /// shuts this user out. Elsewhere the files <c>&lt;app&gt;.&lt;pid&gt;.sock</c> in the user's own socket folder that
     /// accept a connection (<see cref="IsListening"/>), so a file left by a process that is gone does not count.
     /// </summary>
@@ -185,33 +186,87 @@ internal static class AttachEndpoint
     /// <summary>Opens the server side of an app's attach pipe, ready to accept clients.</summary>
     /// <param name="appName">The app's name.</param>
     /// <param name="processId">This process's id.</param>
+    /// <param name="operatorsGroup">A group admitted besides the user (<see cref="AttachOptions.OperatorsGroup"/>); none when null.</param>
     /// <returns>The listener; disposing it closes the pipe (and removes the socket file).</returns>
     /// <exception cref="IOException">
     /// The pipe or socket exists already (another session of this process with the same app name, or another process
     /// that took the name), or cannot be created, or the socket path is too long (<see cref="CheckSocketPath"/>). A
     /// socket file nothing listens on is left over and is replaced.
     /// </exception>
-    public static AttachListener Listen(string appName, int processId) =>
-        OperatingSystem.IsWindows()
-            ? new PipeListener(PipeName(appName, processId))
-            : new SocketListener(Describe(appName, processId));
+    /// <exception cref="InvalidOperationException"><paramref name="operatorsGroup"/> names no group the system knows.</exception>
+    public static AttachListener Listen(string appName, int processId, string? operatorsGroup = null)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var group = operatorsGroup is null ? null : (SecurityIdentifier)ResolveGroup(operatorsGroup);
+            return new PipeListener(PipeName(appName, processId), group);
+        }
+
+        uint? gid = operatorsGroup is null ? null : (uint)ResolveGroup(operatorsGroup);
+        return new SocketListener(Describe(appName, processId), gid);
+    }
 
     /// <summary>
-    /// The security of a Windows pipe: full control for the current user, a deny for NETWORK (S-1-5-2), and nobody else.
+    /// Finds the operators group (<see cref="AttachOptions.OperatorsGroup"/>) on this system: on Windows its SID (a name
+    /// such as <c>CONTOSO\ops</c> or <c>BUILTIN\Users</c>, or a SID such as <c>S-1-5-32-545</c>), elsewhere its gid.
     /// </summary>
+    /// <param name="group">The group's name.</param>
+    /// <returns>A <see cref="SecurityIdentifier"/> on Windows, the gid as a <see cref="uint"/> elsewhere.</returns>
+    /// <exception cref="InvalidOperationException">The system knows no such group.</exception>
+    public static object ResolveGroup(string group)
+    {
+        var unknown = $"AttachOptions.OperatorsGroup '{group}' names no group this system knows.";
+
+        if (string.IsNullOrWhiteSpace(group))
+            throw new InvalidOperationException(unknown);
+
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                return group.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase)
+                    ? new SecurityIdentifier(group)
+                    : (SecurityIdentifier)new NTAccount(group).Translate(typeof(SecurityIdentifier));
+            }
+            catch (Exception ex) when (ex is IdentityNotMappedException or ArgumentException or SystemException)
+            {
+                throw new InvalidOperationException(unknown, ex);
+            }
+        }
+
+        return UnixAccounts.GroupId(group) ?? throw new InvalidOperationException(unknown);
+    }
+
+    /// <summary>
+    /// The security of a Windows pipe: owned by the current user, full control for that user, read and write for the
+    /// operators group if given, a deny for NETWORK (S-1-5-2), and nobody else.
+    /// </summary>
+    /// <param name="operators">The operators group's SID; none when null.</param>
     /// <returns>The pipe's ACL.</returns>
     [SupportedOSPlatform("windows")]
-    public static PipeSecurity PipeSecurity()
+    public static PipeSecurity PipeSecurity(SecurityIdentifier? operators = null)
     {
         using var identity = WindowsIdentity.GetCurrent();
         var security = new PipeSecurity();
+        security.SetOwner(identity.User!);
         security.AddAccessRule(new PipeAccessRule(identity.User!, PipeAccessRights.FullControl, AccessControlType.Allow));
+        if (operators is not null)
+        {
+            // read and write, never CreateNewInstance: a member can talk to the app, not stand in for it
+            security.AddAccessRule(new PipeAccessRule(
+                operators, PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize, AccessControlType.Allow));
+        }
+
         security.AddAccessRule(new PipeAccessRule(
             new SecurityIdentifier(NetworkSid), PipeAccessRights.FullControl, AccessControlType.Deny));
         return security;
     }
 
-    /// <summary>Connects to an app's attach pipe as a client.</summary>
+    /// <summary>
+    /// Connects to an app's attach pipe as a client, and checks that the pipe is the app's before anything is sent
+    /// (<see cref="IsTrusted"/>): Windows pipe names are visible machine-wide, so another user could create one by the
+    /// app's name first.
+    /// </summary>
     /// <param name="appName">The app's name.</param>
     /// <param name="processId">The process id of the running app.</param>
     /// <param name="timeout">How long to wait for the pipe to accept.</param>
@@ -220,57 +275,110 @@ internal static class AttachEndpoint
     /// <exception cref="TimeoutException">The pipe did not accept in time (Windows).</exception>
     /// <exception cref="UnauthorizedAccessException">The pipe belongs to another user, whose ACL refuses this one (Windows).</exception>
     /// <exception cref="SocketException">The socket does not exist or refused the connection (Linux).</exception>
+    /// <exception cref="UntrustedPipeException">The pipe is not held by that process, or not for this user.</exception>
     public static async Task<Stream> ConnectAsync(string appName, int processId, TimeSpan timeout, CancellationToken cancellationToken)
     {
+        Stream stream;
         if (OperatingSystem.IsWindows())
         {
             var pipe = new NamedPipeClientStream(".", PipeName(appName, processId), PipeDirection.InOut, PipeOptions.Asynchronous);
             try
             {
                 await pipe.ConnectAsync((int)timeout.TotalMilliseconds, cancellationToken);
-                return pipe;
             }
             catch
             {
                 await pipe.DisposeAsync();
                 throw;
             }
+
+            stream = pipe;
+        }
+        else
+        {
+            var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            try
+            {
+                await socket.ConnectAsync(new UnixDomainSocketEndPoint(Describe(appName, processId)), cancellationToken);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+
+            stream = new NetworkStream(socket, ownsSocket: true);
         }
 
-        var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        if (!IsTrusted(stream, processId, UserId()))
+        {
+            await stream.DisposeAsync();
+            throw new UntrustedPipeException(appName, processId);
+        }
+
+        return stream;
+    }
+
+    /// <summary>
+    /// Whether a connected client stream is the attach pipe of process <paramref name="processId"/> for this user: on
+    /// Windows the pipe's server process (<c>GetNamedPipeServerProcessId</c>) is that process and the pipe's owner is the
+    /// current user; on Linux the socket's peer (<c>SO_PEERCRED</c>) is that process and runs as
+    /// <paramref name="userId"/>.
+    /// </summary>
+    /// <param name="stream">The client side of the connection.</param>
+    /// <param name="processId">The pid the client chose.</param>
+    /// <param name="userId">The uid the peer must have on Linux (the current user's; another in tests); unused on Windows.</param>
+    /// <returns>True when the pipe can be trusted with the user's lines.</returns>
+    internal static bool IsTrusted(Stream stream, int processId, uint userId)
+    {
         try
         {
-            await socket.ConnectAsync(new UnixDomainSocketEndPoint(Describe(appName, processId)), cancellationToken);
-            return new NetworkStream(socket, ownsSocket: true);
+            if (OperatingSystem.IsWindows())
+            {
+                if (stream is not NamedPipeClientStream pipe
+                    || !GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var serverProcessId)
+                    || serverProcessId != (uint)processId)
+                    return false;
+
+                using var identity = WindowsIdentity.GetCurrent();
+                return pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner
+                    && owner == identity.User;
+            }
+
+            return stream is NetworkStream network
+                && UnixAccounts.PeerCredentials(network.Socket) is { } peer
+                && peer.Pid == processId
+                && peer.Uid == userId;
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SocketException or SystemException)
         {
-            socket.Dispose();
-            throw;
+            return false;
         }
     }
 
     /// <summary>The current user's uid on Linux and other Unix systems.</summary>
     /// <returns>The uid.</returns>
-    public static uint UserId() => OperatingSystem.IsWindows() ? 0 : getuid();
+    public static uint UserId() => OperatingSystem.IsWindows() ? 0 : UnixAccounts.UserId();
 
-    [DllImport("libc", EntryPoint = "getuid")]
-    private static extern uint getuid();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint serverProcessId);
 
-    /// <summary>The Windows side: a new pipe instance for each client, all with <see cref="PipeSecurity()"/>.</summary>
+    /// <summary>The Windows side: a new pipe instance for each client, all with <see cref="PipeSecurity(SecurityIdentifier)"/>.</summary>
     [SupportedOSPlatform("windows")]
     private sealed class PipeListener : AttachListener
     {
         private readonly string _name;
-        private readonly PipeSecurity _security = PipeSecurity();
+        private readonly PipeSecurity _security;
         private NamedPipeServerStream? _waiting;
 
         // the first instance is created at once, so the pipe exists as soon as the server is started; it must be the
         // pipe's first instance, so a pipe that exists already (another session with this name, or a squatter) is
         // never joined
-        public PipeListener(string name)
+        public PipeListener(string name, SecurityIdentifier? operators)
         {
             _name = name;
+            _security = PipeSecurity(operators);
             try
             {
                 _waiting = Create(PipeOptions.FirstPipeInstance);
@@ -318,24 +426,31 @@ internal static class AttachEndpoint
                 PipeOptions.Asynchronous | first, inBufferSize: 0, outBufferSize: 0, _security);
     }
 
-    /// <summary>The Linux side: a Unix domain socket in a folder only the user can open, the file itself 0600.</summary>
+    /// <summary>
+    /// The Linux side: a Unix domain socket in a folder only the user can open, the file itself 0600; with an operators
+    /// group, folder 0750 and socket 0660, both given to that group.
+    /// </summary>
     [UnsupportedOSPlatform("windows")]
     private sealed class SocketListener : AttachListener
     {
         private const UnixFileMode FolderMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
         private const UnixFileMode SocketMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        private const UnixFileMode GroupFolderMode = FolderMode | UnixFileMode.GroupRead | UnixFileMode.GroupExecute;
+        private const UnixFileMode GroupSocketMode = SocketMode | UnixFileMode.GroupRead | UnixFileMode.GroupWrite;
 
         private readonly string _path;
         private readonly Socket _socket;
 
-        public SocketListener(string path)
+        public SocketListener(string path, uint? operators)
         {
             CheckSocketPath(path);
             _path = path;
             var folder = Path.GetDirectoryName(path)!;
 
             Directory.CreateDirectory(folder, FolderMode);
-            File.SetUnixFileMode(folder, FolderMode);
+            if (operators is { } folderGroup)
+                UnixAccounts.SetGroup(folder, folderGroup);
+            File.SetUnixFileMode(folder, operators is null ? FolderMode : GroupFolderMode);
 
             // a socket left by a process that had the same id before is removed; one that something listens on is not
             if (File.Exists(path))
@@ -349,7 +464,9 @@ internal static class AttachEndpoint
             try
             {
                 _socket.Bind(new UnixDomainSocketEndPoint(path));
-                File.SetUnixFileMode(path, SocketMode);
+                if (operators is { } socketGroup)
+                    UnixAccounts.SetGroup(path, socketGroup);
+                File.SetUnixFileMode(path, operators is null ? SocketMode : GroupSocketMode);
                 _socket.Listen();
             }
             catch
@@ -389,3 +506,12 @@ internal abstract class AttachListener : IAsyncDisposable
     /// <returns>A task that completes when it is closed.</returns>
     public abstract ValueTask DisposeAsync();
 }
+
+/// <summary>
+/// The attach pipe a client connected to is not held by the app's process for this user (<see cref="AttachEndpoint.IsTrusted"/>):
+/// nothing was sent to it.
+/// </summary>
+/// <param name="appName">The app's name.</param>
+/// <param name="processId">The pid the client chose.</param>
+internal sealed class UntrustedPipeException(string appName, int processId)
+    : Exception($"The attach pipe of {appName} (pid {processId}) is not owned by that process; nothing was sent.");
