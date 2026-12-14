@@ -22,7 +22,7 @@ public class RoomType
 /// <summary>A hotel as stored in <c>hotels.json</c>: its rooms and the room types they belong to.</summary>
 public class Hotel
 {
-    [BookingAppIdentifierLenght(2, 10)]
+    [BookingAppIdentifierLength(2, 10)]
     public required string Id { get; set; }
     public required string Name { get; set; }
     public required List<Room> Rooms { get; set; }

@@ -156,6 +156,7 @@ the app.
 | A9 `--output json` | For `-p`: `--output json` replaces the app's own console text (such as the booking sample's formatter) with the JSON standard, so any app can be scripted. `-r` always answers in JSON. | S | A3 | tests: the switch, exit codes unchanged. |
 | A11 Session variables | Values passed between lines (design 6.12): `$name = Line` keeps the line's value; `$name`, `$name.Property` and `$_` (the previous line's value) can stand for an argument. A value is passed by turning it back into text (`IFormattable`, invariant culture) and binding it like a typed argument, so types, validation and errors stay the same. Assigning a failed result is a failure, and it stops a script. Variables live in one session, which can be the prompt, a `-p` script or an `-r` client (each client has its own); `Vars()` lists them. No pipes, loops or conditions: those belong to the shell around `-p` and `-r`. | M | H2b, A3 | tests: assign and reuse; a property; `$_`; an unknown variable or property is a parse error naming it; a failed assignment stops a script; two `-r` clients don't share variables; JSON output carries the variable name. |
 | A10 Prompt for missing arguments | When required arguments are missing in interactive use, the session asks for each one (name, type, enum choices) through an `IArgumentPrompter` the host provides; the console host reads the next lines. Off in run and script modes and in hosts without a prompter. | M | P7, H1 | tests against a fake prompter; console host test with fake input. |
+| A12 Live views (optional) | Console host only: built-in views that redraw a part of the console until a key or Ctrl+C ends them and the prompt returns. `Watch(line, seconds)` re-runs a query line on an interval and redraws what the app's own outputs make of it (commands are refused, so a view never changes state); `Tail(EventType)` shows events as they are published in the process (C6); `Status()` keeps a one-line summary of the session at the bottom. An app adds its own view by implementing `IConsoleView` and registering it like a command. In place with cursor moves only when interactive; when output is redirected, each refresh is appended after a separator. In the Console layer, on the existing session and sinks: no third-party UI library (unlike H5), and the CQRS core is unchanged. Added 2026-12-14 at the user's request. | M | A2, C6 | tests with a fake clock and console: `Watch` re-runs on each tick, a command is refused, cancellation ends the view and the prompt returns, redirected output appends; an app's own view is found and run; manual check in Windows Terminal. |
 
 ### 3.3a Hosts track
 
@@ -275,6 +276,8 @@ read sides. It is also the regression check (smoke script, section 8).
 | S2 Read model | `IAvailabilityReader` built at startup and updated by `RoomBooked`; `Search` and `Availability` read from it, and query handlers no longer take `IDataContext`. | M | S1 | same results as the calculation for the sample data; replaying an event changes nothing. |
 | S3 Save after commands (optional) | The sample's own `SaveAfterCommandBehavior`, as an example of an app-level behaviour. | S | C2 | saves only after successful commands; `Save()` still works. |
 | S4 Polished console output | `BookingTextFormatter` (from H2a) gets one consistent layout: the banner once at startup instead of before every prompt, one success and one failure layout, aligned columns for `Hotels`, `RoomTypes` and `Bookings`, help with usage and aliases. `Search` takes "tomorrow" from the local date, not `DateTime.UtcNow` (shortly after local midnight it starts on today, seen in N1). Fix the spelling in messages and type names (`succesfully`, `RoomAvaialabilityServiceResult`, `BookingAppIdentifierLenght`, `ConstrainedLenghtStringConverter`). | M | H2a | formatter tests per value shape; the smoke script's expected output is updated in the same commit. |
+| S4b Hotel California | The booking sample becomes `samples/HotelCalifornia` (projects `HotelCalifornia.Console`, `.Domain`, `.Data`, `.Utils` and their `.Tests`), a playful test app for long-running hosts. A simple `Book(hotelId, stay, roomType)` returns a booking id, with no event (S1 later adds the store port and `RoomBooked`). There is no `Cancel` or `CheckOut`. A background service started in `OnStart` extends every open stay by a night on a fixed interval and saves it. `Exit()` still closes the console (no framework change), but the stays keep growing in a container started with `docker compose up`, and stopping the compose project is the only way to stop them. Docs, the plan, the MVP page and the skills follow the new names. Added 2026-12-14 at the user's request, split from S4. | M | S4 | `Book` tests, including that no cancel command exists; the extender tested with a fake time source; `docker compose up` shows stays growing and `docker compose down` stops it (manual). |
+| S4c Creepy view (optional) | Hotel California turns on live views (A12) and adds its own `Lobby()` view: the guest register redrawn every second, each stay growing night by night as the background service (S4b) extends it, and a clock that never reaches checkout time. `Watch(Bookings(H1), 2)` shows the same growth with the built-in view. It is the example of an app's own `IConsoleView`. Added 2026-12-14 at the user's request. | S | A12, S4b | view tests with a fake clock: each tick shows one more night; manual check in `docker compose up` with an attached terminal. |
 | S5 Console comfort | The booking console turns on what the console host offers: Ctrl+C cancels a long command (A2), coloured success and error lines (A4), history and Tab completion of names, aliases and enum values (A6). The prompt text and colours come from `config.json`. | S | A2, A4, A6, S4 | manual check on Windows Terminal; configuration tests. |
 | S6 Scripts and a second window | The smoke script becomes `samples/BookingApp/scripts/smoke.qc`, run with `-p --script` and checked by exit code and output in a test, replacing the manual list in section 8. The README shows driving a running booking console from a second terminal with `-r`. | S | A3, R3, S4 | the smoke script test runs in CI; manual `-r` check. |
 | S7 Walkthrough | The sample README becomes a tour: commands and aliases, configuration, the custom formatter, scripts, `-r`, and where each lives in the code. | S | S5, S6 | a reader can run every step as written. |
@@ -327,7 +330,7 @@ are collected in M11 and can be picked up at any time once their dependencies ar
 | M8 | A new app in minutes | start from `dotnet new`, test a command in five lines, read results as plain text without a formatter, install from NuGet | X1, A7, X2, X3, N5, N6, A8, X6, R6 | a fresh template app with one query and one test builds and passes in CI; each of the four packages installs from nuget.org into a fresh project |
 | M9 | Full CQRS sample | see, in the booking sample, a write side with events and a read model kept current by them | C6, S1, S2, R7, S3 | book a room, then `Availability` shows one less, from the read model, and a terminal running `-r --watch` shows the `RoomBooked` event; [MVP samples 1.2 and 1.6](commandeer-mvp-samples.md#12-a-command-with-an-event) work as written |
 | M10 | Polished booking console | use the booking console as a showcase: Ctrl+C, colours, history and completion, and a walkthrough | A4, A6, S5, S7 | the walkthrough's steps run as written, and every row of the [MVP table](commandeer-mvp-samples.md#5-what-the-mvp-must-provide) is done |
-| M11 | Optional polish | – | C7, X5, X7, H5, R10 | per slice |
+| M11 | Optional polish | – | C7, X5, X7, H5, R10, A12, S4c | per slice |
 
 Why this order: the four directions come first. M1 fixes the public shape of output (objects, JSON,
 own formatters) before anything builds on it; M2 puts the session inside other apps; M3 drives them from
@@ -391,6 +394,7 @@ M1 Output as data
 - [x] F8 Output review leftovers
 - [x] H2b JSON standard
 - [ ] S4 Polished console output
+- [ ] S4b Hotel California (taken right after S4, outside the milestone's check)
 
 M2 Inside other apps
 
@@ -482,6 +486,8 @@ M11 Optional polish
 - [ ] X7 Spectre add-on (optional)
 - [ ] H5 Terminal window host (optional)
 - [ ] R10 Token sign-in for attach (optional)
+- [ ] A12 Live views (optional)
+- [ ] S4c Creepy view (optional)
 
 ## 8. Smoke script for the sample app
 
@@ -502,13 +508,15 @@ dotnet run --launch-profile ConsoleBookingApp-With-Args
 Commands to type:
 
 ```
-Help()
-Search(H1, 30, SGL)                          -> (<tomorrow> - <+29 days>,2),
-Availability(H1, 20270115, SGL)              -> 20270115 - 2
-Availa(H1, 20240901-20240903, DBL)           -> three lines, 3 free each
-Availability(H1, 2027, SGL)                  -> failed, Parse error with usage
-Search(ZZ, 5, SGL)                           -> failed, NotFound: hotel not found
-NoSuchCommand()                              -> not found
-Serch(H1, 30, SGL)                           -> not found, Did you mean Search? with its usage
-Exit()
+                                             (banner once, then the prompt booking> )
+Help()                                       -> ✓, then a table of usage and alias (Availa next to Availability)
+Search(H1, 30, SGL)                          -> ✓, then (<local tomorrow> - <+29 days>,2),
+Availability(H1, 20270115, SGL)              -> ✓, then 20270115  2
+Availa(H1, 20240901-20240903, DBL)           -> ✓, then three lines, 3 free each
+Availability(H1, 2027, SGL)                  -> ✗ [Parse] not a valid date or date range, with usage
+Search(ZZ, 5, SGL)                           -> ✗ [NotFound] Hotel with given id ZZ not found
+NoSuchCommand()                              -> ✗ Command 'NoSuchCommand' not found. Try Help().
+Serch(H1, 30, SGL)                           -> ✗ not found, Did you mean Search? with its usage
+Hotels()                                     -> ✓, then an aligned table with a header
+Exit()                                       -> nothing; the app closes
 ```

@@ -89,18 +89,21 @@ public class BookRoomHandler(IBookingStore store, IAvailabilityReader availabili
 ### 1.3 Its own text
 
 ```csharp
-public sealed class BookingTextFormatter : IOutputFormatter                                 // H2a, S4
+sealed class BookingTextFormatter(IReadOnlyDictionary<string, string> aliases) : IOutputFormatter   // H2a, S4
 {
     public string Format(SessionOutcome outcome) => outcome switch
     {
-        { Result.IsFailure: true } => $"✗ {outcome.Result.Error.Message}",                 // first: a failed exit too
-        { Kind: OutcomeKind.Help } => Table.Of((IReadOnlyList<CommandInfo>)outcome.Result.Value, c => c.Usage),
+        { Result.IsFailure: true } => $"✗ {outcome.Result.Error}",                         // first: a failed exit too; [Code] Message, details
+        { Kind: OutcomeKind.Help } => Block(TextTable.Of(Commands(outcome), c => c.Usage, c => aliases.GetValueOrDefault(c.Name, ""))),
         { Kind: OutcomeKind.Exit } => "",                                                     // nothing to say on leaving
-        { Result.Value: IReadOnlyList<HotelSummary> hotels } => Table.Of(hotels, h => h.Id, h => h.Name, h => h.Rooms),
-        { Result.Value: AvailabilityResponse a } => string.Join(Environment.NewLine, a.Days.Select(d => $"{d.Day:yyyyMMdd}  {d.Free}")),
+        { Result.Value: IReadOnlyList<HotelSummary> [] } => "✓ none",
+        { Result.Value: IReadOnlyList<HotelSummary> hotels } => Block(TextTable.Of(hotels, h => h.Id, h => h.Name, h => h.Rooms)),
+        { Result.Value: AvailabilityResponse a } => Block(string.Join(Environment.NewLine, a.Days.Select(d => $"{d.Day:yyyyMMdd}  {d.Free}"))),
         { Result.Value: Unit } => "✓",
         _ => $"✓ {outcome.Result.Value}",
     };
+
+    static string Block(string text) => "✓" + Environment.NewLine + text;                    // lists and tables below the check mark
 }
 ```
 
@@ -109,13 +112,15 @@ public sealed class BookingTextFormatter : IOutputFormatter                     
 ```
 CONSOLE BOOKING APP                                     ← banner once (S4)
 booking> Hotels()
-H1  Hotel California  6
+✓
+Id  Name              Rooms  Types
+H1  Hotel California  6      SGL, DBL
 booking> Book(H1, 20270115-20270117, SGL)
 ✓ B-0042
 booking> Book(H1, 20270115-20270117, SGL)
-✗ No free SGL room in H1 for 20270115-20270117.
+✗ [Conflict] No free SGL room in H1 for 20270115-20270117.
 booking> Serch(H1, 30, SGL)
-✗ Command 'Serch' not found. Did you mean Search? Usage: Search(hotelId, daysAhead, roomType)
+✗ Command 'Serch' not found. Did you mean Search? Usage: Search(hotelId, daysAhead, roomType) Try Help().
 ```
 
 Tab completes names, aliases and enum values, arrows recall history, and Ctrl+C cancels a long command

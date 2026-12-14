@@ -16,7 +16,7 @@
       "Search": "Search",*/
       "Availability": "Availa"
     },
-    "CommandPrompt": ">>"
+    "CommandPrompt": "booking> "
   },
 
   "UserCommands": {
