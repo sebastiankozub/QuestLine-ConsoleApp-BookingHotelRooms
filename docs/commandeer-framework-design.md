@@ -600,7 +600,7 @@ usage line.
   container. The host calls `ExecuteAsync` with each line and attaches sinks, typically
   `app.AddEventOutput()` (an `EventSink` raising `Written`). The weather desktop sample
   (`samples/Weather/WeatherDesktop`, Windows only) takes a query from a text box and draws the typed
-  result as a chart in another control subscribed to an event sink (plan D1–D4).
+  result as a chart in another control subscribed to an event sink (plan D1, D2 and D4).
 * **Terminal window** (add-on, optional): `Commandeer.Console.Terminal` runs the session in a full-screen
   terminal UI with an output pane, an input line with history and completion from `Commands`, and a
   status line. Built on a terminal UI library (open question 7).

@@ -37,6 +37,13 @@ has already emptied the file (H2a lost `docs/user-guide/README.md` that way; `gi
 Pass `encoding='utf-8'` (or set `PYTHONUTF8=1`), and write bytes only after every replacement succeeded.
 Also compute slice indices after any replacement that changes the text's length.
 
+## `dotnet sln add` into a solution folder fails for the second project
+
+Adding two projects to `samples` (`--solution-folder samples`), in one call or two, adds the first and then
+refuses the second ("already contains a project with the filename …"), writing nothing for it. Add the
+second with `--in-root` and move it under the folder by adding its line to `NestedProjects`; check with
+`dotnet sln list`.
+
 ## Unicode escapes in edits: check the bytes
 
 In F8 the edit tool wrote the text `\uFFFD` as the character itself, in a raw C# string (the test failed
