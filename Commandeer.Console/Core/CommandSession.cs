@@ -10,12 +10,17 @@ namespace Commandeer.Console.Core;
 /// <param name="commands">Parses lines into requests; must include the built-in commands.</param>
 /// <param name="dispatcher">Sends every request other than Help and Exit.</param>
 /// <param name="sinks">Where outcomes go, in this order; none when null.</param>
-internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispatcher, IReadOnlyList<IOutputSink>? sinks = null)
+/// <param name="owned">Disposed with the session, such as the service provider built for it; none when null.</param>
+internal sealed class CommandSession(
+    ConsoleCommands commands, IDispatcher dispatcher, IReadOnlyList<IOutputSink>? sinks = null, IAsyncDisposable? owned = null)
     : ICommandSession
 {
     private static readonly Result<object> Done = Result.Success<object>(Unit.Value);
 
     private readonly IReadOnlyList<IOutputSink> _sinks = sinks ?? [];
+
+    // one line at a time (design 6.1): a second ExecuteAsync, CloseAsync or DisposeAsync waits for the running line
+    private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <inheritdoc />
     public IReadOnlyList<CommandInfo> Commands { get; } =
@@ -28,16 +33,27 @@ internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispa
     public async Task<SessionOutcome> ExecuteAsync(string line, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(line);
+        ThrowIfClosed();
+        cancellationToken.ThrowIfCancellationRequested();
 
-        if (IsClosed)
-            throw new InvalidOperationException("The session is closed: Exit() was executed.");
+        // No ConfigureAwait(false) here either: after the wait the line and its sinks go on on the caller's context.
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            // a line that waited may find the session closed by the one before it
+            ThrowIfClosed();
 
-        if (string.IsNullOrWhiteSpace(line))
-            return new SessionOutcome(line, OutcomeKind.Blank, null, Done);
+            if (string.IsNullOrWhiteSpace(line))
+                return new SessionOutcome(line, OutcomeKind.Blank, null, Done);
 
-        var outcome = await RunAsync(line, cancellationToken);
-        await DeliverAsync(outcome, cancellationToken);
-        return outcome;
+            var outcome = await RunAsync(line, cancellationToken);
+            await DeliverAsync(outcome, cancellationToken);
+            return outcome;
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <inheritdoc />
@@ -46,8 +62,41 @@ internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispa
         if (IsClosed)
             return;
 
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (IsClosed)
+                return;
+
+            IsClosed = true;
+            await DeliverAsync(new SessionOutcome(string.Empty, OutcomeKind.Exit, null, Done), cancellationToken);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public async ValueTask DisposeAsync()
+    {
+        // closed at once, so lines still waiting are refused; the running one finishes before the services go
         IsClosed = true;
-        await DeliverAsync(new SessionOutcome(string.Empty, OutcomeKind.Exit, null, Done), cancellationToken);
+
+        await _gate.WaitAsync();
+        _gate.Release();
+
+        var disposing = owned;
+        owned = null;
+
+        if (disposing is not null)
+            await disposing.DisposeAsync();
+    }
+
+    private void ThrowIfClosed()
+    {
+        if (IsClosed)
+            throw new InvalidOperationException("The session is closed: Exit() was executed, the input ended or the session was disposed.");
     }
 
     private async Task<SessionOutcome> RunAsync(string line, CancellationToken cancellationToken)

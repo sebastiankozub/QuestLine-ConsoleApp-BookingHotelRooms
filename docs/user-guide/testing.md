@@ -55,3 +55,31 @@ To check the objects rather than the text, attach your own `IOutputSink` that ke
 with `app.AddOutput(sink)`. Set `app.Console.Output` to a `StringWriter` too if you want to see the prompt.
 
 The sample's `samples/BookingApp/ConsoleBookingAppTest/BookingTextFormatterTests.cs` uses this approach.
+
+## The session without a prompt
+
+To run lines one by one and check each outcome, build the session instead of the prompt loop. From the
+builder, `BuildSessionAsync` runs the real startup (services and `OnStart`) without a console:
+
+```csharp
+var app = CommandeerApp.CreateBuilder([]);
+app.Services.AddSingleton<IOrderStore>(new InMemoryOrderStore());
+await using var session = await app.BuildSessionAsync(typeof(ListOrdersQuery).Assembly);
+
+var outcome = await session.ExecuteAsync("ListOrders(C42)");
+
+Assert.That(outcome.Result.IsSuccess, Is.True);
+```
+
+Or from a plain `ServiceCollection`, with the registration every host uses:
+
+```csharp
+var services = new ServiceCollection().AddSingleton<IOrderStore>(new InMemoryOrderStore());
+services.AddCommandeer(typeof(ListOrdersQuery).Assembly);
+await using var provider = services.BuildServiceProvider();
+await using var session = provider.GetRequiredService<ICommandSessionFactory>().CreateSession();
+
+var outcome = await session.ExecuteAsync("ListOrders(C42)");
+```
+
+See [Hosting the session in your own app](embedding.md) for threads, order and disposing.

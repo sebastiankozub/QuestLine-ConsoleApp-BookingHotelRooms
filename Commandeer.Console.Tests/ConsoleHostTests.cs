@@ -27,6 +27,8 @@ public class ConsoleHostTests
             Closes++;
             return Task.CompletedTask;
         }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     // counts the lines the host read
@@ -56,8 +58,9 @@ public class ConsoleHostTests
     }
 
     [TearDown]
-    public void TearDown()
+    public async Task TearDown()
     {
+        await _session.DisposeAsync();
         _input.Dispose();
         _output.Dispose();
     }

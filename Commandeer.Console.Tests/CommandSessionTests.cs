@@ -21,6 +21,12 @@ public class CommandSessionTests
 
     private sealed record SlowQuery : IQuery<Unit>;
 
+    // waits until the test opens the recorder's gate
+    private sealed record GateQuery : IQuery<Unit>;
+
+    // leaves the caller's context inside the handler
+    private sealed record AwayQuery : IQuery<Unit>;
+
     // binds and runs, but one of its properties can't be read, so JSON can't write it
     private sealed record TrapCommand(string Text) : ICommand
     {
@@ -42,6 +48,7 @@ public class CommandSessionTests
     {
         public List<object> Handled { get; } = [];
         public CancellationToken Token { get; set; }
+        public TaskCompletionSource Gate { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed class NoteHandler(Recorder recorder) : ICommandHandler<NoteCommand, string>
@@ -82,6 +89,73 @@ public class CommandSessionTests
             cancellationToken.ThrowIfCancellationRequested();
             throw new TaskCanceledException("The request timed out.");
         }
+    }
+
+    private sealed class GateHandler(Recorder recorder) : IQueryHandler<GateQuery, Unit>
+    {
+        public async Task<Result<Unit>> HandleAsync(GateQuery request, CancellationToken cancellationToken)
+        {
+            recorder.Handled.Add(request);
+            await recorder.Gate.Task;
+            return Result.Success(Unit.Value);
+        }
+    }
+
+    private sealed class AwayHandler : IQueryHandler<AwayQuery, Unit>
+    {
+        public async Task<Result<Unit>> HandleAsync(AwayQuery request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(1, cancellationToken).ConfigureAwait(false);
+            return Result.Success(Unit.Value);
+        }
+    }
+
+    // the thread each call came in on; yields, as an async write does
+    private sealed class ThreadSink(List<int> threads) : IOutputSink
+    {
+        public async ValueTask WriteAsync(SessionOutcome outcome, CancellationToken cancellationToken)
+        {
+            threads.Add(Environment.CurrentManagedThreadId);
+            await Task.Delay(1, cancellationToken);
+        }
+    }
+
+    // a UI thread in miniature: one thread runs everything posted to it
+    private sealed class SingleThreadContext : SynchronizationContext, IDisposable
+    {
+        private readonly System.Collections.Concurrent.BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = new();
+        private readonly Thread _thread;
+
+        public SingleThreadContext()
+        {
+            _thread = new Thread(() =>
+            {
+                SetSynchronizationContext(this);
+                foreach (var (callback, state) in _queue.GetConsumingEnumerable())
+                    callback(state);
+            }) { IsBackground = true };
+            _thread.Start();
+        }
+
+        public int ThreadId => _thread.ManagedThreadId;
+
+        public override void Post(SendOrPostCallback d, object? state) => _queue.Add((d, state));
+
+        public override void Send(SendOrPostCallback d, object? state) => throw new NotSupportedException();
+
+        // runs work on the context's thread and waits for it there
+        public Task RunAsync(Func<Task> work)
+        {
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Post(async _ =>
+            {
+                try { await work(); done.SetResult(); }
+                catch (Exception ex) { done.SetException(ex); }
+            }, null);
+            return done.Task;
+        }
+
+        public void Dispose() => _queue.CompleteAdding();
     }
 
     private sealed class ThrowingDispatcher(Exception exception) : IDispatcher
@@ -161,6 +235,8 @@ public class CommandSessionTests
             .AddTransient<IRequestHandler<PositiveQuery, int>, PositiveHandler>()
             .AddTransient<IRequestHandler<SlowQuery, Unit>, SlowHandler>()
             .AddTransient<IRequestHandler<TrapCommand, Unit>, TrapHandler>()
+            .AddTransient<IRequestHandler<GateQuery, Unit>, GateHandler>()
+            .AddTransient<IRequestHandler<AwayQuery, Unit>, AwayHandler>()
             .BuildServiceProvider();
 
         _session = new CommandSession(Commands(), _services.GetRequiredService<IDispatcher>());
@@ -170,13 +246,22 @@ public class CommandSessionTests
     private CommandSession WithSinks(params IOutputSink[] sinks) =>
         new(Commands(), _services.GetRequiredService<IDispatcher>(), sinks);
 
+    // the commands above plus the ones the threading tests need
+    private CommandSession Threaded(params IOutputSink[] sinks) =>
+        new(new ConsoleCommands([typeof(NoteCommand), typeof(GateQuery), typeof(AwayQuery), typeof(HelpCommand), typeof(ExitCommand)]),
+            _services.GetRequiredService<IDispatcher>(), sinks);
+
     private static ConsoleCommands Commands() => new(
         [typeof(NoteCommand), typeof(FailQuery), typeof(BoomCommand), typeof(WaitQuery), typeof(PositiveQuery), typeof(SlowQuery),
          typeof(HelpCommand), typeof(ExitCommand)],
         new Dictionary<string, string> { ["Help"] = "h" });
 
     [TearDown]
-    public void TearDown() => _services.Dispose();
+    public async Task TearDown()
+    {
+        await _session.DisposeAsync();
+        await _services.DisposeAsync();
+    }
 
     [Test]
     public async Task BlankLine_IsBlank()
@@ -550,5 +635,74 @@ public class CommandSessionTests
     public void Commands_CannotBeChangedByCallers()
     {
         Assert.Throws<NotSupportedException>(() => ((ICollection<CommandInfo>)_session.Commands).Clear());
+    }
+
+    [Test]
+    public async Task Sinks_RunOnTheCallersContext()
+    {
+        var threads = new List<int>();
+        await using var session = Threaded(new ThreadSink(threads), new ThreadSink(threads));
+        using var context = new SingleThreadContext();
+
+        await context.RunAsync(async () =>
+        {
+            await session.ExecuteAsync("Away()");
+            await session.CloseAsync();
+        });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(threads, Has.Count.EqualTo(4), "two sinks, a line and the exit");
+            Assert.That(threads, Is.All.EqualTo(context.ThreadId));
+        });
+    }
+
+    [Test]
+    public async Task OverlappingLines_RunOneAtATime_InOrder()
+    {
+        await using var session = Threaded(new RecordingSink("A", _log));
+
+        var first = session.ExecuteAsync("Gate()");
+        var second = session.ExecuteAsync("Note(x)");
+        var secondStartedEarly = _recorder.Handled.Count > 1;
+
+        _recorder.Gate.SetResult();
+        await Task.WhenAll(first, second);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(secondStartedEarly, Is.False, "the second line waits for the first");
+            Assert.That(_recorder.Handled, Is.EqualTo(new object[] { new GateQuery(), new NoteCommand("x") }));
+            Assert.That(_log.Select(entry => entry.Outcome.Line), Is.EqualTo(new[] { "Gate()", "Note(x)" }));
+        });
+    }
+
+    [Test]
+    public async Task WaitingLines_CancelOrClosed()
+    {
+        await using var session = Threaded(new RecordingSink("A", _log));
+        using var cancelled = new CancellationTokenSource();
+
+        var running = session.ExecuteAsync("Gate()");
+        var waitingCancelled = session.ExecuteAsync("Note(a)", cancelled.Token);
+        cancelled.Cancel();
+        var exit = session.ExecuteAsync("Exit()");
+        var afterExit = session.ExecuteAsync("Note(b)");
+        var close = session.CloseAsync();
+        var closeWaited = !close.IsCompleted;
+
+        _recorder.Gate.SetResult();
+        await running;
+        await exit;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(closeWaited, Is.True, "CloseAsync waits for the running line");
+            Assert.That(async () => await waitingCancelled, Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(async () => await afterExit, Throws.InvalidOperationException);
+            Assert.That(async () => await close, Throws.Nothing);
+            Assert.That(_recorder.Handled, Is.EqualTo(new object[] { new GateQuery() }));
+            Assert.That(_log.Select(entry => entry.Outcome.Line), Is.EqualTo(new[] { "Gate()", "Exit()" }));
+        });
     }
 }

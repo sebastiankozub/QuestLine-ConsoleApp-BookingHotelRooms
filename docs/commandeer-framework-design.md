@@ -489,10 +489,18 @@ Long commands run asynchronously; one command runs at a time per session (a seco
 one is running waits).
 
 The session exists (plan slice H1): `RunAsync` builds it and the prompt loop is the console host on top
-of it. Until H3 (`services.AddCommandeer(...)`, a session from any `IServiceProvider`) it is built only
-inside `RunAsync`, and `IAsyncDisposable` waits until the session owns
-the service provider. A constructor that rejects a value (F6) gives kind parse error with code
+of it. A constructor that rejects a value (F6) gives kind parse error with code
 `Validation`: the kind says where the line stopped, the code says why.
+
+Embedding exists (plan slice H3): `services.AddCommandeer(assemblies)` registers the commands, the CQRS
+pipeline and an `ICommandSessionFactory` in any container and checks that every command has a handler, so
+a handler registered by hand comes before it. `CommandeerApp` uses the same registration for `RunAsync`
+and `app.BuildSessionAsync()`. `CreateSession(outputs)` takes the session's sinks as arguments; sinks from
+the container wait for the generic host package (R4). A session gate (`SemaphoreSlim`) runs one line at a
+time, `ExecuteAsync`, `CloseAsync` and disposing included; a line that waited finds the session closed if
+the line before it was `Exit()`. `ICommandSession` is `IAsyncDisposable`: disposing closes the session without
+an exit outcome (a closing form gets no late call) and disposes the service provider only when the session
+owns it, as one from `BuildSessionAsync` does.
 
 The outputs exist (plan slice H2a): `IConsoleShell` is gone, the booking sample's shell is its
 `BookingTextFormatter`, and the prompt it showed is a console-host option (`app.Console.Prompt`, written to
@@ -587,8 +595,10 @@ usage line.
 
 ### 6.9 Other hosts
 
-* **Embedded** (built in): `app.BuildSessionAsync()` gives the session without any console. The host
-  calls `ExecuteAsync` with each line and registers sinks. The weather desktop sample
+* **Embedded** (built in, H3): `app.BuildSessionAsync()` gives the session without any console and without
+  the JSON default; `services.AddCommandeer(...)` and `ICommandSessionFactory` do the same from any
+  container. The host calls `ExecuteAsync` with each line and attaches sinks, typically
+  `app.AddEventOutput()` (an `EventSink` raising `Written`). The weather desktop sample
   (`samples/Weather/WeatherDesktop`, Windows only) takes a query from a text box and draws the typed
   result as a chart in another control subscribed to an event sink (plan D1–D4).
 * **Terminal window** (add-on, optional): `Commandeer.Console.Terminal` runs the session in a full-screen
@@ -820,9 +830,9 @@ What is open, and in which order, is in the plan's milestones (plan section 4).
 6. Add-on packages: in this repository, or separate ones?
 7. Terminal window host: on an existing terminal UI library (Terminal.Gui), or a small own one?
    (Recommendation: Terminal.Gui in an add-on package, so the core keeps no third-party dependency.)
-8. Output delivery for embedded hosts: `IOutputSink` plus an event sink (planned), or also
-   `IObservable<SessionOutcome>`? (Recommendation: sinks and the event sink; an observable adapter is a few
-   lines in the app.)
+8. ~~Output delivery for embedded hosts: `IOutputSink` plus an event sink, or also
+   `IObservable<SessionOutcome>`?~~ Decided 2026-12-14 (H3): sinks and the event sink (`EventSink`,
+   `app.AddEventOutput()`); no observable, an adapter is a few lines in the app.
 9. ~~One-line runs: one vocabulary for console apps and other apps?~~ Decided 2026-12-13: yes, `-p` and
    `-r` (D16).
 10. ~~Product name and package prefix (2.2, D19)?~~ Decided 2026-12-14: **Commandeer**, with packages
