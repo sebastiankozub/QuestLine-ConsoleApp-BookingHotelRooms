@@ -83,3 +83,13 @@ Plan row: <copy of the row from the plan>
 
 ## Notes
 ```
+
+## Night run
+
+While `.claude/night/active` exists, follow `.claude/autonomous.md` instead of asking:
+
+- An open slice folder: do not stop; the runner continues it with `slice-implement`.
+- Decisions that change the examples: take the answer the docs point to and record it under **Notes**, or
+  block. Approve the example list yourself.
+- A dependency not ticked, an id not in the plan, or an L slice whose row doesn't accept the size: block.
+- Do not suggest or create a branch: the runner owns git.

@@ -38,6 +38,7 @@ These files are not loaded automatically. Open only the page the task needs.
 | the cqrs segment's status | `docs/commandeer-cqrs.md` |
 | hosting in ASP.NET | `docs/commandeer-aspnet.md` |
 | lessons from earlier slices | `docs/lessons.md` |
+| running slices unattended (`/night`, `scripts/night/night.ps1`) | `.claude/autonomous.md` |
 
 ## Conventions
 
