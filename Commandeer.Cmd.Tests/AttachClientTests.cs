@@ -1,6 +1,5 @@
 using System.Net.Sockets;
 using System.Runtime.Versioning;
-using System.Text;
 using System.Text.Json;
 using Commandeer.Cmd.Attach;
 using Commandeer.Console;
@@ -59,7 +58,7 @@ public class AttachClientTests
     private Task<int?> Client(params string[] args) => Client(o => o.AppName = _appName, args);
 
     private Task<int?> Client(Action<AttachOptions>? configure, params string[] args) =>
-        CommandeerAttach.RunClientAsync(args, configure, _out, _error).WaitAsync(Patience);
+        CommandeerAttach.RunClientAsync(args, configure, TextReader.Null, _out, _error).WaitAsync(Patience);
 
     private string[] OutLines() =>
         _out.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
@@ -75,40 +74,6 @@ public class AttachClientTests
 
     private string NoInstanceMessage =>
         $"No running {_appName} accepts -r. Start it with attach enabled, or use -p to run the line in a new process.";
-
-    // a server that is not an app: accepts the first client that sends a request (the client's probe for instances
-    // connects and leaves first; on Windows a probe that left before the wait breaks that pipe instance, which the
-    // listener reports as an IOException and replaces), keeps that request, answers with reply or closes when null
-    private static async Task<string> ServeOnceAsync(AttachListener listener, string? reply)
-    {
-        while (true)
-        {
-            Stream accepted;
-            try
-            {
-                accepted = await listener.AcceptAsync(CancellationToken.None);
-            }
-            catch (IOException)
-            {
-                continue;
-            }
-
-            await using var stream = accepted;
-            using var reader = new StreamReader(stream, new UTF8Encoding(false), false, leaveOpen: true);
-            var request = await reader.ReadLineAsync();
-            if (request is null)
-                continue;
-
-            if (reply is not null)
-            {
-                var bytes = Encoding.UTF8.GetBytes(reply + "\n");
-                await stream.WriteAsync(bytes);
-                await stream.FlushAsync();
-            }
-
-            return request;
-        }
-    }
 
     private const string StubReply = "{\"line\":\"Note(hi)\",\"kind\":\"result\",\"request\":{\"text\":\"hi\"},\"value\":null}";
 
@@ -268,7 +233,7 @@ public class AttachClientTests
         var ambiguousError = _error.ToString();
         var ambiguousOut = _out.ToString();
 
-        var served = ServeOnceAsync(b, StubReply);
+        var served = AttachStub.ServeOnceAsync(b, StubReply);
         var chosen = await Client("-r", "Note(hi)", "--pid", second.ToString());
         var request = await served.WaitAsync(Patience);
 
@@ -305,7 +270,7 @@ public class AttachClientTests
     public async Task Closed_connection_gives_70()
     {
         await using var listener = AttachEndpoint.Listen(_appName, Environment.ProcessId);
-        var served = ServeOnceAsync(listener, reply: null);
+        var served = AttachStub.ServeOnceAsync(listener, reply: null);
 
         var code = await Client("-r", "Note(hi)");
         var request = await served.WaitAsync(Patience);
@@ -322,8 +287,6 @@ public class AttachClientTests
     // stands in a test case for a script file that exists
     private const string ExistingScript = "<existing script>";
 
-    [TestCase(new[] { "-r" }, "-r")]
-    [TestCase(new[] { "--running" }, "--running")]
     [TestCase(new[] { "-r", "--script", "missing.cmdr" }, "missing.cmdr")]
     [TestCase(new[] { "-r", "--script" }, "--script")]
     [TestCase(new[] { "-p", "A()", "-r", "B()" }, "-p and -r")]

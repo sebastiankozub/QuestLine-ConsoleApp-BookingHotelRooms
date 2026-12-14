@@ -130,6 +130,7 @@ app -r "ListOrders(C42)"                          # one line
 app -r "Reload()" -r "ListOrders(C42)"            # in order, on one connection
 app -r --script checks.cmdr --continue            # a script, every line
 app -r "ListOrders(C42)" --pid 4711               # one of several instances
+app -r                                            # a prompt in this window (below)
 ```
 
 * **Output.** Each reply is printed on stdout as it came: one line of the JSON standard per line, so
@@ -147,7 +148,7 @@ app -r "ListOrders(C42)" --pid 4711               # one of several instances
 | 64 | `<n> instances of <app> are running (pids: …). Choose one with --pid.` Nothing is sent. |
 | 70 | `No <app> with pid <pid> accepts -r.` |
 | 70 | `The running app closed the connection.` (before a line's reply) |
-| 64 | misused switches, nothing connected: `-r` without a line or `--script <file>`, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number |
+| 64 | misused switches, nothing connected: a bare `-r` next to `-r "line"` or another `-r`, `--continue` with `-r` alone, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number |
 
 An empty line (`-r ""`) is sent, and the running app refuses it as a parse error (2).
 
@@ -165,10 +166,39 @@ reply there. PowerShell does not wait for a WinExe app; pipe it to make it wait 
 .\WeatherDesktop.exe -r "Help()" | Out-Host; $LASTEXITCODE
 ```
 
+### The prompt: `-r` alone
+
+`app -r` without a line opens a prompt in this window that drives the running instance:
+
+```text
+> app -r
+orders[4711]> Help()
+{"line":"Help()","kind":"help",...}
+orders[4711]> ListOrders(C42)
+{"line":"ListOrders(C42)","kind":"result",...}
+orders[4711]> Exit()
+>
+```
+
+* **The prompt** is `<app>[<pid>]> ` on stdout, with the instance's name and process id. Each line typed runs in
+  the running instance as with `-r "line"`, and its reply is printed as one line of the JSON standard. The
+  running app's own outputs see the line too.
+* **`Help()`** lists what the pipe reaches: the mapped commands, then `Help` and `Exit`.
+* **A failure does not end it.** A failed result, a parse error or an unexpected error is printed and the prompt
+  comes again. Blank lines are not sent; they give the prompt again.
+* **`Exit()`** (or `exit`, in any case, sent as `Exit()`) or the end of input (Ctrl+Z then Enter on Windows,
+  Ctrl+D on Linux) ends this client with exit code 0, whatever its lines did. The running app keeps running.
+* **The instance** is found as for `-r "line"`, before any prompt: the 70 and 64 messages above, `--pid` to choose
+  one of several. `--output json` is accepted; `--continue` is misuse (64), there is no first failure to stop at.
+* **When the running app closes the connection** while the prompt waits for a line, the next line opens a new
+  connection to the same instance without a message. When the app is gone by then, or the connection closes after
+  a line was sent, the prompt writes `The running app closed the connection.` on stderr and exits 70.
+
+A WinExe app reads the prompt's lines from the terminal it attached to. Run it with `| Out-Host` so PowerShell
+waits for it: `.\WeatherDesktop.exe -r | Out-Host`.
+
 ## Not yet
 
-* `app -r` without a line (an interactive prompt against the running app) comes with R3; until then it is
-  misuse (64).
 * Caller checks (`Require(...)`, an operators group), size limits and timeouts on the pipe, and the caller in
   the audit come with R8. Until then, mapped requests are reachable by your own account only, and the `-r`
   client has no timeout either: while the running app's session is busy (a modal dialog, a long handler), `-r`

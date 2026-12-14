@@ -170,3 +170,101 @@ internal sealed class SlowPromptWriter(string prompt) : StringWriter
         return Task.CompletedTask;
     }
 }
+
+/// <summary>
+/// Attach servers that are not apps, for the client tests. Each accepts clients on a real listener and skips the
+/// client's probe for instances: it connects and leaves first, and on Windows a probe that left before the wait breaks
+/// that pipe instance, which the listener reports as an <see cref="IOException"/> and replaces.
+/// </summary>
+internal static class AttachStub
+{
+    /// <summary>
+    /// Accepts the first client that sends a request, keeps that request, answers with <paramref name="reply"/> or closes
+    /// without one when it is null.
+    /// </summary>
+    public static async Task<string> ServeOnceAsync(Commandeer.Cmd.Attach.AttachListener listener, string? reply)
+    {
+        var (stream, request) = await AcceptRequestAsync(listener);
+        await using (stream)
+        {
+            if (reply is not null)
+                await WriteLineAsync(stream, reply);
+        }
+
+        return request;
+    }
+
+    /// <summary>
+    /// Accepts a client that sends a request and answers it with <paramref name="reply"/>, then closes that connection
+    /// while the client waits for input (as the server's <c>IdleTimeout</c> will, R8) and completes
+    /// <paramref name="closed"/>. With <paramref name="serveAgain"/> it then accepts the next client and answers its
+    /// request too; otherwise it returns, and the test stops listening.
+    /// </summary>
+    /// <returns>The requests, in the order they came.</returns>
+    public static async Task<IReadOnlyList<string>> ServeThenCloseIdleAsync(
+        Commandeer.Cmd.Attach.AttachListener listener, string reply, TaskCompletionSource closed, bool serveAgain)
+    {
+        var requests = new List<string>();
+
+        var (first, request) = await AcceptRequestAsync(listener);
+        await using (first)
+        {
+            requests.Add(request);
+            await WriteLineAsync(first, reply);
+        }
+
+        closed.SetResult();
+        if (!serveAgain)
+            return requests;
+
+        var (second, again) = await AcceptRequestAsync(listener);
+        await using (second)
+        {
+            requests.Add(again);
+            await WriteLineAsync(second, reply);
+        }
+
+        return requests;
+    }
+
+    // the next accepted client that sends a line (a probe sends none), with that line
+    private static async Task<(Stream Stream, string Request)> AcceptRequestAsync(Commandeer.Cmd.Attach.AttachListener listener)
+    {
+        while (true)
+        {
+            Stream stream;
+            try
+            {
+                stream = await listener.AcceptAsync(CancellationToken.None);
+            }
+            catch (IOException)
+            {
+                continue;
+            }
+
+            string? request;
+            using (var reader = new StreamReader(stream, new System.Text.UTF8Encoding(false), false, leaveOpen: true))
+            {
+                try
+                {
+                    request = await reader.ReadLineAsync();
+                }
+                catch (IOException)
+                {
+                    request = null;
+                }
+            }
+
+            if (request is not null)
+                return (stream, request);
+
+            await stream.DisposeAsync();
+        }
+    }
+
+    private static async Task WriteLineAsync(Stream stream, string line)
+    {
+        await stream.WriteAsync(System.Text.Encoding.UTF8.GetBytes(line + "\n"));
+        await stream.FlushAsync();
+    }
+}

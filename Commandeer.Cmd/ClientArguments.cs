@@ -4,8 +4,8 @@ namespace Commandeer.Cmd;
 
 /// <summary>
 /// Commandeer's switches read from the raw command line for the <c>-r</c> client (design D26, D27): the lines and
-/// scripts of <c>-r</c> in order, <c>--continue</c>, <c>--pid</c>, and <c>--output json</c> (accepted, the replies are
-/// JSON anyway, D29), or the message for exit code 64. Read only when an <c>-r</c> (<c>--running</c>) is present
+/// scripts of <c>-r</c> in order, or a bare <c>-r</c> for the prompt (<see cref="IsPrompt"/>, R3), <c>--continue</c>,
+/// <c>--pid</c>, and <c>--output json</c> (accepted, the replies are JSON anyway, D29), or the message for exit code 64. Read only when an <c>-r</c> (<c>--running</c>) is present
 /// (<see cref="IsRequested"/>); otherwise <see cref="ProcessArguments"/> reads the command line when the app is built.
 /// The app's own <c>--name value</c> arguments are passed over.
 /// </summary>
@@ -14,9 +14,10 @@ internal sealed class ClientArguments
     /// <summary>The only value <c>--output</c> takes (design D29).</summary>
     private const string Json = "json";
 
-    private ClientArguments(IReadOnlyList<ProcessItem> items, bool continueOnFailure, int? processId, string? misuse)
+    private ClientArguments(IReadOnlyList<ProcessItem> items, bool isPrompt, bool continueOnFailure, int? processId, string? misuse)
     {
         Items = items;
+        IsPrompt = isPrompt;
         ContinueOnFailure = continueOnFailure;
         ProcessId = processId;
         Misuse = misuse;
@@ -24,6 +25,12 @@ internal sealed class ClientArguments
 
     /// <summary>The lines and scripts to send, in the order given.</summary>
     public IReadOnlyList<ProcessItem> Items { get; }
+
+    /// <summary>
+    /// True for <c>-r</c> alone, without a line or a script: the client opens a prompt that sends each line typed
+    /// (<see cref="Attach.AttachPrompt"/>); <see cref="Items"/> is empty then.
+    /// </summary>
+    public bool IsPrompt { get; }
 
     /// <summary>True with <c>--continue</c>: every line is sent and the client exits with the first failure's code.</summary>
     public bool ContinueOnFailure { get; }
@@ -42,17 +49,19 @@ internal sealed class ClientArguments
     /// <summary>
     /// Reads the client's switches from <paramref name="args"/>, left to right; the first misuse found is the one
     /// reported, so <c>-p X() -r Y() --output xml</c> names <c>-p</c> with <c>-r</c>. Each <c>-r</c> takes a line (an
-    /// argument that does not start with <c>-</c>) or <c>--script</c> with a file that exists. Misuse: <c>-r</c> without
-    /// either (R3 adds the prompt), a missing script, <c>--script</c> without a file or not straight after an <c>-r</c>,
-    /// <c>-p</c> anywhere, <c>--output</c> not followed by exactly <c>json</c>, and <c>--pid</c> not followed by a
-    /// process id.
+    /// argument that does not start with <c>-</c>) or <c>--script</c> with a file that exists; an <c>-r</c> with neither,
+    /// when it is the only <c>-r</c>, is the prompt (<see cref="IsPrompt"/>). Misuse: a bare <c>-r</c> next to another
+    /// <c>-r</c>, <c>--continue</c> with the prompt, a missing script, <c>--script</c> without a file or not straight
+    /// after an <c>-r</c>, <c>-p</c> anywhere, <c>--output</c> not followed by exactly <c>json</c>, and <c>--pid</c> not
+    /// followed by a process id.
     /// </summary>
     /// <param name="args">The raw command-line arguments, with at least one <c>-r</c>.</param>
-    /// <returns>The lines to send, or the <see cref="Misuse"/>.</returns>
+    /// <returns>The lines to send or the prompt, or the <see cref="Misuse"/>.</returns>
     public static ClientArguments Parse(IReadOnlyList<string> args)
     {
         var running = args.FirstOrDefault(CommandeerSwitches.IsRunning) ?? CommandeerSwitches.Running[0];
         var items = new List<ProcessItem>();
+        var bare = 0;
         var continueOnFailure = false;
         int? processId = null;
 
@@ -75,7 +84,7 @@ internal sealed class ClientArguments
                     i += 2;
                 }
                 else if (next is null || next.StartsWith('-'))
-                    return Misused($"{argument} needs a line or a script: {argument} \"Command(...)\" or {argument} {CommandeerSwitches.Script} <file>.");
+                    bare++;
                 else
                 {
                     items.Add(new ProcessItem(next, null));
@@ -104,8 +113,15 @@ internal sealed class ClientArguments
             }
         }
 
-        return new ClientArguments(items, continueOnFailure, processId, misuse: null);
+        // a bare -r is the prompt only when it is the only -r: next to lines it has no defined place
+        if (bare > 0 && (bare > 1 || items.Count > 0))
+            return Misused($"{running} needs a line or a script: {running} \"Command(...)\" or {running} {CommandeerSwitches.Script} <file>; {running} alone opens a prompt.");
+        if (bare > 0 && continueOnFailure)
+            return Misused($"{CommandeerSwitches.Continue} works only with lines or a script: {running} \"Command(...)\" {CommandeerSwitches.Continue} or {running} {CommandeerSwitches.Script} <file> {CommandeerSwitches.Continue}; a failure does not end the prompt of {running} alone.");
+
+        return new ClientArguments(items, isPrompt: bare > 0, continueOnFailure, processId, misuse: null);
     }
 
-    private static ClientArguments Misused(string message) => new([], continueOnFailure: false, processId: null, message);
+    private static ClientArguments Misused(string message) =>
+        new([], isPrompt: false, continueOnFailure: false, processId: null, message);
 }

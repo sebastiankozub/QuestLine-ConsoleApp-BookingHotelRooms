@@ -5,7 +5,8 @@ namespace Commandeer.Cmd.Attach;
 
 /// <summary>
 /// The client side of one attach connection (design D31): sends a line as <c>{"line":"..."}</c> and reads the one
-/// JSON line that comes back. Used by the <c>-r</c> client (<see cref="AttachClient"/>) and the attach tests.
+/// JSON line that comes back. Used by the <c>-r</c> client (<see cref="AttachClient"/>, <see cref="AttachPrompt"/>) and
+/// the attach tests.
 /// </summary>
 internal sealed class AttachConnection : IAsyncDisposable
 {
@@ -40,8 +41,21 @@ internal sealed class AttachConnection : IAsyncDisposable
     /// <param name="line">The command line, such as <c>Help()</c>.</param>
     /// <param name="cancellationToken">Cancels the write and the read.</param>
     /// <returns>The reply, one line of the JSON standard; null when the server closed the connection instead.</returns>
-    public Task<string?> SendAsync(string line, CancellationToken cancellationToken = default) =>
-        SendRawAsync(JsonSerializer.Serialize(new { line }), cancellationToken);
+    public async Task<string?> SendAsync(string line, CancellationToken cancellationToken = default)
+    {
+        await WriteAsync(line, cancellationToken);
+        return await ReadReplyAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Sends <paramref name="line"/> as one request, without reading its reply, so a caller that already has a read
+    /// pending (<see cref="ReadReplyAsync"/>, as the prompt of <see cref="AttachPrompt"/> keeps one) gets the reply there.
+    /// </summary>
+    /// <param name="line">The command line, such as <c>Help()</c>.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>True when the request was written; false when the server had closed the connection.</returns>
+    public Task<bool> WriteAsync(string line, CancellationToken cancellationToken = default) =>
+        WriteRawAsync(JsonSerializer.Serialize(new { line }), cancellationToken);
 
     /// <summary>Sends <paramref name="request"/> as it is, as one line, and reads the reply.</summary>
     /// <param name="request">The request's text, without the newline.</param>
@@ -49,16 +63,24 @@ internal sealed class AttachConnection : IAsyncDisposable
     /// <returns>The reply; null when the server closed the connection instead.</returns>
     public async Task<string?> SendRawAsync(string request, CancellationToken cancellationToken = default)
     {
+        await WriteRawAsync(request, cancellationToken);
+
+        // when the write failed, the server closed the connection; the read says so
+        return await ReadReplyAsync(cancellationToken);
+    }
+
+    // writes one request line; false when the server had closed the connection
+    private async Task<bool> WriteRawAsync(string request, CancellationToken cancellationToken)
+    {
         try
         {
             await _writer.WriteLineAsync(request.AsMemory(), cancellationToken);
+            return true;
         }
         catch (IOException)
         {
-            // the server closed the connection; the read below says so
+            return false;
         }
-
-        return await ReadReplyAsync(cancellationToken);
     }
 
     /// <summary>Reads the next reply line.</summary>

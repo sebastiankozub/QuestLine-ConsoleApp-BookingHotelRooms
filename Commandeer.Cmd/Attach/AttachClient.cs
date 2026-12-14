@@ -6,7 +6,8 @@ namespace Commandeer.Cmd.Attach;
 /// The <c>-r</c> client (design D26, D27, D31): picks the running instance of an app, sends each line of
 /// <see cref="ClientArguments"/> over one <see cref="AttachConnection"/>, writes each reply line as it came, and returns
 /// A3's exit code (<see cref="ExitCodes.FromReply"/>). Lines stop at the first failure unless <c>--continue</c> is given;
-/// a line named <c>Exit</c> ends the run, as in a <c>-p</c> script (<see cref="ProcessRunner"/>).
+/// a line named <c>Exit</c> ends the run, as in a <c>-p</c> script (<see cref="ProcessRunner"/>). The prompt of <c>-r</c>
+/// alone (<see cref="AttachPrompt"/>) picks the instance the same way (<see cref="OpenAsync"/>).
 /// </summary>
 internal static class AttachClient
 {
@@ -26,6 +27,30 @@ internal static class AttachClient
     public static async Task<int> RunAsync(
         ClientArguments arguments, string appName, TextWriter output, TextWriter error, CancellationToken cancellationToken = default)
     {
+        var (connection, _, code) = await OpenAsync(arguments, appName, error, cancellationToken);
+        if (connection is null)
+            return code;
+
+        await using (connection)
+            return await SendAsync(connection, arguments, output, error, cancellationToken);
+    }
+
+    /// <summary>
+    /// Picks the running instance and connects to it, for the lines and for the prompt (<see cref="AttachPrompt"/>): the
+    /// one <c>--pid</c> names, else the only one that listens. When that fails the message is written to
+    /// <paramref name="error"/> and no connection is returned.
+    /// </summary>
+    /// <param name="arguments">The client's switches, without misuse.</param>
+    /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>) the instance is found by.</param>
+    /// <param name="error">Where the message goes when no instance is chosen.</param>
+    /// <param name="cancellationToken">Cancels the connection.</param>
+    /// <returns>
+    /// The open connection and the instance's process id; or no connection and the exit code: 70 when no instance
+    /// listens (or not the one <c>--pid</c> names), 64 when several listen and no <c>--pid</c> chooses one.
+    /// </returns>
+    internal static async Task<(AttachConnection? Connection, int ProcessId, int Code)> OpenAsync(
+        ClientArguments arguments, string appName, TextWriter error, CancellationToken cancellationToken)
+    {
         var instances = AttachEndpoint.Instances(appName);
         var notListening = arguments.ProcessId is { } chosen
             ? $"No {appName} with pid {chosen} accepts -r."
@@ -35,30 +60,39 @@ internal static class AttachClient
         if (arguments.ProcessId is { } given)
         {
             if (!instances.Contains(given))
-                return await FailAsync(error, notListening, ExitCodes.Unexpected);
+                return (null, 0, await FailAsync(error, notListening, ExitCodes.Unexpected));
             processId = given;
         }
         else if (instances.Count == 0)
-            return await FailAsync(error, notListening, ExitCodes.Unexpected);
+            return (null, 0, await FailAsync(error, notListening, ExitCodes.Unexpected));
         else if (instances.Count > 1)
-            return await FailAsync(error,
+            return (null, 0, await FailAsync(error,
                 $"{instances.Count} instances of {appName} are running (pids: {string.Join(", ", instances)}). Choose one with --pid.",
-                ExitCodes.Usage);
+                ExitCodes.Usage));
         else
             processId = instances[0];
 
-        AttachConnection connection;
+        var connection = await TryConnectAsync(appName, processId, cancellationToken);
+        return connection is null
+            ? (null, processId, await FailAsync(error, notListening, ExitCodes.Unexpected))
+            : (connection, processId, ExitCodes.Success);
+    }
+
+    /// <summary>Connects to an instance's attach pipe; null when it does not accept this user (<see cref="IsNotListening"/>).</summary>
+    /// <param name="appName">The app's name.</param>
+    /// <param name="processId">The instance's process id.</param>
+    /// <param name="cancellationToken">Cancels the connection.</param>
+    /// <returns>The open connection, or null.</returns>
+    internal static async Task<AttachConnection?> TryConnectAsync(string appName, int processId, CancellationToken cancellationToken)
+    {
         try
         {
-            connection = await AttachConnection.ConnectAsync(appName, processId, cancellationToken);
+            return await AttachConnection.ConnectAsync(appName, processId, cancellationToken);
         }
         catch (Exception ex) when (IsNotListening(ex))
         {
-            return await FailAsync(error, notListening, ExitCodes.Unexpected);
+            return null;
         }
-
-        await using (connection)
-            return await SendAsync(connection, arguments, output, error, cancellationToken);
     }
 
     private static async Task<int> SendAsync(
@@ -105,8 +139,10 @@ internal static class AttachClient
     internal static bool IsNotListening(Exception exception) =>
         exception is TimeoutException or IOException or SocketException or UnauthorizedAccessException;
 
-    // Exit(), in any case, with or without its parentheses
-    private static bool IsExit(string line)
+    /// <summary>Whether <paramref name="line"/> is <c>Exit()</c>, in any case, with or without its parentheses.</summary>
+    /// <param name="line">The line sent.</param>
+    /// <returns>True for an exit line, which the server answers by closing the connection (D31).</returns>
+    internal static bool IsExit(string line)
     {
         var name = line.Trim();
         var open = name.IndexOf('(');
@@ -115,7 +151,12 @@ internal static class AttachClient
         return string.Equals(name, "Exit", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static async Task<int> FailAsync(TextWriter error, string message, int code)
+    /// <summary>Writes <paramref name="message"/> to <paramref name="error"/> and returns <paramref name="code"/>.</summary>
+    /// <param name="error">The client's error writer.</param>
+    /// <param name="message">The message.</param>
+    /// <param name="code">The exit code.</param>
+    /// <returns><paramref name="code"/>.</returns>
+    internal static async Task<int> FailAsync(TextWriter error, string message, int code)
     {
         await error.WriteLineAsync(message);
         await error.FlushAsync();

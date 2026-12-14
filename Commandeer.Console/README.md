@@ -45,7 +45,7 @@ segment is in [commandeer-cqrs.md](../docs/commandeer-cqrs.md).
 | `Commandeer.Cqrs.Abstractions` | shared | request and handler contracts, `IValidator<T>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
 | `Commandeer.Cqrs` | cqrs | the dispatcher behind `ICommandDispatcher`, `IQueryDispatcher` and `IDispatcher`, and handler registration; nothing about consoles, usable on its own |
 | `Commandeer.Console` | app, params | `CommandeerApp`, `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IOutputSink`, `IOutputFormatter`, `TextSink`; parser and argument binder (the binder moves into the App package, plan N2); never writes to the console |
-| `Commandeer.Cmd` | app | running from another window, on top of Console: `app.RunOrProcessAsync()` with the `-p` runner, scripts and exit codes (plan A3); the attach pipe, `app.EnableAttach()` and `app.MapAttach<T>()` (R1); the `-r` client, `CommandeerAttach.TryRunClientAsync(args)` (R2; its prompt comes with R3). An app that never runs from another window takes no pipe or runner code |
+| `Commandeer.Cmd` | app | running from another window, on top of Console: `app.RunOrProcessAsync()` with the `-p` runner, scripts and exit codes (plan A3); the attach pipe, `app.EnableAttach()` and `app.MapAttach<T>()` (R1); the `-r` client, `CommandeerAttach.TryRunClientAsync(args)` (R2), and its prompt with `-r` alone (R3). An app that never runs from another window takes no pipe or runner code |
 
 Key design ideas:
 
@@ -270,11 +270,17 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 | Pipeline behaviours, logging | ❌ not started |
 | Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; built-in JSON (`JsonFormatter`, `AddJsonOutput`), the default when no output is attached |
 | Embedding | ✅ `app.BuildSessionAsync()` and `app.AddEventOutput()` for a form or service; `services.AddCommandeer(assemblies)` and `ICommandSessionFactory` in any container, the same registration `RunAsync` uses; one line at a time, outputs on the caller's context |
-| Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches (`--pid` without `-r` included); `RunMode` in the services; ✅ `-r "line"` (repeatable), `-r --script file`, `--pid` against the running app (`CommandeerAttach.TryRunClientAsync`, R2); ❌ `-r` alone (its prompt, R3) not yet |
+| Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches (`--pid` without `-r` included); `RunMode` in the services; ✅ `-r "line"` (repeatable), `-r --script file`, `--pid` against the running app (`CommandeerAttach.TryRunClientAsync`, R2); ✅ `-r` alone, a prompt `<app>[<pid>]> ` that drives it until `Exit()` or the end of input, reconnecting quietly when the app closed an idle connection (R3) |
 | Attach pipe | ✅ `app.EnableAttach()` with `AttachOptions.AppName`, `MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()` (Cmd, R1): a named pipe with an ACL for the user on Windows, a 0600 socket on Linux, open with the prompt or an embedded session, never for `-p`; remote lines through the session on its captured context, unmapped ones refused, empty ones refused with the connection kept, a leading UTF-8 BOM skipped, a bad `AppName` stopping the app before `OnStart`, audit through `ILogger`; the `-r` client finds the instance by app name (or `--pid`) without building the app; ❌ caller checks and limits (R8) not yet |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
+
+* `app -r` without a line (Cmd, through `CommandeerAttach.TryRunClientAsync(args)`) opens a prompt
+  `<app>[<pid>]> ` in this window: each line typed runs in the running instance and its JSON reply is printed,
+  `Help()` lists what the pipe reaches, a failure does not end it, and `Exit()` or the end of input leaves with 0
+  while the app keeps running. A WinExe app reads the lines from the terminal it attached to. A bare `-r` next to
+  other `-r` lines, or with `--continue`, is misuse (64).
 
 * `CommandeerAttach.TryRunClientAsync(args)` (Cmd), first in `Main`, runs `app -r "line"` (repeated, or
   `-r --script file [--continue]`) in the app's running instance and exits with the codes of `-p`, without
@@ -395,7 +401,8 @@ of the first four ends in a sample you can run:
    `AddEventOutput`, `AddCommandeer`, H3; the weather sample library, D1; the weather WinForms sample, which
    draws a typed query result as a chart, D2).
 3. **From another window (M3):** `app -p "line"` and scripts with exit codes (done, A3), `--output json` (done,
-   A9), the attach pipe in the running app (done, R1), and `app -r "line"` to drive it from a second terminal.
+   A9), the attach pipe in the running app (done, R1), and `app -r "line"` (done, R2) and the `app -r` prompt (done, R3)
+   to drive it from a second terminal.
 4. **ASP.NET (M4):** the `Commandeer.Asp` package added to an existing DI stack, questioned with `-r` and `-p`;
    the weather web sample with a chart page.
 5. Then the pipeline behaviours (M5), startup configuration in `Commandeer.App` (M6), richer command parameters
