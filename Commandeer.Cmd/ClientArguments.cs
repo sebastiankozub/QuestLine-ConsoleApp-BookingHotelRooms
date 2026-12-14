@@ -5,9 +5,11 @@ namespace Commandeer.Cmd;
 /// <summary>
 /// Commandeer's switches read from the raw command line for the <c>-r</c> client (design D26, D27): the lines and
 /// scripts of <c>-r</c> in order, or a bare <c>-r</c> for the prompt (<see cref="IsPrompt"/>, R3), <c>--continue</c>,
-/// <c>--pid</c>, <c>--timeout</c> (<see cref="ReplyTimeout"/>, D34), and <c>--output json</c> (accepted, the replies are JSON anyway, D29), or the message for exit code 64. Read only when an <c>-r</c> (<c>--running</c>) is present
-/// (<see cref="IsRequested"/>); otherwise <see cref="ProcessArguments"/> reads the command line when the app is built.
-/// The app's own <c>--name value</c> arguments are passed over.
+/// <c>--pid</c>, <c>--timeout</c> (<see cref="ReplyTimeout"/>, D34), and <c>--output json</c> (accepted, the replies
+/// are JSON anyway, D29), or the message for exit code 64 (<see cref="Misuse"/>), the first misuse left to right. Read
+/// only when an <c>-r</c> (<c>--running</c>) is present (<see cref="IsRequested"/>); otherwise
+/// <see cref="ProcessArguments"/> reads the command line when the app is built. The app's own <c>--name value</c>
+/// arguments are passed over.
 /// </summary>
 internal sealed class ClientArguments
 {
@@ -18,8 +20,8 @@ internal sealed class ClientArguments
     internal static readonly TimeSpan DefaultReplyTimeout = TimeSpan.FromSeconds(60);
 
     /// <summary>
-    /// The longest <c>--timeout</c> in seconds that a timer can wait: <see cref="Timer"/> takes at most 0xFFFFFFFE ms, about
-    /// 49.7 days. A larger value means no limit, like <c>0</c> (design D34).
+    /// The longest <c>--timeout</c> in seconds that a timer can wait: <see cref="Timer"/> takes at most 0xFFFFFFFE ms,
+    /// about 49.7 days. A larger value means no limit, like <c>0</c> (design D34).
     /// </summary>
     private const int MaxTimeoutSeconds = (int)(0xFFFFFFFEu / 1000);
 
@@ -44,36 +46,43 @@ internal sealed class ClientArguments
     /// </summary>
     public bool IsPrompt { get; }
 
-    /// <summary>True with <c>--continue</c>: every line is sent and the client exits with the first failure's code.</summary>
+    /// <summary>
+    /// True with <c>--continue</c>: every line is sent and the client exits with the first failure's code.
+    /// </summary>
     public bool ContinueOnFailure { get; }
 
     /// <summary>The instance chosen with <c>--pid</c>; null to find the one instance of the app.</summary>
     public int? ProcessId { get; }
 
     /// <summary>
-    /// How long the client waits for each reply, set with <c>--timeout &lt;seconds&gt;</c>: <see cref="DefaultReplyTimeout"/>
-    /// without it, <see cref="Timeout.InfiniteTimeSpan"/> for <c>--timeout 0</c> and for values above what a timer can wait
-    /// (about 49.7 days, design D34). The prompt's wait for input between lines is not bounded.
+    /// How long the client waits for each reply, set with <c>--timeout &lt;seconds&gt;</c>:
+    /// <see cref="DefaultReplyTimeout"/> without it, <see cref="Timeout.InfiniteTimeSpan"/> for <c>--timeout 0</c> and for
+    /// values above what a timer can wait (about 49.7 days, design D34). The prompt's wait for input between lines is not
+    /// bounded.
     /// </summary>
     public TimeSpan ReplyTimeout { get; }
 
     /// <summary>Why the switches are misused, for stderr with exit code 64; null when they are fine.</summary>
     public string? Misuse { get; }
 
-    /// <summary>True when <paramref name="args"/> holds <c>-r</c> or <c>--running</c>: the client runs, not the app.</summary>
+    /// <summary>
+    /// True when <paramref name="args"/> holds <c>-r</c> or <c>--running</c>: the client runs, not the app.
+    /// </summary>
     /// <param name="args">The raw command-line arguments.</param>
     /// <returns>Whether the client runs.</returns>
     public static bool IsRequested(IReadOnlyList<string> args) => args.Any(CommandeerSwitches.IsRunning);
 
     /// <summary>
     /// Reads the client's switches from <paramref name="args"/>, left to right; the first misuse found is the one
-    /// reported, so <c>-p X() -r Y() --output xml</c> names <c>-p</c> with <c>-r</c>. Each <c>-r</c> takes a line (an
-    /// argument that does not start with <c>-</c>) or <c>--script</c> with a file that exists, read whole here
-    /// (<see cref="ProcessItem.TryReadScript"/>); an <c>-r</c> with neither,
-    /// when it is the only <c>-r</c>, is the prompt (<see cref="IsPrompt"/>). Misuse: a bare <c>-r</c> next to another
-    /// <c>-r</c>, <c>--continue</c> with the prompt, a missing script or one that cannot be read, <c>--script</c> without a file or not straight
-    /// after an <c>-r</c>, <c>-p</c> anywhere, <c>--output</c> not followed by exactly <c>json</c>, <c>--pid</c> not
-    /// followed by a process id, and <c>--timeout</c> not followed by a whole number of seconds, 0 or more.
+    /// reported, at the argument where it becomes certain, so <c>-p X() -r Y() --output xml</c> names <c>-p</c> with
+    /// <c>-r</c> and <c>-r -r A() --output xml</c> names the bare <c>-r</c>. Each <c>-r</c> takes a line (an argument
+    /// that does not start with <c>-</c>) or <c>--script</c> with a file that exists, read whole here
+    /// (<see cref="ProcessItem.TryReadScript"/>); an <c>-r</c> with neither, when it is the only <c>-r</c>, is the prompt
+    /// (<see cref="IsPrompt"/>). Misuse: a bare <c>-r</c> next to another <c>-r</c> (found at the second of the two),
+    /// <c>--continue</c> with the prompt (found at the later of the two), a missing script or one that cannot be read,
+    /// <c>--script</c> without a file or not straight after an <c>-r</c>, <c>-p</c> anywhere, <c>--output</c> not
+    /// followed by exactly <c>json</c>, <c>--pid</c> not followed by a process id, and <c>--timeout</c> not followed by a
+    /// whole number of seconds, 0 or more.
     /// </summary>
     /// <param name="args">The raw command-line arguments, with at least one <c>-r</c>.</param>
     /// <returns>The lines to send or the prompt, or the <see cref="Misuse"/>.</returns>
@@ -81,7 +90,7 @@ internal sealed class ClientArguments
     {
         var running = args.FirstOrDefault(CommandeerSwitches.IsRunning) ?? CommandeerSwitches.Running[0];
         var items = new List<ProcessItem>();
-        var bare = 0;
+        var bare = false;
         var continueOnFailure = false;
         int? processId = null;
         var replyTimeout = DefaultReplyTimeout;
@@ -93,6 +102,14 @@ internal sealed class ClientArguments
 
             if (CommandeerSwitches.IsRunning(argument))
             {
+                var isBare = next != CommandeerSwitches.Script && (next is null || next.StartsWith('-'));
+
+                // a bare -r is the prompt only when it is the only -r: next to lines it has no defined place
+                if (bare || (isBare && items.Count > 0))
+                    return Misused(BareMisuse(running));
+                if (isBare && continueOnFailure)
+                    return Misused(ContinueMisuse(running));
+
                 if (next == CommandeerSwitches.Script)
                 {
                     var file = i + 2 < args.Count ? args[i + 2] : null;
@@ -107,7 +124,7 @@ internal sealed class ClientArguments
                     i += 2;
                 }
                 else if (next is null || next.StartsWith('-'))
-                    bare++;
+                    bare = true;
                 else
                 {
                     items.Add(ProcessItem.ForLine(next));
@@ -119,7 +136,11 @@ internal sealed class ClientArguments
             else if (argument == CommandeerSwitches.Script)
                 return Misused($"{CommandeerSwitches.Script} must come straight after {running}: {running} {CommandeerSwitches.Script} <file>, once per script.");
             else if (argument == CommandeerSwitches.Continue)
+            {
+                if (bare)
+                    return Misused(ContinueMisuse(running));
                 continueOnFailure = true;
+            }
             else if (argument == CommandeerSwitches.Output)
             {
                 if (next != Json)
@@ -144,15 +165,28 @@ internal sealed class ClientArguments
             }
         }
 
-        // a bare -r is the prompt only when it is the only -r: next to lines it has no defined place
-        if (bare > 0 && (bare > 1 || items.Count > 0))
-            return Misused($"{running} needs a line or a script: {running} \"Command(...)\" or {running} {CommandeerSwitches.Script} <file>; {running} alone opens a prompt.");
-        if (bare > 0 && continueOnFailure)
-            return Misused($"{CommandeerSwitches.Continue} works only with lines or a script: {running} \"Command(...)\" {CommandeerSwitches.Continue} or {running} {CommandeerSwitches.Script} <file> {CommandeerSwitches.Continue}; a failure does not end the prompt of {running} alone.");
-
-        return new ClientArguments(items, isPrompt: bare > 0, continueOnFailure, processId, replyTimeout, misuse: null);
+        return new ClientArguments(items, isPrompt: bare, continueOnFailure, processId, replyTimeout, misuse: null);
     }
 
+    /// <summary>The misuse of a bare <c>-r</c> next to another <c>-r</c>, with or without a line.</summary>
+    /// <param name="running">The spelling of <c>-r</c> on the command line.</param>
+    /// <returns>The message for stderr.</returns>
+    private static string BareMisuse(string running) =>
+        $"{running} needs a line or a script: {running} \"Command(...)\" or {running} {CommandeerSwitches.Script} <file>; " +
+        $"{running} alone opens a prompt.";
+
+    /// <summary>The misuse of <c>--continue</c> with the prompt (a bare <c>-r</c>).</summary>
+    /// <param name="running">The spelling of <c>-r</c> on the command line.</param>
+    /// <returns>The message for stderr.</returns>
+    private static string ContinueMisuse(string running) =>
+        $"{CommandeerSwitches.Continue} works only with lines or a script: {running} \"Command(...)\" {CommandeerSwitches.Continue} " +
+        $"or {running} {CommandeerSwitches.Script} <file> {CommandeerSwitches.Continue}; a failure does not end the prompt of " +
+        $"{running} alone.";
+
+    /// <summary>The arguments of a misuse: no lines, and the message <see cref="CommandeerAttach"/> writes to stderr
+    /// before it exits with 64.</summary>
+    /// <param name="message">The message that names the misuse.</param>
+    /// <returns>Arguments whose misuse is <paramref name="message"/>.</returns>
     private static ClientArguments Misused(string message) =>
         new([], isPrompt: false, continueOnFailure: false, processId: null, DefaultReplyTimeout, message);
 }

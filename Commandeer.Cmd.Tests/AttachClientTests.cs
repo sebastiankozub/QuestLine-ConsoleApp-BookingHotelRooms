@@ -119,11 +119,14 @@ public class AttachClientTests
     {
         await using var session = await StartAppAsync(defaultName: true);
 
-        var code = await Client(configure: null, "--running", "Note(hi)");
+        // the default name is the test host's, which every test host on the machine shares: another one with attach on
+        // (a second test run at the same time) would make two instances, so this one is chosen by its pid (F13)
+        var code = await Client(configure: null, "--running", "Note(hi)", "--pid", Environment.ProcessId.ToString());
 
         Assert.Multiple(() =>
         {
-            Assert.That(code, Is.EqualTo(0));
+            Assert.That(code, Is.EqualTo(0), _error.ToString());
+            Assert.That(_error.ToString(), Is.Empty);
             Assert.That(Json(OutLines().Single()).GetProperty("line").GetString(), Is.EqualTo("Note(hi)"));
             Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("hi") }));
         });
@@ -470,6 +473,25 @@ public class AttachClientTests
             Assert.That(_error.ToString().Trim().Split(Environment.NewLine), Has.Length.EqualTo(1), "one message");
             Assert.That(_error.ToString(), Does.Contain(named));
             Assert.That(_out.ToString(), Is.Empty);
+            Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
+        });
+    }
+
+    [TestCase(new[] { "-r", "-r", "A()", "--output", "xml" }, "-r needs a line or a script: ")]
+    [TestCase(new[] { "-r", "A()", "-r", "--output", "xml" }, "-r needs a line or a script: ")]
+    [TestCase(new[] { "-r", "--continue", "--output", "xml" }, "--continue works only with lines or a script: ")]
+    [TestCase(new[] { "--output", "xml", "-r", "-r", "A()" }, "--output takes one value, json")]
+    public async Task Misuse_is_reported_left_to_right(string[] args, string message)
+    {
+        await using var session = await StartAppAsync();
+
+        var code = await Client(args);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().Trim().Split(Environment.NewLine), Has.Length.EqualTo(1), "one message");
+            Assert.That(_error.ToString(), Does.StartWith(message), "the first misuse, left to right");
             Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
         });
     }

@@ -115,6 +115,9 @@ internal sealed class BlockingInput : TextReader
 
     public void Give(string? line) => _lines.Add(line);
 
+    /// <summary>The lines given and not read yet.</summary>
+    public int Unread => _lines.Count;
+
     public override string? ReadLine() => _lines.Take();
 }
 

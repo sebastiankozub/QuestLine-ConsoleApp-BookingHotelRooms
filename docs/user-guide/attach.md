@@ -258,19 +258,21 @@ app -r                                            # a prompt in this window (bel
 
 An empty line (`-r ""`) is sent, and the running app refuses it as a parse error (2).
 
-The switches are read left to right and the first misuse is reported, so `-p "X()" -r "Y()" --output xml` names
-`-p` with `-r`. Only your own instances count: on Linux a socket file left by a process that is gone does not, and on
-Windows, where pipe names are seen machine-wide, neither does another user's instance on the same host (its pipe
-refuses you, so `--pid` naming it gives the 70 message). Before it sends anything, the client checks that the pipe
-belongs to the instance it chose: on Windows that the pipe's server process is that pid and the pipe is owned by
-your account, on Linux that the socket's peer is that pid and runs as you. Another user could otherwise create a
-pipe by your app's name and an ACL open to everyone, and read your lines; then nothing is sent and the client
-exits 70 with the message above.
+The switches are read left to right and the first misuse is reported, so `-p "X()" -r "Y()" --output xml` names `-p`
+with `-r`, and `-r -r "A()" --output xml` names the bare `-r`. Only your own instances count: on Linux a socket file
+left by a process that is gone does not, and on Windows, where pipe names are seen machine-wide, neither does another
+user's instance on the same host (its pipe refuses you, so `--pid` naming it gives the 70 message). Before it sends
+anything, the client checks that the pipe belongs to the instance it chose: on Windows that the pipe's server process
+is that pid and the pipe is owned by your account, on Linux that the socket's peer is that pid and runs as you.
+Another user could otherwise create a pipe by your app's name and an ACL open to everyone, and read your lines; then
+nothing is sent and the client exits 70 with the message above.
 
 An app without the client line exits 64 on `-r` with a message that names the line to add.
 
 **A WinExe app** (a form, no console) run from a terminal attaches to that terminal's console and prints the
-reply there. PowerShell does not wait for a WinExe app; pipe it to make it wait and set `$LASTEXITCODE`:
+reply there, but only for what it is missing: with its output and errors redirected (`> out.txt 2> err.txt`) it
+touches no console, and `-r "line"` and `-r --script` never read the console's input. PowerShell does not wait for
+a WinExe app; pipe it to make it wait and set `$LASTEXITCODE`:
 
 ```powershell
 .\WeatherDesktop.exe -r "Help()" | Out-Host; $LASTEXITCODE
@@ -304,11 +306,15 @@ orders[4711]> Exit()
   limit); the wait for your next line is not bounded. When a reply does not come in time the prompt writes
   `The running app did not reply within <n> s.`, closes the connection and exits 70.
 * **When the running app closes the connection** while the prompt waits for a line, the next line opens a new
-  connection to the same instance without a message. When the app is gone by then, or the connection closes after
-  a line was sent, the prompt writes `The running app closed the connection.` on stderr and exits 70.
+  connection to the same instance without a message. An exit line then ends the prompt at once with exit code 0:
+  no new connection, no message, whether the app is still there or not. When the app is gone by then, or the
+  connection closes after a line was sent, the prompt writes `The running app closed the connection.` on stderr
+  and exits 70.
 
-A WinExe app reads the prompt's lines from the terminal it attached to. Run it with `| Out-Host` so PowerShell
-waits for it: `.\WeatherDesktop.exe -r | Out-Host`.
+A WinExe app reads the prompt's lines from the terminal it attached to, so the terminal must wait for it: if it
+does not, the terminal and the prompt both read the same console and take turns at your lines. PowerShell does
+not wait for a WinExe app: run it with `| Out-Host`, as in `.\WeatherDesktop.exe -r | Out-Host`. cmd.exe does not
+wait for a GUI app either: run it with `start /wait`, as in `start /wait WeatherDesktop.exe -r`.
 
 ## Not yet
 

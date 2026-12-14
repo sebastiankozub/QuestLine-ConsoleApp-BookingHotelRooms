@@ -233,6 +233,79 @@ public class AttachPromptTests
         });
     }
 
+    [TestCase("Exit()", true)]
+    [TestCase("exit", true)]
+    [TestCase("Exit()", false)]
+    public async Task Exit_after_idle_close_with_the_app_gone_gives_0(string exit, bool closeReachedClient)
+    {
+        var listener = AttachEndpoint.Listen(_appName, Environment.ProcessId);
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var served = AttachStub.ServeThenCloseIdleAsync(listener, StubReply, closed, serveAgain: false);
+        var input = new BlockingInput();
+
+        var client = Client(input, "-r");
+        input.Give("Note(a)");
+        await closed.Task.WaitAsync(Patience);
+        await served.WaitAsync(Patience);
+        await listener.DisposeAsync();
+        if (closeReachedClient)
+            await Task.Delay(200); // the close reaches the client's pending read; without it the close may be in flight
+        input.Give(exit);
+        input.Give("Note(b)");
+        var code = await client;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0));
+            Assert.That(_error.ToString(), Is.Empty, "no closed-connection message");
+            Assert.That(Replies(), Is.EqualTo(new[] { StubReply }));
+            Assert.That(input.Unread, Is.EqualTo(1), "the input after the exit line is not read");
+        });
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Exit_after_idle_close_opens_no_connection(bool closeReachedClient)
+    {
+        await using var listener = AttachEndpoint.Listen(_appName, Environment.ProcessId);
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var served = AttachStub.ServeThenCloseIdleAsync(listener, StubReply, closed, serveAgain: false);
+        var input = new BlockingInput();
+
+        var client = Client(input, "-r");
+        input.Give("Note(a)");
+        await closed.Task.WaitAsync(Patience);
+        await served.WaitAsync(Patience);
+        if (closeReachedClient)
+            await Task.Delay(200); // the close reaches the client's pending read; without it the close may be in flight
+        input.Give("Exit()");
+        var code = await client;
+
+        // a connection the client opened is accepted at once (or breaks the accept, if it already left)
+        using var quiet = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        var connected = true;
+        try
+        {
+            await using var stream = await listener.AcceptAsync(quiet.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            connected = false;
+        }
+        catch (IOException)
+        {
+            // a client that connected and left
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0));
+            Assert.That(_error.ToString(), Is.Empty);
+            Assert.That(Replies(), Is.EqualTo(new[] { StubReply }));
+            Assert.That(connected, Is.False, "no new connection after the idle close");
+        });
+    }
+
     [Test]
     public async Task Close_during_a_line_gives_70()
     {
