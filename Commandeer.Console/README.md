@@ -310,8 +310,8 @@ of the first four ends in a sample you can run:
    default and apps inject their own formatters (done: outputs and formatters, H2a; JSON, H2b). The booking console
    has polished output (done, S4), and the projects carry the `Commandeer.*` package names (done, N1).
 2. **Inside other apps (M2):** the session hosted in another app (done: `BuildSessionAsync`,
-   `AddEventOutput`, `AddCommandeer`, H3; the weather sample library, D1); the weather WinForms sample draws a
-   typed query result as a chart.
+   `AddEventOutput`, `AddCommandeer`, H3; the weather sample library, D1; the weather WinForms sample, which
+   draws a typed query result as a chart, D2).
 3. **From another window (M3):** `app -p "line"` and scripts with exit codes, and `app -r "line"` to drive
    a running app from a second terminal.
 4. **ASP.NET (M4):** the `Commandeer.Asp` package added to an existing DI stack, questioned with `-r` and `-p`;

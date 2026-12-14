@@ -245,7 +245,7 @@ public partial class ForecastForm(string[] args) : Form
         output.Written += Show;                                         // called on the UI thread
 
         _session = await app.BuildSessionAsync(typeof(ForecastQuery).Assembly);   // no console
-        input.AutoCompleteCustomSource.AddRange(_session.Commands.Select(c => c.Name + "(").ToArray());
+        input.AutoCompleteCustomSource.AddRange(Completions.From(_session.Commands));   // Forecast( ...
     }
 
     private async void Input_KeyDown(object? sender, KeyEventArgs e)
@@ -257,10 +257,10 @@ public partial class ForecastForm(string[] args) : Form
     // every outcome: typed in the box, or sent with -r from another window (R1)
     private void Show(SessionOutcome outcome)
     {
-        log.Items.Add(outcome.Result.IsSuccess ? $"✓ {outcome.Line}" : $"✗ {outcome.Line}: {outcome.Result.Error.Message}");
+        log.Items.Add(OutcomeLog.Line(outcome));                        // ✓ line, or ✗ line: error (details)
 
-        if (outcome.Result is { IsSuccess: true, Value: WeatherForecast forecast })
-            chart.Show(ForecastChartModel.From(forecast));             // D2: an unknown city keeps the old chart
+        if (ForecastChartModel.TryFrom(outcome) is { } model)           // D2: a failure or another value
+            chart.Show(model);                                          //     keeps the old chart
     }
 }
 ```
@@ -269,18 +269,27 @@ public partial class ForecastForm(string[] args) : Form
 
 ```csharp
 public record ForecastChartModel(
+    string City,                              // the chart's title
     IReadOnlyList<DateTime> Times,
     IReadOnlyList<double> TemperatureC,       // line, left axis
     IReadOnlyList<double> RainMm,             // bars, right axis
     IReadOnlyList<int> CloudCoverPercent)     // shaded area, 0–100 %
 {
     public static ForecastChartModel From(WeatherForecast f) => new(
-        f.Hours.Select(h => h.Time).ToList(), f.Hours.Select(h => h.TemperatureC).ToList(),
+        f.City, f.Hours.Select(h => h.Time).ToList(), f.Hours.Select(h => h.TemperatureC).ToList(),
         f.Hours.Select(h => h.RainMm).ToList(), f.Hours.Select(h => h.CloudCoverPercent).ToList());
+
+    // what the chart shows for an outcome: a forecast's model, or null to keep the chart as it is
+    public static ForecastChartModel? TryFrom(SessionOutcome outcome) =>
+        outcome.Result is { IsSuccess: true, Value: WeatherForecast forecast } ? From(forecast) : null;
 }
 ```
 
-`chart.Show(model)` draws the three series with the library D2 chooses (ScottPlot.WinForms or GDI+).
+`chart.Show(model)` draws the three series with ScottPlot.WinForms 5 (chosen in D2): temperature as a line on
+the left axis, rain as bars on the right axis and cloud cover as a shaded area on a second right axis
+(0–100 %). `OutcomeLog.Line` and `Completions.From` are plain functions too, so the log text and the
+auto-complete list are tested without a window (`WeatherDesktopTest`). The form disposes the session in
+`OnFormClosing` (cancel, await `DisposeAsync`, close again) and closes itself after `Exit()`.
 
 ### 3.3 Driven from a terminal
 

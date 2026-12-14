@@ -23,19 +23,12 @@ timeout throws one too (`HttpClient`), so that turned faults into "cancelled". B
 the callee already catches and how it builds the message. Filter cancellation on the caller's token:
 `when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))`.
 
-## Renames: sed rewrites line endings, and Visual Studio brings old folders back
-
-`sed -i` in Git Bash writes LF, so with `core.autocrlf=true` every file it touched shows as modified even
-where nothing changed; staging clears the noise, `git checkout` does not. Rename with a script that keeps
-the bytes it does not change (Python with `newline=''`). An open Visual Studio recreates `bin`/`obj` of the
-old project folders after a `git mv`: check they hold only build output, then delete them.
-
 ## Python edits on Windows: always pass `encoding='utf-8'`
 
 Python here reads and writes cp1252 by default. A doc with `│` or `▼` then fails on write, and `open(p, 'w')`
 has already emptied the file (H2a lost `docs/user-guide/README.md` that way; `git checkout` restored it).
-Pass `encoding='utf-8'` (or set `PYTHONUTF8=1`), and write bytes only after every replacement succeeded.
-Also compute slice indices after any replacement that changes the text's length.
+Pass `encoding='utf-8'` (or set `PYTHONUTF8=1`) and write only after every replacement succeeded. Keep the
+file's line endings (`sed -i` in Git Bash writes LF too): convert the replacement text to `\r\n` when the file has them.
 
 ## `dotnet sln add` into a solution folder fails for the second project
 
@@ -49,3 +42,9 @@ second with `--in-root` and move it under the folder by adding its line to `Nest
 In F8 the edit tool wrote the text `\uFFFD` as the character itself, in a raw C# string (the test failed
 on length) and in an XML doc. Test output on the console then looked right, which hid it. When an escape
 must stay text, write it with a script and check with `git grep -n $'\xef\xbf\xbd'`.
+
+## Screenshots wash out pale chart colours
+
+In D2 the computer-use screenshot of the WinForms chart showed no grey cloud area and SteelBlue as cyan, and
+a correct chart looked broken. Before changing plot code, capture the window with .NET
+(`Graphics.CopyFromScreen` after `SetProcessDPIAware`) and look at that.

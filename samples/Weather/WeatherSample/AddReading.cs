@@ -35,8 +35,8 @@ internal sealed class AddReadingHandler(IWeatherStore store) : ICommandHandler<A
 }
 
 /// <summary>
-/// Rejects readings that cannot happen, rain below 0 mm or cloud cover outside 0–100 %, before
-/// <see cref="AddReadingHandler"/> runs.
+/// Rejects readings that cannot happen, before <see cref="AddReadingHandler"/> runs: a temperature or rain that is not a
+/// finite number (<c>NaN</c> and <c>Infinity</c> parse as numbers), rain below 0 mm or cloud cover outside 0–100 %.
 /// </summary>
 internal sealed class AddReadingValidator : IValidator<AddReadingCommand>
 {
@@ -45,7 +45,12 @@ internal sealed class AddReadingValidator : IValidator<AddReadingCommand>
     {
         var details = new List<ErrorDetail>();
 
-        if (command.RainMm < 0)
+        if (!double.IsFinite(command.TemperatureC))
+            details.Add(new ErrorDetail("temperatureC", "must be a finite number."));
+
+        if (!double.IsFinite(command.RainMm))
+            details.Add(new ErrorDetail("rainMm", "must be a finite number."));
+        else if (command.RainMm < 0)
             details.Add(new ErrorDetail("rainMm", "must not be negative."));
 
         if (command.CloudCoverPercent is < 0 or > 100)
