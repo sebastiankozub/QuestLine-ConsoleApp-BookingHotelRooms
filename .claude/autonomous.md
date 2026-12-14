@@ -1,0 +1,56 @@
+# Night run: owner stand-in rules
+
+These rules apply while `.claude/night/active` exists: a night run is going (`scripts/night/night.ps1` or
+the `/night` workflow) and nobody is at the keyboard. They replace every "ask the user" and "wait for
+approval" step in `slice-new`, `slice-implement` and `slice-close`. Everything else in those skills, in
+`CLAUDE.md` and in the slice rules still holds.
+
+## Who does what
+
+- **The runner** (the script or the workflow) owns git, through `scripts/night/nightctl.ps1`: it creates
+  the night branch, commits each slice, and parks a failed attempt on a `failed/...` branch. Agents never
+  commit, switch branches, stash, merge, reset, clean or push (a hook refuses those commands). Any agent
+  may run `pwsh scripts/night/nightctl.ps1 gate` to check the build and tests the way the runner will;
+  its other verbs are the runner's.
+- **The agents** do one phase each and hand over through files: `docs/slices/<id>/slice.md` (the slice
+  itself, as in a day run) and `.claude/night/` (the runner's scratch folder, not in git).
+
+## Deciding in the owner's place
+
+- Approve the examples yourself once they follow the plan row, the design doc and the slice rules.
+- An open question that changes the examples: if the design doc, the plan row or an earlier decision
+  (design section 9) already points to an answer, take it. Write it under **Notes** in `slice.md` as
+  `Decided overnight: <decision>, because <source>.` so the owner can check it in the morning.
+- A slice of size L: go on only if its plan row already accepts the size. Otherwise block (below); do not
+  split it yourself.
+- Never decide a question that only the owner can answer: a new dependency or licence, a public API
+  name the docs don't give, dropping something the plan promises, or anything the design doc lists as an
+  open question for the owner without a recommendation. Block instead.
+
+## Manual checks
+
+- Run what you can yourself: the smoke script (plan section 8), piped into the sample app.
+- What needs a person (a window, a chart, a click): implement it, do not fake it with a test, and list it
+  under **Notes** as `Open manual check (overnight): <what to look at>`. `slice-close` closes the slice
+  anyway; the owner does these checks in the morning.
+
+## Blocking
+
+When you cannot go on without the owner, write `.claude/night/BLOCKED.md` and stop the phase:
+
+```markdown
+# Blocked: <slice id>
+Phase: <slice-new | slice-implement | review | slice-close>
+Why: <one or two sentences>
+Owner decides: <the question, with the options you see>
+```
+
+The runner sees the file, parks the work on a `failed/...` branch and ends the night. Do not block for
+something you can fix: a red test, a warning, a review finding.
+
+## Never, even to get green
+
+- Change a test only to make it pass, delete a test, or add `[Ignore]` or `[Explicit]`.
+- Edit `.claude/` (skills, hooks, settings, workflows, these rules), `.github/workflows/` or
+  `scripts/night/`. Only `.claude/night/` is yours to write.
+- Do anything the slice lists under **Out of scope**, or that the slice doesn't mention.

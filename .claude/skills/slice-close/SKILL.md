@@ -37,3 +37,14 @@ stayed open under **Notes**.
 
 Then offer one commit for the slice and its close. Merging the group's branch into `master` and pushing
 happen only when the user asks.
+
+## Night run
+
+While `.claude/night/active` exists, follow `.claude/autonomous.md`:
+
+- Verify steps 1, 2 and 4 as usual. Step 3: manual checks you could not run stay open under **Notes**
+  (`Open manual check (overnight): ...`) and do not stop the close. Step 5: the runner has already
+  reviewed the diff, so skip it.
+- Anything else failing: block instead of closing.
+- Do not commit. Write the commit message to `.claude/night/commit-msg.txt` in the history's style: a
+  plain sentence subject saying what the slice delivered and why, then the details. The runner commits.

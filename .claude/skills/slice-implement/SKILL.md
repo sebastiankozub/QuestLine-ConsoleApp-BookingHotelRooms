@@ -60,3 +60,13 @@ Stay inside the slice: nothing from **Out of scope**, nothing the slice doesn't 
 
 End with: examples done and open, the real test result (counts per project), the smoke script result,
 and what to check by hand.
+
+## Night run
+
+While `.claude/night/active` exists, follow `.claude/autonomous.md`:
+
+- Examples approved by the night run's `slice-new` (or in an earlier session) count as approved.
+- If `.claude/night/review.md` exists, fix every finding in it first, then go on with the open examples.
+- An example that is wrong: block; never bend the test or the example to get green.
+- Manual checks you cannot run: list them under **Notes** as open, then finish.
+- Do not commit: the runner commits once the slice passes its gate and review.
