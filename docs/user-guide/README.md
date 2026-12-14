@@ -20,7 +20,7 @@ the app's handlers from scripts and CI (`-p`) and reaching a running app from an
 | [Getting started](getting-started.md) | build a first console app in five minutes |
 | [Requests, handlers and validators](requests-and-handlers.md) | add commands and queries, name them, bind their arguments |
 | [Results and errors](results-and-errors.md) | return failures, compose results, know which error codes reach the user |
-| [The shell and the prompt](shell-and-prompt.md) | decide what the user sees and what they can type |
+| [Output and the prompt](output-and-prompt.md) | decide what the user sees and what they can type |
 | [Using the CQRS core without a console](dispatcher-only.md) | send commands and queries from your own code, such as a service, a web endpoint or a test |
 | [Testing](testing.md) | test handlers, validators and the whole app |
 
@@ -32,7 +32,7 @@ There are no NuGet packages yet: reference the projects.
 |---|---|---|
 | `Commandeer.Cqrs.Abstractions` | `Commandeer.Cqrs.Abstractions` | `IQuery<T>`, `ICommand`, `ICommand<T>`, handler interfaces, `IValidator<T>`, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Result<T>`, `Error`, `Unit`, `DateRange` |
 | `Commandeer.Cqrs` | `Commandeer.Cqrs` | `services.AddCommandeerCqrs(assemblies)`: registers the dispatchers, handlers and validators |
-| `Commandeer.Console` | `Commandeer.Console`, `Commandeer.Console.Commands` | `CommandeerApp`, `IConsoleShell`, `CommandInfo`, `ConsoleCommands`, `ICommandSession`, `[ConsoleCommand]` |
+| `Commandeer.Console` | `Commandeer.Console`, `Commandeer.Console.Commands` | `CommandeerApp`, `IOutputSink`, `IOutputFormatter`, `TextSink`, `SessionOutcome`, `CommandInfo`, `ConsoleCommands`, `ICommandSession`, `[ConsoleCommand]` |
 
 A library that only declares requests and handlers needs `Commandeer.Cqrs.Abstractions` alone.
 
@@ -48,16 +48,19 @@ A library that only declares requests and handlers needs `Commandeer.Cqrs.Abstra
  IDispatcher            new DI scope → every IValidator<SearchQuery> → the one handler
         │               → Result<SearchResponse>
         ▼
- your IConsoleShell     ShowResult / ShowError / ShowHelp / ShowExit
+ SessionOutcome         line, kind, request, Result<object> with the handler's C# value
+        │
+        ▼
+ your outputs           each attached IOutputSink, in order; AddTextOutput writes your formatter's text
 ```
 
-Commandeer never writes to the console itself. Everything the user sees comes from your shell.
+Commandeer writes to the console itself only when you attached no output: then each outcome is one JSON
+line. Otherwise everything the user sees comes from the outputs you attached, and the prompt you set.
 
 ## Version
 
 This guide covers the framework as of December 2026 (.NET 8). Planned changes are described in the
 [implementation plan](../commandeer-implementation-plan.md), not here:
-- output formatters (JSON by default) replacing `IConsoleShell`
 - driving a running app with `-r` and `-p`
 - ASP.NET hosting
 

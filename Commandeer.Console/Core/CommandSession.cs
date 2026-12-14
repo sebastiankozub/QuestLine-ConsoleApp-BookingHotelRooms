@@ -5,13 +5,17 @@ namespace Commandeer.Console.Core;
 /// <summary>
 /// The <see cref="ICommandSession"/> used by <see cref="CommandeerApp"/>: parses lines with
 /// <see cref="ConsoleCommands"/>, answers <see cref="HelpCommand"/> and <see cref="ExitCommand"/>, and sends the
-/// rest through <see cref="IDispatcher"/>.
+/// rest through <see cref="IDispatcher"/>. Every outcome but a blank line goes to each <see cref="IOutputSink"/>, in order.
 /// </summary>
 /// <param name="commands">Parses lines into requests; must include the built-in commands.</param>
 /// <param name="dispatcher">Sends every request other than Help and Exit.</param>
-internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispatcher) : ICommandSession
+/// <param name="sinks">Where outcomes go, in this order; none when null.</param>
+internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispatcher, IReadOnlyList<IOutputSink>? sinks = null)
+    : ICommandSession
 {
     private static readonly Result<object> Done = Result.Success<object>(Unit.Value);
+
+    private readonly IReadOnlyList<IOutputSink> _sinks = sinks ?? [];
 
     /// <inheritdoc />
     public IReadOnlyList<CommandInfo> Commands { get; } =
@@ -31,6 +35,23 @@ internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispa
         if (string.IsNullOrWhiteSpace(line))
             return new SessionOutcome(line, OutcomeKind.Blank, null, Done);
 
+        var outcome = await RunAsync(line, cancellationToken);
+        await DeliverAsync(outcome, cancellationToken);
+        return outcome;
+    }
+
+    /// <inheritdoc />
+    public async Task CloseAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsClosed)
+            return;
+
+        IsClosed = true;
+        await DeliverAsync(new SessionOutcome(string.Empty, OutcomeKind.Exit, null, Done), cancellationToken);
+    }
+
+    private async Task<SessionOutcome> RunAsync(string line, CancellationToken cancellationToken)
+    {
         var parsed = commands.Parse(line);
 
         if (parsed.IsFailure)
@@ -41,7 +62,7 @@ internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispa
         switch (request)
         {
             case HelpCommand:
-                return new SessionOutcome(line, OutcomeKind.Help, request, Done);
+                return new SessionOutcome(line, OutcomeKind.Help, request, Result.Success<object>(Commands));
 
             case ExitCommand:
                 IsClosed = true;
@@ -61,5 +82,32 @@ internal sealed class CommandSession(ConsoleCommands commands, IDispatcher dispa
         }
 
         return new SessionOutcome(line, OutcomeKind.Result, request, result);
+    }
+
+    // No ConfigureAwait(false): sinks run on the caller's context (design 6.1, H3).
+    // The line has already run, so its outcome reaches every sink and the caller even when the caller cancels now:
+    // a sink may stop its own write on the token, but what it throws, cancellation included, stays with it.
+    // A sink that throws gets the outcome again as Unexpected, with the same message rule as the dispatcher; a
+    // second throw has nowhere left to go and is dropped. The other sinks and the caller get the original.
+    private async Task DeliverAsync(SessionOutcome outcome, CancellationToken cancellationToken)
+    {
+        foreach (var sink in _sinks)
+        {
+            try
+            {
+                await sink.WriteAsync(outcome, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    await sink.WriteAsync(outcome with { Result = Result.Failure<object>(Error.Unexpected(ex.Message)) }, cancellationToken);
+                }
+                catch (Exception)
+                {
+                    // nothing else can report it
+                }
+            }
+        }
     }
 }

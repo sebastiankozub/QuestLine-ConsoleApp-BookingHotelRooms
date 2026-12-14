@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Console;
 using Commandeer.Cqrs.Abstractions;
-using Commandeer.Console.Core;
 
 namespace Commandeer.Console.Tests;
 
@@ -34,84 +33,87 @@ public class CommandeerAppTests
 
     public record struct OrphanStructCommand : ICommand;
 
+    // a value JSON cannot write: it points to itself
+    public sealed class Loop
+    {
+        public Loop Next => this;
+    }
+
+    public record LoopQuery : IQuery<Loop>;
+
+    private sealed class LoopQueryHandler : IQueryHandler<LoopQuery, Loop>
+    {
+        public Task<Result<Loop>> HandleAsync(LoopQuery request, CancellationToken cancellationToken) =>
+            Task.FromResult(Result.Success(new Loop()));
+    }
+
     private static readonly Type[] Orphans =
         [typeof(OrphanCommand), typeof(OrphanReplyCommand), typeof(OrphanLookupQuery), typeof(OrphanListQuery), typeof(OrphanStructCommand)];
 
-    private sealed class RecordingShell : IConsoleShell
+    // what the app's outputs get: each outcome, and a short description of the ones a shell used to "show"
+    private sealed class RecordingSink : IOutputSink
     {
+        public List<SessionOutcome> Outcomes { get; } = [];
         public List<string> Calls { get; } = [];
         public List<object> Requests { get; } = [];
         public List<Result<object>> Results { get; } = [];
-        public List<string> ErrorMessages { get; } = [];
-        public bool ThrowOnShowResult { get; set; }
-        public bool ThrowOnShowExit { get; set; }
-        public int Prompts { get; private set; }
 
-        public void ShowPrompt() => Prompts++;
-
-        public void ShowResult(string line, object request, Result<object> result)
+        public ValueTask WriteAsync(SessionOutcome outcome, CancellationToken cancellationToken)
         {
-            if (ThrowOnShowResult)
-                throw new InvalidOperationException("wrapper", new FormatException("broken shell"));
+            Outcomes.Add(outcome);
 
-            Requests.Add(request);
-            Results.Add(result);
-        }
+            switch (outcome.Kind)
+            {
+                case OutcomeKind.Result:
+                    Requests.Add(outcome.Request!);
+                    Results.Add(outcome.Result);
+                    break;
+                case OutcomeKind.ParseError:
+                    Calls.Add($"error {outcome.Result.Error.Code}");
+                    break;
+                case OutcomeKind.Help:
+                    Calls.Add("help " + string.Join(",", ((IReadOnlyList<CommandInfo>)outcome.Result.Value).Select(c => c.Name)));
+                    break;
+                case OutcomeKind.Exit:
+                    Calls.Add($"exit [{outcome.Line}]");
+                    break;
+            }
 
-        public void ShowError(string line, Error error)
-        {
-            Calls.Add($"error {error.Code}");
-            ErrorMessages.Add(error.Message);
-        }
-
-        public void ShowHelp(string line, IReadOnlyList<CommandInfo> commands) =>
-            Calls.Add("help " + string.Join(",", commands.Select(c => c.Name)));
-
-        public void ShowExit(string line)
-        {
-            if (ThrowOnShowExit)
-                throw new IOException("output closed");
-
-            Calls.Add($"exit [{line}]");
+            return ValueTask.CompletedTask;
         }
     }
 
-    // a session that answers each line from a script, for host behaviour the real session never shows
-    private sealed class ScriptedSession(Func<string, SessionOutcome> answer) : ICommandSession
+    // text for each outcome: its line and kind
+    private sealed class LineFormatter : IOutputFormatter
     {
-        public IReadOnlyList<CommandInfo> Commands { get; } = [];
-        public bool IsClosed { get; private set; }
-
-        public Task<SessionOutcome> ExecuteAsync(string line, CancellationToken cancellationToken = default)
-        {
-            var outcome = answer(line);
-            IsClosed = outcome.Kind == OutcomeKind.Exit;
-            return Task.FromResult(outcome);
-        }
+        public string Format(SessionOutcome outcome) => $"{outcome.Kind} [{outcome.Line}]";
     }
 
-    private static SessionOutcome Exited(string line) =>
-        new(line, OutcomeKind.Exit, null, Result.Success<object>(Unit.Value));
+    private RecordingSink _sink = null!;
+    private StringWriter _console = null!;
 
-    private Task Host(ScriptedSession session, params string[] lines) =>
-        new ConsoleHost(new StringReader(string.Join(Environment.NewLine, lines)), session, _shell).RunAsync();
+    private async Task<RecordingSink> Run(string[] lines, Action<CommandeerApp>? configure = null, params Type[] withoutHandler)
+    {
+        var app = CreateApp(lines, withoutHandler);
+        app.AddOutput(_sink);
+        configure?.Invoke(app);
 
-    private RecordingShell _shell = null!;
+        await app.RunAsync(typeof(CommandeerAppTests).Assembly);
 
-    private async Task<RecordingShell> Run(string[] lines, Action<CommandeerApp>? configure = null, params Type[] withoutHandler)
+        return _sink;
+    }
+
+    // an app on the test console with every orphan's handler, and no output attached yet
+    private CommandeerApp CreateApp(string[] lines, params Type[] withoutHandler)
     {
         var app = CommandeerApp.CreateBuilder([]);
         app.Input = new StringReader(string.Join(Environment.NewLine, lines));
-        app.Services.AddSingleton(_shell);
+        app.Console.Output = _console;
 
         foreach (var orphan in Orphans.Except(withoutHandler))
             RegisterHandlerFactory(app.Services, orphan);
 
-        configure?.Invoke(app);
-
-        await app.RunAsync<RecordingShell>(typeof(CommandeerAppTests).Assembly);
-
-        return _shell;
+        return app;
     }
 
     // the app registers the handler itself, as a factory: there is no handler class to scan
@@ -127,7 +129,14 @@ public class CommandeerAppTests
     }
 
     [SetUp]
-    public void SetUp() => _shell = new RecordingShell();
+    public void SetUp()
+    {
+        _sink = new RecordingSink();
+        _console = new StringWriter();
+    }
+
+    [TearDown]
+    public void TearDown() => _console.Dispose();
 
     [Test]
     public void RequestWithoutHandler_StopsRunAsync()
@@ -154,8 +163,8 @@ public class CommandeerAppTests
         Assert.Multiple(() =>
         {
             Assert.That(startupRan, Is.False);
-            Assert.That(_shell.Calls, Is.Empty);
-            Assert.That(_shell.Requests, Is.Empty);
+            Assert.That(_sink.Outcomes, Is.Empty);
+            Assert.That(_sink.Requests, Is.Empty);
         });
     }
 
@@ -187,134 +196,178 @@ public class CommandeerAppTests
     public async Task HandlerRegisteredByTheApp_Counts()
     {
         // Run registers the orphans' handlers as factories, the way an app can do it itself
-        var shell = await Run(["Exit()"]);
+        var sink = await Run(["Exit()"]);
 
-        Assert.That(shell.Calls, Is.EqualTo(new[] { "exit [Exit()]" }));
+        Assert.That(sink.Calls, Is.EqualTo(new[] { "exit [Exit()]" }));
     }
 
     [Test]
-    public async Task TypedRequests_AreShownByTheShell_UntilExit()
+    public async Task TypedRequests_ReachTheOutputs_UntilExit()
     {
-        var shell = await Run(["Note(x)", "Exit()", "Note(x)"]);
+        var sink = await Run(["Note(x)", "Exit()", "Note(x)"]);
 
         Assert.Multiple(() =>
         {
-            Assert.That(shell.Requests, Is.EqualTo(new object[] { new NoteCommand("x") }));
-            Assert.That(shell.Results.Select(r => r.Value), Is.EqualTo(new object[] { Unit.Value }));
-            Assert.That(shell.Calls, Is.EqualTo(new[] { "exit [Exit()]" }));
+            Assert.That(sink.Requests, Is.EqualTo(new object[] { new NoteCommand("x") }));
+            Assert.That(sink.Results.Select(r => r.Value), Is.EqualTo(new object[] { Unit.Value }));
+            Assert.That(sink.Calls, Is.EqualTo(new[] { "exit [Exit()]" }));
         });
     }
 
     [Test]
     public async Task EndOfInput_Leaves()
     {
-        var shell = await Run([]);
+        var sink = await Run([]);
 
-        Assert.That(shell.Calls, Is.EqualTo(new[] { "exit []" }));
+        Assert.That(sink.Calls, Is.EqualTo(new[] { "exit []" }));
     }
 
     [Test]
     public async Task BlankLines_ShowThePromptAgain()
     {
-        var shell = await Run(["", "   ", "Note(x)"]);
+        var sink = await Run(["", "   ", "Note(x)"], app => app.Console.Prompt = "> ");
 
         Assert.Multiple(() =>
         {
-            Assert.That(shell.Requests, Is.EqualTo(new object[] { new NoteCommand("x") }));
-            Assert.That(shell.Prompts, Is.EqualTo(4));
-            Assert.That(shell.Calls, Is.EqualTo(new[] { "exit []" }));
+            Assert.That(sink.Requests, Is.EqualTo(new object[] { new NoteCommand("x") }));
+            Assert.That(_console.ToString(), Is.EqualTo("> > > > "));
+            Assert.That(sink.Calls, Is.EqualTo(new[] { "exit []" }));
         });
     }
 
     [Test]
     public async Task LineThatIsNoCommand_IsShownAsError()
     {
-        var shell = await Run(["Nope()"]);
+        var sink = await Run(["Nope()"]);
 
-        Assert.That(shell.Calls, Does.Contain($"error {ConsoleCommands.UnknownCommandCode}"));
+        Assert.That(sink.Calls, Does.Contain($"error {ConsoleCommands.UnknownCommandCode}"));
     }
 
     [Test]
-    public async Task ShellThatThrows_DoesNotEndTheSession()
+    public async Task NoOutputAttached_WritesJsonToTheConsole()
     {
-        _shell.ThrowOnShowResult = true;
+        var app = CreateApp(["Note(x)"]);
 
-        var shell = await Run(["Note(x)", "Exit()"]);
+        await app.RunAsync(typeof(CommandeerAppTests).Assembly);
+
+        Assert.That(_console.ToString().Split(Environment.NewLine), Is.EqualTo(new[]
+        {
+            """{"line":"Note(x)","kind":"result","request":{"text":"x"},"value":null}""",
+            """{"line":"","kind":"exit","request":null,"value":null}""",
+            "",
+        }));
+    }
+
+    [Test]
+    public async Task JsonOutput_NextToTextOutput()
+    {
+        var json = new StringWriter();
+        var text = new StringWriter();
+        var app = CreateApp(["Note(x)", "Nope()"]);
+        app.AddJsonOutput(json).AddTextOutput(text, new LineFormatter());
+        app.Console.Prompt = "> ";
+
+        await app.RunAsync(typeof(CommandeerAppTests).Assembly);
 
         Assert.Multiple(() =>
         {
-            Assert.That(shell.Calls, Is.EqualTo(new[] { $"error {Error.UnexpectedCode}", "exit [Exit()]" }));
-            Assert.That(shell.ErrorMessages, Is.EqualTo(new[] { "wrapper" }));    // the outer message, as the dispatcher reports
+            var lines = json.ToString().Split(Environment.NewLine);
+            Assert.That(lines, Has.Length.EqualTo(4));
+            Assert.That(lines[0], Does.StartWith("""{"line":"Note(x)","kind":"result","""));
+            Assert.That(lines[1], Does.StartWith("""{"line":"Nope()","kind":"parseError","""));
+            Assert.That(lines[2], Does.StartWith("""{"line":"","kind":"exit","""));
+            Assert.That(text.ToString(), Is.EqualTo(string.Join(Environment.NewLine,
+                "Result [Note(x)]", "ParseError [Nope()]", "Exit []", "")));
+            Assert.That(_console.ToString(), Is.EqualTo("> > > "));
         });
     }
 
     [Test]
-    public async Task SessionThatThrows_DoesNotEndTheHost()
+    public void AddJsonOutput_NullWriter_Throws()
     {
-        await Host(new ScriptedSession(line => line == "Exit()"
-            ? Exited(line)
-            : throw new OperationCanceledException("Stopped by the user.", new TimeoutException("inner"))), "Slow()", "Exit()");
+        var app = CommandeerApp.CreateBuilder([]);
 
+        Assert.Throws<ArgumentNullException>(() => app.AddJsonOutput(null!));
+    }
+
+    [Test]
+    public async Task UnserializableValue_GivesUnexpectedJson()
+    {
+        var json = new StringWriter();
+
+        var sink = await Run(["Loop()", "Note(x)"], app => app.AddJsonOutput(json));
+
+        var lines = json.ToString().Split(Environment.NewLine);
         Assert.Multiple(() =>
         {
-            Assert.That(_shell.Calls, Is.EqualTo(new[] { $"error {Error.UnexpectedCode}", "exit [Exit()]" }));
-            Assert.That(_shell.ErrorMessages, Is.EqualTo(new[] { "Stopped by the user." }));
+            Assert.That(lines[0], Does.StartWith(
+                """{"line":"Loop()","kind":"result","request":{},"error":{"code":"Unexpected","message":"""));
+            Assert.That(lines[1], Does.StartWith("""{"line":"Note(x)","kind":"result","""));
+            Assert.That(sink.Results[0].Value, Is.TypeOf<Loop>());
+            Assert.That(sink.Requests, Is.EqualTo(new object[] { new LoopQuery(), new NoteCommand("x") }));
         });
     }
 
     [Test]
-    public async Task UnknownOutcomeKind_IsShownAsError()
+    public async Task Outputs_SeeEveryLine_UntilEndOfInput()
     {
-        await Host(new ScriptedSession(line => line == "Exit()"
-            ? Exited(line)
-            : new SessionOutcome(line, (OutcomeKind)99, null, Result.Success<object>(Unit.Value))), "Odd()", "Exit()");
+        var text = new StringWriter();
 
-        Assert.That(_shell.Calls, Is.EqualTo(new[] { $"error {Error.UnexpectedCode}", "exit [Exit()]" }));
-    }
-
-    [Test]
-    public async Task ShowExitThatThrows_ReportsTheError_AndStillLeaves()
-    {
-        // Exit() succeeded and closed the session; the shell's failure to say so is reported, nothing more is read
-        _shell.ThrowOnShowExit = true;
-
-        var shell = await Run(["Exit()", "Note(x)"]);
+        var sink = await Run(["Note(x)", "   "], app =>
+        {
+            app.AddTextOutput(text, new LineFormatter());
+            app.Console.Prompt = "> ";
+        });
 
         Assert.Multiple(() =>
         {
-            Assert.That(shell.Calls, Is.EqualTo(new[] { $"error {Error.UnexpectedCode}" }));
-            Assert.That(shell.ErrorMessages, Is.EqualTo(new[] { "output closed" }));
-            Assert.That(shell.Requests, Is.Empty);
+            Assert.That(sink.Outcomes.Select(o => (o.Line, o.Kind)),
+                Is.EqualTo(new[] { ("Note(x)", OutcomeKind.Result), ("", OutcomeKind.Exit) }));
+            Assert.That(text.ToString(), Is.EqualTo(
+                "Result [Note(x)]" + Environment.NewLine + "Exit []" + Environment.NewLine));
+            Assert.That(_console.ToString(), Is.EqualTo("> > > "));
+        });
+    }
+
+    [Test]
+    public async Task Exit_GivesOneExitOutcome()
+    {
+        var sink = await Run(["Exit()", "Note(x)"]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(sink.Outcomes.Select(o => (o.Line, o.Kind)), Is.EqualTo(new[] { ("Exit()", OutcomeKind.Exit) }));
+            Assert.That(sink.Requests, Is.Empty);
         });
     }
 
     [Test]
     public async Task Help_ListsBuiltInsLast_AndTheyCanBeAliased()
     {
-        var shell = await Run(["h()"], app => app.Aliases["Help"] = "h");
+        var sink = await Run(["h()"], app => app.Aliases["Help"] = "h");
 
-        Assert.That(shell.Calls[0], Does.StartWith("help ").And.Contain("Note").And.EndWith(",Help,Exit"));
+        Assert.That(sink.Calls[0], Does.StartWith("help ").And.Contain("Note").And.EndWith(",Help,Exit"));
     }
 
     [Test]
-    public async Task StructCommand_IsHandedToTheShell()
+    public async Task StructCommand_IsHandedToTheOutputs()
     {
-        var shell = await Run(["Stamp(x)"]);
+        var sink = await Run(["Stamp(x)"]);
 
-        Assert.That(shell.Requests, Is.EqualTo(new object[] { new StampCommand("x") }));
+        Assert.That(sink.Requests, Is.EqualTo(new object[] { new StampCommand("x") }));
     }
 
     [Test]
     public async Task BuiltIns_MatchIgnoringCase()
     {
-        var shell = await Run(["help()", "exit()", "Note(x)"]);
+        var sink = await Run(["help()", "exit()", "Note(x)"]);
 
         Assert.Multiple(() =>
         {
-            Assert.That(shell.Calls, Has.Count.EqualTo(2));
-            Assert.That(shell.Calls[0], Does.StartWith("help "));
-            Assert.That(shell.Calls[1], Is.EqualTo("exit [exit()]"));
-            Assert.That(shell.Requests, Is.Empty);
+            Assert.That(sink.Calls, Has.Count.EqualTo(2));
+            Assert.That(sink.Calls[0], Does.StartWith("help "));
+            Assert.That(sink.Calls[1], Is.EqualTo("exit [exit()]"));
+            Assert.That(sink.Requests, Is.Empty);
         });
     }
 
@@ -325,11 +378,11 @@ public class CommandeerAppTests
 
         await Run(["Note(x)"], app => app.OnStart(_ =>
         {
-            order.Add($"start, shell calls so far: {_shell.Requests.Count}");
+            order.Add($"start, outcomes so far: {_sink.Requests.Count}");
             return Task.CompletedTask;
         }));
 
-        Assert.That(order, Is.EqualTo(new[] { "start, shell calls so far: 0" }));
+        Assert.That(order, Is.EqualTo(new[] { "start, outcomes so far: 0" }));
     }
 
     [Test]

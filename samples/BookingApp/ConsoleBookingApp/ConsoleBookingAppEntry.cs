@@ -61,12 +61,12 @@ internal class ConsoleBookingAppEntry
         foreach (var (command, alias) in userInterface.CommandsAliases)
             app.Aliases[command] = alias;
 
-        app.Services.AddSingleton(userInterface);
-        app.Services.AddSingleton<TextWriter>(Console.Out);
+        app.Console.Prompt = BookingTextFormatter.Banner + userInterface.CommandPrompt;
+        app.AddTextOutput(Console.Out, new BookingTextFormatter());
 
         // loading finishes before the first prompt
         app.OnStart(services => services.GetRequiredService<IDataContext>().Initialization);
 
-        await app.RunAsync<BookingShell>();
+        await app.RunAsync(typeof(ConsoleBookingAppEntry).Assembly);
     }
 }

@@ -36,19 +36,22 @@ Assert.That(commands.Parse("CancelOrder(x)").Error.Code, Is.EqualTo(Error.ParseC
 
 ## The whole app
 
-Set `app.Input` to a `StringReader` with the lines to type, and write the shell so it takes a `TextWriter`
-in its constructor instead of using `Console` directly. The app then runs the real startup, the prompt loop and the shell, all in-process:
+Set `app.Input` to a `StringReader` with the lines to type and attach your formatter to a `StringWriter`.
+The app then runs the real startup, the prompt loop and your formatter, all in-process:
 
 ```csharp
 var output = new StringWriter();
 var app = CommandeerApp.CreateBuilder([]);
 app.Input = new StringReader("ListOrders(C42)" + Environment.NewLine + "Exit()");
-app.Services.AddSingleton<TextWriter>(output);
+app.AddTextOutput(output, new OrdersTextFormatter());
 app.Services.AddSingleton<IOrderStore>(new InMemoryOrderStore());
 
-await app.RunAsync<OrdersShell>();
+await app.RunAsync(typeof(OrdersTextFormatter).Assembly);
 
 Assert.That(output.ToString(), Does.Contain("#1001"));
 ```
 
-The sample's `samples/BookingApp/ConsoleBookingAppTest/BookingShellTests.cs` uses this approach.
+To check the objects rather than the text, attach your own `IOutputSink` that keeps each `SessionOutcome`
+with `app.AddOutput(sink)`. Set `app.Console.Output` to a `StringWriter` too if you want to see the prompt.
+
+The sample's `samples/BookingApp/ConsoleBookingAppTest/BookingTextFormatterTests.cs` uses this approach.

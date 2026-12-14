@@ -9,7 +9,7 @@ shows how an app uses Commandeer, and its smoke script is the framework's end-to
 | `BookingData` | the in-memory data loaded from `hotels.json` and `bookings.json` |
 | `BookingApp` | the booking services (availability, search) returning `Result` |
 | `BookingUtils` | small helpers for the sample |
-| `ConsoleBookingApp` | requests, handlers and validators, and `BookingShell`, the sample's own presentation |
+| `ConsoleBookingApp` | requests, handlers and validators, and `BookingTextFormatter`, the sample's own text for each outcome |
 | `BookingAppTest`, `ConsoleBookingAppTest` | the sample's tests |
 
 ## Run it
@@ -25,8 +25,9 @@ Then type, for example, `Help()`, `Search(H1, 30, SGL)`, `Availability(H1, 20240
 ## What it shows
 
 * Typed queries and commands with handlers that hold only logic, and rules in validators.
-* The app's own text: today `BookingShell`; after plan slice H2 a `BookingTextFormatter` injected into
-  the framework, next to the built-in JSON output.
+* The app's own text: `BookingTextFormatter`, attached with `app.AddTextOutput(Console.Out, ...)`; its
+  banner and prompt are the console host's `app.Console.Prompt`. The built-in JSON output comes with
+  plan slice H2b.
 * Planned polish (sample track 3.5.1): one consistent output layout (S4), Ctrl+C, colours, history and
   completion (S5), the smoke script as a `-p` script and driving the running app from another window
   with `-r` (S6), and a walkthrough (S7).

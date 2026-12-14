@@ -48,8 +48,8 @@ app.Services.AddSingleton<IBookingStore, FileBookingStore>();               // S
 app.Services.AddSingleton<IAvailabilityReader, AvailabilityReadModel>();    // S2: read model kept current by events
 app.OnStart(services => services.GetRequiredService<IDataContext>().Initialization);
 
-app.AddTextOutput(Console.Out, new BookingTextFormatter());                  // H2, S4: the app's own text
-app.Console.Prompt = "booking> ";                                           // H2; colours and history: A4, A6, S5
+app.AddTextOutput(Console.Out, new BookingTextFormatter());                  // H2a, S4: the app's own text
+app.Console.Prompt = "booking> ";                                           // H2a; colours and history: A4, A6, S5
 app.EnableAttach();                                                         // R1: reachable from another window
 app.MapAttachAll().Require(c => c.IsInRole("booking"));                   // R8: a local tool maps everything
 app.MapWatchAll();                                                          // R7: and its events
@@ -89,7 +89,7 @@ public class BookRoomHandler(IBookingStore store, IAvailabilityReader availabili
 ### 1.3 Its own text
 
 ```csharp
-public sealed class BookingTextFormatter : IOutputFormatter                                  // H2, S4
+public sealed class BookingTextFormatter : IOutputFormatter                                 // H2a, S4
 {
     public string Format(SessionOutcome outcome) => outcome.Result switch
     {
@@ -197,7 +197,7 @@ public static class WeatherServices
 
 ## 3. Weather desktop (WinForms)
 
-**Milestones:** M2 (D1–D3), M3 (D4). **Framework:** H3 embedding, H2 sinks, R1–R3 attach.
+**Milestones:** M2 (D1, D2), M3 (D4). **Framework:** H3 embedding, H2a sinks, R1–R3 attach.
 
 ### 3.1 The form
 
@@ -235,7 +235,7 @@ public partial class ForecastForm(string[] args) : Form
         log.Items.Add(outcome.Result.IsSuccess ? $"✓ {outcome.Line}" : $"✗ {outcome.Line}: {outcome.Result.Error.Message}");
 
         if (outcome.Result is { IsSuccess: true, Value: WeatherForecast forecast })
-            chart.Show(ForecastChartModel.From(forecast));             // D3: an unknown city keeps the old chart
+            chart.Show(ForecastChartModel.From(forecast));             // D2: an unknown city keeps the old chart
     }
 }
 ```
@@ -255,7 +255,7 @@ public record ForecastChartModel(
 }
 ```
 
-`chart.Show(model)` draws the three series with the library D3 chooses (ScottPlot.WinForms or GDI+).
+`chart.Show(model)` draws the three series with the library D2 chooses (ScottPlot.WinForms or GDI+).
 
 ### 3.3 Driven from a terminal
 
@@ -382,7 +382,7 @@ Every row is something at least one demo app above uses. When all rows are done,
 | typed startup arguments, settings files, options | `app.Arguments<T>()`, `app.AddSettingsFile`, `app.Options<T>` | N2, P2, P8 | M6 | booking |
 | command and query dispatch | `ICommandDispatcher`, `IQueryDispatcher` | C0 (done) | M1 | web |
 | error codes with details | `Error.Conflict`, details | C1 | M1 | booking, web |
-| outputs as typed objects | `IOutputFormatter`, `app.AddTextOutput`, JSON default | H2 | M1 | all |
+| outputs as typed objects | `IOutputFormatter`, `app.AddTextOutput`, JSON default | H2a, H2b | M1 | all |
 | polished app text | `BookingTextFormatter` | S4 | M1 | booking |
 | the session inside another app | `app.BuildSessionAsync`, `app.AddEventOutput`, `services.AddCommandeer` | H3 | M2 | desktop, web |
 | `-p` lines and scripts with exit codes | `-p`, `--script`, codes 0/1/2/70 | N3, A3, A9 | M3 | booking, web |

@@ -42,7 +42,7 @@ An `Error` is a `Code` that code can match on, a `Message` for the user, and opt
 | Code | Created with | Who produces it |
 |---|---|---|
 | `Parse` | `Error.Parse(msg)` | the binder: wrong number of arguments, or a value of the wrong type |
-| `Validation` | `Error.Validation(msg)` | your validators; the binder when a request's constructor throws `ArgumentException` |
+| `Validation` | `Error.Validation(msg)` | your validators (the place for a request's rules); the binder as a safety net when a request's constructor throws `ArgumentException` |
 | `NotFound` | `Error.NotFound(msg)` | your handlers |
 | `Conflict` | `Error.Conflict(msg)` | your handlers: the request clashes with the current state (room already booked) |
 | `Forbidden` | `Error.Forbidden(msg)` | your handlers: the caller may not do this |
@@ -52,7 +52,7 @@ An `Error` is a `Code` that code can match on, a `Message` for the user, and opt
 | `UnknownCommand` | constant `ConsoleCommands.UnknownCommandCode` | the parser: no such command or alias; suggests the closest name when it looks like a typo |
 
 You can define codes of your own: `new Error("Overbooked", "The hotel is overbooked.")`. Match on
-`error.Code` in the shell to display them differently.
+`error.Code` in your formatter to display them differently.
 
 ### Details
 
@@ -91,4 +91,4 @@ strings, numbers, `Unit`. A list or a class without its own `Equals` compares by
 holding freshly built lists with the same items are **not** equal; compare the items instead
 (`Assert.That(result.Value, Is.EqualTo(expected))`, which NUnit compares item by item).
 
-Next: [The shell and the prompt](shell-and-prompt.md).
+Next: [Output and the prompt](output-and-prompt.md).

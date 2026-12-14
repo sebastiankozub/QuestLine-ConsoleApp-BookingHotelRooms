@@ -1,7 +1,6 @@
 using BookingApp.Service;
 using BookingData;
 using ConsoleBookingApp;
-using ConsoleBookingApp.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Console;
 using Commandeer.Cqrs.Abstractions;
@@ -9,7 +8,7 @@ using Commandeer.Cqrs.Abstractions;
 namespace ConsoleBookingAppTest;
 
 /// <summary>The app as the user sees it: typed lines in, console text out.</summary>
-public class BookingShellTests
+public class BookingTextFormatterTests
 {
     private FakeDataContext _dataContext = null!;
 
@@ -23,14 +22,15 @@ public class BookingShellTests
         app.Aliases["Availability"] = "Availa";
 
         var output = new StringWriter();
+        app.Console.Output = output;
+        app.Console.Prompt = BookingTextFormatter.Banner + ">>";
+        app.AddTextOutput(output, new BookingTextFormatter());
         app.Services
             .AddSingleton<IDataContext>(_dataContext)
             .AddSingleton<IRoomAvailabilityService>(new FakeAvailabilityService(
-                availability ?? Result.Success(Enumerable.Empty<RoomAvaialabilityServiceResult>())))
-            .AddSingleton(new UserInterfaceOptions { CommandPrompt = ">>" })
-            .AddSingleton<TextWriter>(output);
+                availability ?? Result.Success(Enumerable.Empty<RoomAvaialabilityServiceResult>())));
 
-        await app.RunAsync<BookingShell>();
+        await app.RunAsync(typeof(BookingTextFormatter).Assembly);
 
         return output.ToString();
     }

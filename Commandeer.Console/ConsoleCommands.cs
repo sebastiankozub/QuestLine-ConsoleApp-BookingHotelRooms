@@ -6,7 +6,7 @@ namespace Commandeer.Console;
 
 /// <summary>
 /// A command as the user sees it: its name and how to call it. Listed by <see cref="ConsoleCommands.All"/> and
-/// <see cref="ICommandSession.Commands"/>, and passed to <see cref="IConsoleShell.ShowHelp"/> to render help.
+/// <see cref="ICommandSession.Commands"/>, and the value of a <c>Help()</c> outcome (<see cref="OutcomeKind.Help"/>).
 /// </summary>
 /// <param name="Name">The command's name, as typed before the brackets, e.g. <c>Search</c>.</param>
 /// <param name="Usage">
