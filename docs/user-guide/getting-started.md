@@ -1,6 +1,6 @@
 # Getting started
 
-The goal of this page is a small console app with one query, one command and a shell that prints the
+The goal of this page is a small console app with one query, one command and a text formatter that prints the
 results.
 
 ## 1. Create the project
@@ -48,39 +48,30 @@ public class CancelOrderCommandHandler(IOrderStore store) : ICommandHandler<Canc
 }
 ```
 
-## 4. Write the shell
+## 4. Write the text formatter
 
-The shell is the only place that writes output. See [The shell and the prompt](shell-and-prompt.md) for
-details.
+Commandeer gives you each result as a C# object; a formatter turns it into the text the user sees. See
+[Output and the prompt](output-and-prompt.md) for details.
 
 ```csharp
 using Commandeer.Console;
 using Commandeer.Cqrs.Abstractions;
 
-class OrdersShell : IConsoleShell
+sealed class OrdersTextFormatter : IOutputFormatter
 {
-    public void ShowPrompt() => Console.Write("> ");
-
-    public void ShowResult(string line, object request, Result<object> result)
+    public string Format(SessionOutcome outcome) => outcome.Kind switch
     {
-        if (result.IsFailure) { ShowError(line, result.Error); return; }
-
-        Console.WriteLine(result.Value switch
+        OutcomeKind.Exit => "Bye",
+        _ when outcome.Result.IsFailure => outcome.Result.Error.ToString(),     // "[NotFound] No such order."
+        OutcomeKind.Help => string.Join(Environment.NewLine,
+            ((IReadOnlyList<CommandInfo>)outcome.Result.Value).Select(c => c.Usage)),
+        _ => outcome.Result.Value switch
         {
             IReadOnlyList<string> orders => string.Join(Environment.NewLine, orders),
             Unit => "OK",
-            var other => other.ToString(),
-        });
-    }
-
-    public void ShowError(string line, Error error) => Console.WriteLine(error);   // "[NotFound] No such order."
-
-    public void ShowHelp(string line, IReadOnlyList<CommandInfo> commands)
-    {
-        foreach (var command in commands) Console.WriteLine(command.Usage);
-    }
-
-    public void ShowExit(string line) => Console.WriteLine("Bye");
+            var other => other.ToString() ?? "",
+        },
+    };
 }
 ```
 
@@ -94,13 +85,15 @@ var app = CommandeerApp.CreateBuilder(args);
 
 app.Services.AddSingleton<IOrderStore, InMemoryOrderStore>();
 app.Aliases["ListOrders"] = "lo";                              // optional: lo(C42) works too
+app.AddTextOutput(Console.Out, new OrdersTextFormatter());     // what the user sees
+app.Console.Prompt = "> ";
 
-await app.RunAsync<OrdersShell>();
+await app.RunAsync();
 ```
 
-`RunAsync<TShell>()` scans the assembly of `TShell` for requests, handlers and validators. It also checks
-that every command has exactly one handler and then runs the prompt loop. The loop ends when the user
-types `Exit()` or input ends.
+`RunAsync()` scans the app's entry assembly for requests, handlers and validators (pass assemblies to
+scan others). It also checks that an output is attached and that every command has exactly one handler,
+and then runs the prompt loop. The loop ends when the user types `Exit()` or input ends.
 
 ```
 > ListOrders(C42)
@@ -136,6 +129,7 @@ app.OnStart(async services =>                      // runs before the first prom
 
 `RunAsync` throws an `InvalidOperationException` before any `OnStart` work runs when:
 
+- no output is attached (`AddTextOutput` or `AddOutput`)
 - two commands share a name, or a name and an alias clash (names compare ignoring case)
 - an alias in `app.Aliases` names a command that doesn't exist
 - a request has more than one public constructor, or a constructor parameter can't be bound from text

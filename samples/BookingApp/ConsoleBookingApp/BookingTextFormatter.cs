@@ -1,60 +1,52 @@
 using BookingApp.Service;
-using ConsoleBookingApp.Configuration;
 using ConsoleBookingApp.Handlers;
 using Commandeer.Console;
 using Commandeer.Cqrs.Abstractions;
 
 namespace ConsoleBookingApp;
 
-/// <summary>The booking app's side of the console: it shows everything the user sees.</summary>
-internal sealed class BookingShell(TextWriter output, UserInterfaceOptions userInterface) : IConsoleShell
+/// <summary>
+/// The booking app's own text for each outcome, written to the console by a <see cref="TextSink"/>. The banner
+/// and prompt before each line are the console host's (<see cref="ConsoleHostOptions.Prompt"/>), see <see cref="Banner"/>.
+/// </summary>
+internal sealed class BookingTextFormatter : IOutputFormatter
 {
-    public void ShowPrompt()
+    /// <summary>Shown before every prompt.</summary>
+    public static readonly string Banner = Lines(
+        "CONSOLE BOOKING APP",
+        "-------------------",
+        "Type Help() for quick help or use favorite known command!",
+        "");
+
+    public string Format(SessionOutcome outcome) => outcome.Kind switch
     {
-        output.WriteLine("CONSOLE BOOKING APP");
-        output.WriteLine("-------------------");
-        output.WriteLine("Type Help() for quick help or use favorite known command!");
-        output.WriteLine();
-        output.Write(userInterface.CommandPrompt);
-    }
+        OutcomeKind.Exit => string.Join(Environment.NewLine,
+            $"Command: [{outcome.Line}] executed succesfully.", "", "Message: ", "",
+            "Exit() command received. Application is closing...", ""),
+        _ when outcome.Result.IsFailure => Failure(outcome.Line, outcome.Result.Error),
+        OutcomeKind.Help => Success(outcome.Line,
+            "Available commands:" + Environment.NewLine + Lines(((IReadOnlyList<CommandInfo>)outcome.Result.Value).Select(c => $"{c.Name}()"))),
+        OutcomeKind.Result => Success(outcome.Line, Describe(outcome.Request!, outcome.Result.Value)),
+        _ => string.Empty,
+    };
 
-    public void ShowResult(string line, object request, Result<object> result)
-    {
-        if (result.IsFailure)
-            ShowError(line, result.Error);
-        else
-            ShowSuccess(line, Describe(request, result.Value));
-    }
-
-    public void ShowHelp(string line, IReadOnlyList<CommandInfo> commands) =>
-        ShowSuccess(line, "Available commands:" + Environment.NewLine + Lines(commands.Select(c => $"{c.Name}()")));
-
-    public void ShowExit(string line)
-    {
-        output.WriteLine($"Command: [{line}] executed succesfully." + Environment.NewLine);
-        output.WriteLine("Message: " + Environment.NewLine);
-        output.WriteLine("Exit() command received. Application is closing..." + Environment.NewLine);
-    }
-
-    public void ShowError(string line, Error error)
+    private static string Failure(string line, Error error)
     {
         var message = error.Code is ConsoleCommands.UnknownCommandCode or ConsoleCommands.InvalidFormatCode
             ? $"{error.Message} Try Help() to check for existing commands."
             : error.ToString();
 
-        output.WriteLine($"Failed to execute given command  [{line}]");
-        output.WriteLine($"Error message: {message}");
+        return $"Failed to execute given command  [{line}]" + Environment.NewLine + $"Error message: {message}";
     }
 
-    private void ShowSuccess(string line, string text)
+    // the text goes out with one more newline (TextSink): a blank line after the header and after the result
+    private static string Success(string line, string text)
     {
-        output.WriteLine($"Command: [{line}] executed succesfully." + Environment.NewLine);
+        var done = $"Command: [{line}] executed succesfully." + Environment.NewLine;
 
-        if (text.Length == 0)
-            return;
-
-        output.WriteLine("Command result: " + Environment.NewLine);
-        output.WriteLine(text + Environment.NewLine);
+        return text.Length == 0
+            ? done
+            : done + Environment.NewLine + "Command result: " + Environment.NewLine + Environment.NewLine + text + Environment.NewLine;
     }
 
     private static string Describe(object request, object response) => (request, response) switch
@@ -73,6 +65,8 @@ internal sealed class BookingShell(TextWriter output, UserInterfaceOptions userI
         (_, string[] lines) => Lines(lines),
         _ => response.ToString() ?? string.Empty,
     };
+
+    private static string Lines(params string[] lines) => Lines(lines.AsEnumerable());
 
     private static string Lines(IEnumerable<string> lines) => string.Concat(lines.Select(line => line + Environment.NewLine));
 

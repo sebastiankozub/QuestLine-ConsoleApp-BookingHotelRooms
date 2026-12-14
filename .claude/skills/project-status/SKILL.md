@@ -12,7 +12,7 @@ Review the repository and answer using these rules:
 1. Commandeer is the product: text and attach access to CQRS handlers. The CQRS core only makes things
    easier; the value is in the layers above it (structured console tools, `-p` automation, `-r` into live
    apps). Today's projects: `Commandeer.Cqrs.Abstractions` (contracts), `Commandeer.Cqrs` (dispatcher) and
-   `Commandeer.Console` (binder, parser, registry, session, console host, `IConsoleShell`). The full package set
+   `Commandeer.Console` (binder, parser, registry, session, console host, outputs). The full package set
    is `Commandeer.Cqrs.Abstractions`, `Commandeer.Cqrs`, `Commandeer.App`, `Commandeer.Console`, `Commandeer.Cmd` and `Commandeer.Asp`
    (design 2.2, plan N1–N6).
 2. `samples/BookingApp` is only a sample consumer. Mention it briefly and never as the main product.

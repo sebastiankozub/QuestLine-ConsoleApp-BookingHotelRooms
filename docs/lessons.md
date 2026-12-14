@@ -29,3 +29,10 @@ the callee already catches and how it builds the message. Filter cancellation on
 where nothing changed; staging clears the noise, `git checkout` does not. Rename with a script that keeps
 the bytes it does not change (Python with `newline=''`). An open Visual Studio recreates `bin`/`obj` of the
 old project folders after a `git mv`: check they hold only build output, then delete them.
+
+## Python edits on Windows: always pass `encoding='utf-8'`
+
+Python here reads and writes cp1252 by default. A doc with `│` or `▼` then fails on write, and `open(p, 'w')`
+has already emptied the file (H2a lost `docs/user-guide/README.md` that way; `git checkout` restored it).
+Pass `encoding='utf-8'` (or set `PYTHONUTF8=1`), and write bytes only after every replacement succeeded.
+Also compute slice indices after any replacement that changes the text's length.

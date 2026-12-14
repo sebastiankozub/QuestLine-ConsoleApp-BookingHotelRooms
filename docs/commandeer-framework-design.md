@@ -243,7 +243,7 @@ that a customer exists). Every failure comes back in one `Validation` error.
 ### 3.3 The app's presentation
 
 Small apps write no presentation code: the console host writes each outcome as JSON, the built-in
-standard. The result stays a C# object until a sink takes it, so an app chooses where it goes and in
+standard (plan slice H2b; until then an app attaches at least one output, or it fails at startup). The result stays a C# object until a sink takes it, so an app chooses where it goes and in
 which format, and may attach several sinks:
 
 ```csharp
@@ -488,10 +488,12 @@ inside `RunAsync`, and `IAsyncDisposable` waits until the session owns
 the service provider. A constructor that rejects a value (F6) gives kind parse error with code
 `Validation`: the kind says where the line stopped, the code says why.
 
-`IConsoleShell` is today's single presentation class: the console host passes it each outcome
-(`ShowResult`, `ShowError`, `ShowHelp`, `ShowExit`) and it no longer sends requests. H2a deletes it: the
-booking sample's shell becomes its `BookingTextFormatter`, and the prompt it showed becomes a console-host option
-(`app.Console.Prompt`).
+The outputs exist (plan slice H2a): `IConsoleShell` is gone, the booking sample's shell is its
+`BookingTextFormatter`, and the prompt it showed is a console-host option (`app.Console.Prompt`, written to
+`app.Console.Output`). The session passes each outcome to the sinks itself; the console host only writes
+the prompt, reads lines and calls `CloseAsync()` at the end of input, and no longer catches: whatever the
+session throws is a framework fault and ends `RunAsync`. Until H2b an app with no output attached fails at
+startup, naming `AddTextOutput`; the JSON default replaces that failure.
 
 ### 6.2 Built-in commands
 
@@ -750,7 +752,7 @@ App and Console do not change.
 |---|---|
 | cqrs | contracts, `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher` (one instance), dispatcher with scope per request, `SendAsync(object)`, `IValidator<T>`, `Result` and `Error` compared by value, error codes `Parse` … `Cancelled` with per-field details, only the caller's cancellation passes through |
 | params | line parser, registry, positional binder, aliases, case-insensitive names, struct requests, "did you mean", constructor rejections as validation, `DateRange`, `RequiredArgument` |
-| app | `CommandeerApp`, `IConsoleShell`, session API with the console host on top, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session |
+| app | `CommandeerApp`, session API with the console host on top, outputs (`IOutputSink`, `TextSink` with the app's `IOutputFormatter`, several at once, a throwing one gets `Unexpected`), `app.Console.Prompt`, `Help`, `Exit`, `OnStart`, handler check at startup, blank line keeps the session |
 | cross-cutting | tests for each segment; projects named after their packages (`Commandeer.Cqrs.Abstractions`, `Commandeer.Cqrs`, `Commandeer.Console`) and a test for the package graph |
 
 What is open, and in which order, is in the plan's milestones (plan section 4).

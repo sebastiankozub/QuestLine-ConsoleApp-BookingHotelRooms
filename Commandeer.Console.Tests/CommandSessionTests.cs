@@ -96,9 +96,44 @@ public class CommandSessionTests
         }
     }
 
+    // every outcome it gets, by name; throws for the first `failures` calls
+    private sealed class RecordingSink(string name, List<(string Sink, SessionOutcome Outcome)> log, int failures = 0) : IOutputSink
+    {
+        public List<SessionOutcome> Outcomes { get; } = [];
+
+        public ValueTask WriteAsync(SessionOutcome outcome, CancellationToken cancellationToken)
+        {
+            Outcomes.Add(outcome);
+            log.Add((name, outcome));
+
+            if (failures-- > 0)
+                throw new IOException("disk full");
+
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    // the caller cancels while this sink writes: it cancels the caller's source and throws, as a cancelled write does
+    private sealed class CancellingSink(CancellationTokenSource caller) : IOutputSink
+    {
+        public List<SessionOutcome> Outcomes { get; } = [];
+
+        public ValueTask WriteAsync(SessionOutcome outcome, CancellationToken cancellationToken)
+        {
+            Outcomes.Add(outcome);
+
+            if (Outcomes.Count > 1)
+                return ValueTask.CompletedTask;
+
+            caller.Cancel();
+            throw new OperationCanceledException(caller.Token);
+        }
+    }
+
     private Recorder _recorder = null!;
     private ServiceProvider _services = null!;
     private CommandSession _session = null!;
+    private List<(string Sink, SessionOutcome Outcome)> _log = null!;
 
     [SetUp]
     public void SetUp()
@@ -116,7 +151,11 @@ public class CommandSessionTests
             .BuildServiceProvider();
 
         _session = new CommandSession(Commands(), _services.GetRequiredService<IDispatcher>());
+        _log = [];
     }
+
+    private CommandSession WithSinks(params IOutputSink[] sinks) =>
+        new(Commands(), _services.GetRequiredService<IDispatcher>(), sinks);
 
     private static ConsoleCommands Commands() => new(
         [typeof(NoteCommand), typeof(FailQuery), typeof(BoomCommand), typeof(WaitQuery), typeof(PositiveQuery), typeof(SlowQuery),
@@ -331,6 +370,145 @@ public class CommandSessionTests
     {
         // end of input is the host's business: it must not pass null on as a blank line
         Assert.ThrowsAsync<ArgumentNullException>(() => _session.ExecuteAsync(null!));
+    }
+
+    [Test]
+    public async Task Sinks_GetEveryOutcome_InTheOrderAttached()
+    {
+        var a = new RecordingSink("A", _log);
+        var b = new RecordingSink("B", _log);
+        var session = WithSinks(a, b);
+
+        var returned = new[]
+        {
+            await session.ExecuteAsync("Note(x)"),
+            await session.ExecuteAsync("Nope()"),
+            await session.ExecuteAsync("Fail()"),
+        };
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(returned.Select(o => o.Kind),
+                Is.EqualTo(new[] { OutcomeKind.Result, OutcomeKind.ParseError, OutcomeKind.Result }));
+            Assert.That(a.Outcomes, Is.EqualTo(returned));
+            Assert.That(b.Outcomes, Is.EqualTo(returned));
+            Assert.That(_log.Select(e => e.Sink), Is.EqualTo(new[] { "A", "B", "A", "B", "A", "B" }));
+        });
+    }
+
+    [TestCase("")]
+    [TestCase("   ")]
+    public async Task BlankLine_GoesToNoSink(string line)
+    {
+        var sink = new RecordingSink("A", _log);
+
+        var outcome = await WithSinks(sink).ExecuteAsync(line);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome.Kind, Is.EqualTo(OutcomeKind.Blank));
+            Assert.That(sink.Outcomes, Is.Empty);
+        });
+    }
+
+    [TestCase("Help()")]
+    [TestCase("h()")]
+    public async Task Help_ValueIsTheCommandList(string line)
+    {
+        var sink = new RecordingSink("A", _log);
+        var session = WithSinks(sink);
+
+        var outcome = await session.ExecuteAsync(line);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome.Kind, Is.EqualTo(OutcomeKind.Help));
+            Assert.That(outcome.Result.Value, Is.SameAs(session.Commands));
+            Assert.That(sink.Outcomes, Is.EqualTo(new[] { outcome }));
+        });
+    }
+
+    [Test]
+    public async Task CloseAsync_SendsOneExitOutcome()
+    {
+        var sink = new RecordingSink("A", _log);
+        var session = WithSinks(sink);
+
+        await session.CloseAsync();
+        await session.CloseAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(sink.Outcomes,
+                Is.EqualTo(new[] { new SessionOutcome("", OutcomeKind.Exit, null, Result.Success<object>(Unit.Value)) }));
+            Assert.That(session.IsClosed, Is.True);
+        });
+        Assert.ThrowsAsync<InvalidOperationException>(() => session.ExecuteAsync("Note(x)"));
+    }
+
+    [Test]
+    public async Task CloseAsync_AfterExit_SendsNothing()
+    {
+        var sink = new RecordingSink("A", _log);
+        var session = WithSinks(sink);
+
+        await session.ExecuteAsync("Exit()");
+        await session.CloseAsync();
+
+        Assert.That(sink.Outcomes.Select(o => (o.Line, o.Kind)), Is.EqualTo(new[] { ("Exit()", OutcomeKind.Exit) }));
+    }
+
+    [Test]
+    public async Task ThrowingSink_GetsUnexpected_OthersGoOn()
+    {
+        var a = new RecordingSink("A", _log, failures: 1);
+        var b = new RecordingSink("B", _log);
+        var session = WithSinks(a, b);
+
+        var first = await session.ExecuteAsync("Note(x)");
+        var second = await session.ExecuteAsync("Note(y)");
+
+        var unexpected = first with { Result = Result.Failure<object>(Error.Unexpected("disk full")) };
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.Result.Value, Is.EqualTo("noted x"));
+            Assert.That(a.Outcomes, Is.EqualTo(new[] { first, unexpected, second }));
+            Assert.That(b.Outcomes, Is.EqualTo(new[] { first, second }));
+        });
+    }
+
+    [Test]
+    public async Task SinkThatAlwaysThrows_DoesNotStopTheSession()
+    {
+        var a = new RecordingSink("A", _log, failures: int.MaxValue);
+        var b = new RecordingSink("B", _log);
+
+        var outcome = await WithSinks(a, b).ExecuteAsync("Note(x)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome.Result.Value, Is.EqualTo("noted x"));
+            Assert.That(a.Outcomes, Has.Count.EqualTo(2));
+            Assert.That(b.Outcomes, Is.EqualTo(new[] { outcome }));
+        });
+    }
+
+    [Test]
+    public async Task CancellationWhileDelivering_StillReachesEverySink()
+    {
+        // the command has run: its outcome is a fact, so every sink and the caller get it
+        using var caller = new CancellationTokenSource();
+        var a = new CancellingSink(caller);
+        var b = new RecordingSink("B", _log);
+
+        var outcome = await WithSinks(a, b).ExecuteAsync("Note(x)", caller.Token);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome.Result.Value, Is.EqualTo("noted x"));
+            Assert.That(b.Outcomes, Is.EqualTo(new[] { outcome }));
+            Assert.That(_recorder.Handled, Is.EqualTo(new object[] { new NoteCommand("x") }));
+        });
     }
 
     [Test]

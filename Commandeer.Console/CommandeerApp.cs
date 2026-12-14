@@ -1,7 +1,6 @@
 using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Commandeer.Cqrs.Abstractions;
 using Commandeer.Console.Commands;
 using Commandeer.Console.Core;
@@ -14,15 +13,16 @@ namespace Commandeer.Console;
 /// </summary>
 /// <remarks>
 /// Typical use: <c>var app = CommandeerApp.CreateBuilder(args);</c>, register services in
-/// <see cref="Services"/>, add work with <see cref="OnStart"/>, then <c>await app.RunAsync&lt;MyShell&gt;();</c>.
-/// Requests, handlers and validators are found by scanning, as by
-/// <see cref="Cqrs.CqrsServiceCollectionExtensions.AddCommandeerCqrs"/>; output goes through the app's
-/// <see cref="IConsoleShell"/>.
+/// <see cref="Services"/>, add work with <see cref="OnStart"/>, attach outputs with <see cref="AddTextOutput"/> or
+/// <see cref="AddOutput"/>, then <c>await app.RunAsync();</c>. Requests, handlers and validators are found by scanning,
+/// as by <see cref="Cqrs.CqrsServiceCollectionExtensions.AddCommandeerCqrs"/>; every outcome goes to each attached
+/// <see cref="IOutputSink"/>.
 /// </remarks>
 public sealed class CommandeerApp
 {
     private readonly IConfiguration _arguments;
     private readonly List<Func<IServiceProvider, Task>> _startup = [];
+    private readonly List<IOutputSink> _outputs = [];
 
     private CommandeerApp(string[] args) => _arguments = new ConfigurationBuilder().AddCommandLine(args).Build();
 
@@ -31,11 +31,11 @@ public sealed class CommandeerApp
     /// <see cref="RequiredArgument"/>.
     /// </summary>
     /// <param name="args">The process's command-line arguments.</param>
-    /// <returns>A builder to configure and then <see cref="RunAsync{TShell}"/>.</returns>
+    /// <returns>A builder to configure and then <see cref="RunAsync"/>.</returns>
     public static CommandeerApp CreateBuilder(string[] args) => new(args);
 
     /// <summary>
-    /// The app's own services. Handlers and validators are added by <see cref="RunAsync{TShell}"/>; a handler
+    /// The app's own services. Handlers and validators are added by <see cref="RunAsync"/>; a handler
     /// registered here by hand counts too, but a second one for the same request is an error.
     /// </summary>
     public IServiceCollection Services { get; } = new ServiceCollection();
@@ -51,6 +51,38 @@ public sealed class CommandeerApp
 
     /// <summary>Where command lines are read from; <see cref="System.Console.In"/> by default. Set it to script the app in tests.</summary>
     public TextReader Input { get; set; } = System.Console.In;
+
+    /// <summary>The console host's settings: the prompt written before each line, and where it goes.</summary>
+    public ConsoleHostOptions Console { get; } = new();
+
+    /// <summary>
+    /// Attaches an output: <paramref name="sink"/> gets every outcome but blank lines, after the outputs attached
+    /// before it. Any number can be attached.
+    /// </summary>
+    /// <param name="sink">Where outcomes go, for example a form or a test's recording sink.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="sink"/> is null.</exception>
+    public CommandeerApp AddOutput(IOutputSink sink)
+    {
+        ArgumentNullException.ThrowIfNull(sink);
+        _outputs.Add(sink);
+        return this;
+    }
+
+    /// <summary>
+    /// Attaches a text output: a <see cref="TextSink"/> that writes what <paramref name="formatter"/> makes of each
+    /// outcome to <paramref name="writer"/>, for example the app's own formatter on <see cref="System.Console.Out"/>.
+    /// </summary>
+    /// <param name="writer">Where the text goes.</param>
+    /// <param name="formatter">Turns each outcome into text.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="writer"/> or <paramref name="formatter"/> is null.</exception>
+    public CommandeerApp AddTextOutput(TextWriter writer, IOutputFormatter formatter)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(formatter);
+        return AddOutput(new TextSink(writer, formatter));
+    }
 
     /// <summary>The value of <c>--name value</c> on the command line; throws when it is missing.</summary>
     /// <param name="name">The argument's name without the leading dashes.</param>
@@ -74,21 +106,27 @@ public sealed class CommandeerApp
     }
 
     /// <summary>
-    /// Registers commands, handlers and the shell, checks that every command has a handler, runs the
-    /// <see cref="OnStart"/> actions and then reads lines from <see cref="Input"/> until the user leaves.
+    /// Registers commands and handlers, checks that an output is attached and every command has a handler, runs
+    /// the <see cref="OnStart"/> actions and then reads lines from <see cref="Input"/> until the user leaves. Each
+    /// outcome goes to the attached outputs; at the end of input they get one exit outcome with an empty line.
     /// </summary>
-    /// <typeparam name="TShell">The app's <see cref="IConsoleShell"/>; registered as a singleton unless already in <see cref="Services"/>.</typeparam>
     /// <param name="assemblies">
-    /// Where requests, handlers and validators are. Public request types become commands. Defaults to the assembly of <typeparamref name="TShell"/>.
+    /// Where requests, handlers and validators are. Public request types become commands. Defaults to the entry assembly.
     /// </param>
     /// <returns>A task that completes after <c>Exit()</c> or the end of input.</returns>
     /// <exception cref="InvalidOperationException">
-    /// A command is declared badly, has no handler, or has two handlers; nothing has run yet.
+    /// No output is attached, or a command is declared badly, has no handler, or has two handlers; nothing has run yet.
     /// </exception>
-    public async Task RunAsync<TShell>(params Assembly[] assemblies) where TShell : class, IConsoleShell
+    public async Task RunAsync(params Assembly[] assemblies)
     {
         if (assemblies.Length == 0)
-            assemblies = [typeof(TShell).Assembly];
+            assemblies = [Assembly.GetEntryAssembly()
+                ?? throw new InvalidOperationException("There is no entry assembly: pass the assemblies to scan to RunAsync.")];
+
+        // first, so that an app without outputs stops before anything else is checked or run
+        if (_outputs.Count == 0)
+            throw new InvalidOperationException(
+                "No output is attached, so nothing would be shown: attach one with app.AddTextOutput(Console.Out, formatter) or app.AddOutput(sink).");
 
         // only public request types become commands
         var types = assemblies.Distinct()
@@ -100,7 +138,6 @@ public sealed class CommandeerApp
         var commands = new ConsoleCommands(types, new Dictionary<string, string>(Aliases));
         Services.AddSingleton(commands);
         Services.AddCommandeerCqrs(assemblies);
-        Services.TryAddSingleton<TShell>();      // the app may have registered its own instance
 
         EnsureEveryCommandHasAHandler(commands);
 
@@ -109,8 +146,8 @@ public sealed class CommandeerApp
         foreach (var action in _startup)
             await action(provider);
 
-        var session = new CommandSession(commands, provider.GetRequiredService<IDispatcher>());
-        var host = new ConsoleHost(Input, session, provider.GetRequiredService<TShell>());
+        var session = new CommandSession(commands, provider.GetRequiredService<IDispatcher>(), _outputs.ToList());
+        var host = new ConsoleHost(Input, session, Console);
         await host.RunAsync();
     }
 

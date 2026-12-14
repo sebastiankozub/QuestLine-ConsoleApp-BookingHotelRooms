@@ -55,6 +55,7 @@ say *when*, each ending in something a user can do that they could not do before
 | app (H1) | host-neutral `ICommandSession`: `ExecuteAsync(line, ct)` returns a `SessionOutcome` (line, kind, request, `Result`); `Commands` (read-only, built-ins last); `IsClosed` after `Exit()`. The prompt loop is the console host on top of it; the session sends the requests and the shell's `ShowResult` only shows them. Only the caller's own cancellation passes through the session and the dispatcher; a handler's own timeout is `Unexpected` |
 | errors (C1) | `Error.Conflict`, `Forbidden`, `Cancelled`; every factory takes optional `ErrorDetail(Field, Message)`s (empty field = the whole request), `Details` never null; `ToString` lists each detail on its own indented line; `Error`, `Result`, `Result<T>` and so `SessionOutcome` compare by value (a result's value by its own `Equals`) |
 | names (N1) | the framework is **Commandeer**: projects, assemblies and root namespaces carry the package names (`Commandeer.Cqrs.Abstractions`, `Commandeer.Cqrs`, `Commandeer.Console`), `CommandeerApp` and `AddCommandeerCqrs`; `Commandeer.Architecture.Tests` fails when an assembly references one above it in design 2.2, or when a framework assembly has no row in the rule |
+| app (H2a) | outputs: the session passes every `SessionOutcome` but blank ones to each attached `IOutputSink`, in order (`app.AddOutput(sink)`); `TextSink` with the app's own `IOutputFormatter` (`app.AddTextOutput(writer, formatter)`), several at once. `Help()`'s value is the command list; `CloseAsync()` sends one exit outcome at the end of input. An output that throws gets the outcome again as `Unexpected`; once a line has run its outcome reaches every output, even if the caller cancels. `IConsoleShell` and `RunAsync<TShell>` are gone: `RunAsync(assemblies)` (the entry assembly by default), the prompt is `app.Console.Prompt` written to `app.Console.Output`, and the console host no longer catches (a session fault ends `RunAsync`). No output attached fails at startup until H2b. The booking shell is `BookingTextFormatter`, its output byte for byte unchanged |
 | sample | `Hotels()`, `RoomTypes(hotelId)`, `Bookings(hotelId, roomType?)` and `AddRoom(hotelId, roomId, roomType)`, all record structs, on the in-memory data |
 
 Plus the review fixes F1 and F3–F7 (3.0).
@@ -63,12 +64,12 @@ Plus the review fixes F1 and F3–F7 (3.0).
 
 ## 3. Tracks
 
-### 3.0 Fixes track (review, December 2026): closed
+### 3.0 Fixes track (review, December 2026)
 
 **Goal:** close gaps in what already exists before building on it. Each slice is small and independent.
 
 **Closed on 2026-12-13.** F1 and F3–F7 are done. F2 (configuration in DI) moved to the params track as
-P8, next to the other startup-argument work.
+P8, next to the other startup-argument work. F8 was added on 2026-12-14 from the H2a review.
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
@@ -78,6 +79,8 @@ P8, next to the other startup-argument work.
 | F5 Struct requests | A public `record struct` request becomes a command, like a class. | S | – | registry test. |
 | F6 Constructor rejection is validation | An `ArgumentException` thrown by a request's constructor becomes `Error.Validation`; anything else stays `Unexpected`. | S | – | tests for both. |
 | F7 "Did you mean" | Unknown command reports the name, not the whole line, and suggests the closest name or alias by edit distance, with its usage. | S | – | tests: typo, no close match. |
+
+| F8 H2a review leftovers | Minor findings from the H2a review (2026-12-14): design 3.3's and MVP 1.3's example formatters print a type name for `Help()` and `Unit` for `Exit()`; the user guide's `AuditSink` misses `ICommand<T>`; `IOutputSink.WriteAsync`'s doc says "once per line" (not for blank lines, twice when it throws, nothing at close after `Exit()`); formatters that match `Exit` before `IsFailure` hide a failed exit write (booking and doc formatters); `ConsoleHostOptions.Output` takes `Console.Out` when the builder is created, so a later `Console.SetOut` misses the prompt; `RunAsync()` in a test scans the test host (fail when no command is found?); no test that a session fault ends `RunAsync`; `BookingTextFormatter.Format` has no XML doc; the README's "Changed" list still describes `ShowError`. | S | H2a | each item fixed or dropped with a reason; build and tests green. |
 
 Two review findings are covered by existing slices: lost exception details go into C3 and C5, and
 cancellation is A2. Arguments containing `,` or `)` are P3; skipping an optional middle argument is P4.
@@ -195,7 +198,7 @@ REST API: requests are mapped, each with its own authorization, and anything not
 
 | Slice | Content | Size | Depends on | Done when |
 |---|---|---|---|---|
-| X1 Testing package | `Commandeer.Testing`: run lines through the real session with test services and a recording sink; returns the outcomes and the text transcript, which can be compared with a stored snapshot file. Port the booking shell tests. | M | H2a | a command test is 5 lines or fewer. |
+| X1 Testing package | `Commandeer.Testing`: run lines through the real session with test services and a recording sink; returns the outcomes and the text transcript, which can be compared with a stored snapshot file. Port the booking formatter tests (`BookingTextFormatterTests`). | M | H2a | a command test is 5 lines or fewer. |
 | X2 Sample | `samples/HelloCommandeer`: one query, one command, one test, about 30 lines. | S | X1 | runs in CI. |
 | X3 Template | `dotnet new commandeer` from the sample. | S | X2 | creates a building, passing solution. |
 | X4 Packaging | Replaced by N5 and N6 in the packages track (3.6). | – | – | – |
@@ -350,7 +353,7 @@ independent and can run in parallel with M3 to M5; M8 needs a stable surface to 
 |---|---|---|
 | Reflection invoker bugs | handlers not found or called wrongly | thorough dispatcher tests; the generator (X5) reuses them |
 | FluentValidation changes its API or licence | validators need edits | validators are plain app classes behind one behaviour (C4); only the behaviour talks to the library |
-| Replacing `IConsoleShell` with sinks and formatters (H2a) breaks apps | every app's shell needs moving | done before the first release, N6 (no compatibility promise yet); the booking app is the check; its shell becomes a text formatter one for one |
+| Replacing `IConsoleShell` with sinks and formatters (H2a) breaks apps | every app's shell needs moving | done in H2a, before the first release (N6, no compatibility promise yet); the booking app's shell became `BookingTextFormatter` one for one, output byte for byte unchanged |
 | JSON by default is not friendly at an interactive prompt | new apps look raw until they add a formatter | the opt-in plain-text formatter with `IValueFormatter<T>` per type (A7); the booking app shows a full custom formatter |
 | Desktop hosts call into the session from the UI thread | frozen UI or cross-thread exceptions | sinks run on the caller's context and one command runs at a time (H3 tests); long work stays async |
 | Terminal UI library changes or is dropped | the terminal window host breaks | kept in an optional add-on (H5); the core has no third-party UI dependency |
@@ -383,7 +386,8 @@ M1 Output as data
 - [x] C0 Command and query dispatch (taken early, outside the milestone order)
 - [x] N1 Names and the dependency rule
 - [x] C1 Error codes and details
-- [ ] H2a Output sinks and text output
+- [x] H2a Output sinks and text output
+- [ ] F8 H2a review leftovers
 - [ ] H2b JSON standard
 - [ ] S4 Polished console output
 

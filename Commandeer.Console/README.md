@@ -30,11 +30,12 @@ driven from another window with `-r` and `-p`, ASP.NET as a host, JSON or your o
  Commandeer.Cqrs      new DI scope → IValidator<T> → your handler → Result
      │
      ▼
- your IConsoleShell   the host passes it each outcome: ShowResult, ShowError, ShowHelp, ShowExit
+ your outputs         the session passes each SessionOutcome (the C# result) to every attached IOutputSink;
+                      AddTextOutput writes your IOutputFormatter's text
 ```
 
 Commandeer has three segments that work together: **cqrs** (requests, handlers, dispatcher),
-**params** (text into typed values) and **app** (builder, session, console host, shell contract). See
+**params** (text into typed values) and **app** (builder, session, console host, outputs). See
 [the design](../docs/commandeer-framework-design.md#2-the-three-segments); the state of the cqrs
 segment is in [commandeer-cqrs.md](../docs/commandeer-cqrs.md).
 
@@ -42,13 +43,13 @@ segment is in [commandeer-cqrs.md](../docs/commandeer-cqrs.md).
 |---|---|---|
 | `Commandeer.Cqrs.Abstractions` | shared | request and handler contracts, `IValidator<T>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
 | `Commandeer.Cqrs` | cqrs | the dispatcher behind `ICommandDispatcher`, `IQueryDispatcher` and `IDispatcher`, and handler registration; nothing about consoles, usable on its own |
-| `Commandeer.Console` | app, params | `CommandeerApp`, `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IConsoleShell`; parser and argument binder (the binder moves into the App package, plan N2); never writes to the console |
+| `Commandeer.Console` | app, params | `CommandeerApp`, `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IOutputSink`, `IOutputFormatter`, `TextSink`; parser and argument binder (the binder moves into the App package, plan N2); never writes to the console |
 
 Key design ideas:
 
 * **Command/query split in the types.** A request is an `ICommand`, `ICommand<T>` or `IQuery<T>`.
 * **Handlers contain only logic.** Parsing is the binder's job, rules belong to `IValidator<T>`,
-  display belongs to the shell.
+  display belongs to the app's formatter or output.
 * **Commands come from types.** Names and aliases match ignoring case. Duplicate names, clashing
   aliases (also when they differ only by case), parameters that cannot be bound and requests without a
   handler fail at startup.
@@ -71,7 +72,9 @@ var file = app.RequiredArgument("orders");          // --orders <file>; throws w
 app.Services.AddSingleton<IOrderService>(_ => new OrderService(file));
 app.Aliases["ListOrders"] = "lo";                   // optional
 
-await app.RunAsync<OrderShell>();                   // requests and handlers come from its assembly
+app.AddTextOutput(Console.Out, new OrderTextFormatter());   // what the user sees, see 2.3
+
+await app.RunAsync();                               // requests and handlers come from the entry assembly
 ```
 
 `app.Configuration` takes the app's own settings files, and `app.OnStart(...)` runs work such as
@@ -115,43 +118,47 @@ A handler **returns** expected failures (`Error.NotFound`, `Error.Validation`, .
 else **throw**; the dispatcher catches it and returns `Error.Unexpected`. Catch inside a handler only to
 turn one specific exception into a meaningful error.
 
-### 2.3 Write the shell
+### 2.3 Attach outputs
+
+Each line's result stays a C# object until an output takes it: the session passes every
+`SessionOutcome` (line, kind, request, `Result<object>` with the handler's value) to each output the app
+attached, in order. Text is one choice: a `TextSink` writes what the app's `IOutputFormatter` makes of an
+outcome.
 
 ```csharp
-class OrderShell : IConsoleShell
+app.AddTextOutput(Console.Out, new OrderTextFormatter());   // the app's own text on the console
+app.AddOutput(new AuditSink());                             // any IOutputSink: a form, a log, a test
+app.Console.Prompt = "> ";                                  // written before each line is read
+
+sealed class OrderTextFormatter : IOutputFormatter
 {
-    // the session has already sent the request; the shell only shows what came back
-    public void ShowResult(string line, object request, Result<object> result)
+    public string Format(SessionOutcome outcome) => outcome.Kind switch
     {
-        if (result.IsFailure) ShowError(line, result.Error);
-        else Console.WriteLine((request, result.Value) switch
+        OutcomeKind.Exit => "Bye",
+        _ when outcome.Result.IsFailure => outcome.Result.Error.ToString(),
+        OutcomeKind.Help => string.Join(Environment.NewLine,
+            ((IReadOnlyList<CommandInfo>)outcome.Result.Value).Select(c => c.Usage)),
+        _ => (outcome.Request, outcome.Result.Value) switch
         {
             (_, OrderList list)     => string.Join(Environment.NewLine, list.Orders),
             (CancelOrderCommand, _) => "Cancelled",
-            _                       => result.Value.ToString()
-        });
-    }
-
-    public void ShowPrompt() => Console.Write("> ");
-    public void ShowError(string line, Error error) => Console.WriteLine(error);
-    public void ShowExit(string line) => Console.WriteLine("Bye");
-
-    public void ShowHelp(string line, IReadOnlyList<CommandInfo> commands)
-    {
-        foreach (var command in commands) Console.WriteLine(command.Usage);
-    }
+            (_, var value)          => value.ToString() ?? "",
+        },
+    };
 }
 ```
 
-The shell is built by DI, so it can take any registered service. `ShowError` also receives lines that
-could not be parsed: `ConsoleCommands.InvalidFormatCode`, `ConsoleCommands.UnknownCommandCode` (names the
-command and, for a likely typo, suggests the closest name or alias with its usage: `Command 'Serch' not
-found. Did you mean Search? Usage: Search(hotelId, daysAhead, roomType)`), `Error.ParseCode` (wrong
-arguments, with the usage line) or `Error.ValidationCode` when the request's constructor throws an
-`ArgumentException` (the parameter and the usage line are named).
+A `ParseError` outcome is a line that did not become a request: `ConsoleCommands.InvalidFormatCode`,
+`ConsoleCommands.UnknownCommandCode` (names the command and, for a likely typo, suggests the closest name
+or alias with its usage: `Command 'Serch' not found. Did you mean Search? Usage: Search(hotelId,
+daysAhead, roomType)`), `Error.ParseCode` (wrong arguments, with the usage line) or
+`Error.ValidationCode` when the request's constructor throws an `ArgumentException` (the parameter and the
+usage line are named). `Help()`'s value is the command list; `Exit()` and the end of input give an exit
+outcome. An output that throws gets the same outcome again as `Unexpected`; the others go on. An app with
+no output attached fails at startup (until the JSON default arrives, plan H2b).
 
 **Adding a request** is a record (a `record` class or a `record struct`) and a handler, plus a line
-in the shell if the default text is not enough.
+in the formatter if the default text is not enough.
 
 ### 2.4 At the prompt
 
@@ -161,15 +168,16 @@ in the shell if the default text is not enough.
 | `CancelOrder( 7 )` | spaces around the name and parameters are allowed |
 | `Ping()` | parentheses are required even without parameters |
 | `listorders(C42)` | names and aliases match ignoring case |
-| `Help()` | calls `ShowHelp` |
+| `Help()` | an outcome whose value is the command list |
 | `Exit()` or the end of input | leaves the app (`Exit()` also closes the session) |
-| an empty or blank line | shows the prompt again |
+| an empty or blank line | shows the prompt again; no output gets it |
 
 ### 2.5 Testing
 
 Handlers and validators are plain classes. To test what the user sees, set `app.Input` to a
-`StringReader` and have the shell write to a `StringWriter`, as in
-`samples/BookingApp/ConsoleBookingAppTest/BookingShellTests.cs`.
+`StringReader` and attach the formatter to a `StringWriter` (`app.AddTextOutput(writer, formatter)`), as in
+`samples/BookingApp/ConsoleBookingAppTest/BookingTextFormatterTests.cs`; or attach a sink that keeps the
+outcomes.
 
 ---
 
@@ -187,6 +195,7 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 | Package graph | ✅ projects named after their packages; `Commandeer.Architecture.Tests` checks that each assembly references only those below it (design 2.2) |
 | Errors | ✅ codes `Parse`, `Validation`, `NotFound`, `Conflict`, `Forbidden`, `Cancelled`, `Unexpected`; optional per-field details; errors, results and `SessionOutcome`s compare by value (a result's value with its own `Equals`) |
 | Pipeline behaviours, logging | ❌ not started |
+| Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; no JSON default yet (H2b) |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
@@ -236,8 +245,18 @@ Builds on .NET 8 and all tests pass. The sample app works end to end.
 * `Result` and `Result<T>` compare by value (they compared by reference), so two `SessionOutcome`s for
   the same line and outcome are equal, as long as the handler's value compares by value itself (a record,
   a string, a number); a list compares by reference.
-* To wrap every request (logging, auditing, saving), wait for pipeline behaviours (C2): the shell no longer
-  sends, and `AddCommandeerCqrs` replaces an `IDispatcher` the app registered itself.
+* To wrap every request (logging, auditing, saving), wait for pipeline behaviours (C2): outputs only see
+  outcomes, and `AddCommandeerCqrs` replaces an `IDispatcher` the app registered itself.
+* **`IConsoleShell` is gone (H2a).** Output goes to the outputs the app attaches: `app.AddTextOutput(writer,
+  formatter)` with its own `IOutputFormatter` (one `Format(SessionOutcome)` instead of `ShowResult`,
+  `ShowError`, `ShowHelp` and `ShowExit`), or any `IOutputSink` with `app.AddOutput(sink)`; several at once,
+  each gets every outcome in the order attached. `ShowPrompt` became `app.Console.Prompt`, written to
+  `app.Console.Output`. `RunAsync<TShell>()` is `RunAsync(assemblies)`, scanning the entry assembly when
+  none are given. `Help()`'s value is the command list. The end of input gives an exit outcome with an
+  empty line (`ICommandSession.CloseAsync`). An output that throws gets the outcome again as `Unexpected`;
+  once a line has run, its outcome reaches every output even if the caller cancels meanwhile. The host
+  no longer catches, so a fault in the session itself ends `RunAsync`. An app with no output
+  fails at startup, naming `AddTextOutput`.
 
 ---
 
@@ -247,7 +266,7 @@ See [the implementation plan](../docs/commandeer-implementation-plan.md), milest
 of the first four ends in a sample you can run:
 
 1. **Output as data (M1):** results reach any number of outputs as C# objects; JSON is the built-in
-   default and apps inject their own formatters (`IConsoleShell` is replaced by them). The booking console
+   default and apps inject their own formatters (done: outputs and formatters, H2a). The booking console
    gets polished output, and the projects are renamed to the `Commandeer.*` packages.
 2. **Inside other apps (M2):** the session hosted in another app; the weather WinForms sample draws a
    typed query result as a chart.
