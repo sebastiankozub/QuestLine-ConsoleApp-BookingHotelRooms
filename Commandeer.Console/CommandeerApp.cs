@@ -265,7 +265,7 @@ public sealed class CommandeerApp
             if (mode != RunMode.Process)
             {
                 var hosted = new HostedSession(session, provider, context, commands, mode,
-                    runElsewhere ?? ((run, _) => run()));
+                    runElsewhere ?? ((run, _) => run()), session.ExecuteAsync);
 
                 foreach (var hook in _hooks)
                 {

@@ -19,6 +19,9 @@ internal sealed class AttachSetup : ISessionHook
     /// <summary>The configuration key that switches attach off with <c>false</c>; <c>true</c> never switches it on.</summary>
     internal const string EnabledKey = "Commandeer:Attach:Enabled";
 
+    /// <summary>The largest <see cref="AttachOptions.MaxLineLength"/>: 16 MiB (design D34).</summary>
+    internal const int MaxLineLengthLimit = 16 * 1024 * 1024;
+
     private readonly CommandeerApp _app;
 
     /// <summary>Creates the setup of <paramref name="app"/>, with nothing mapped and attach off.</summary>
@@ -45,8 +48,8 @@ internal sealed class AttachSetup : ISessionHook
     public List<AttachRequestBuilder> All { get; } = [];
 
     /// <summary>
-    /// Opens the pipe for an app name and process id: <see cref="AttachEndpoint.Listen"/> with the operators group,
-    /// replaced by tests that need a listener of their own.
+    /// Opens the pipe for an app name and process id: <see cref="AttachEndpoint.Listen(string, int, string?)"/> with the
+    /// operators group, replaced by tests that need a listener of their own.
     /// </summary>
     internal Func<string, int, AttachListener> Listen { get; set; }
 
@@ -67,8 +70,11 @@ internal sealed class AttachSetup : ISessionHook
     /// <param name="commands">The app's commands, the built-in ones included.</param>
     /// <exception cref="InvalidOperationException">
     /// A mapped type is not one of the app's commands; <see cref="AttachOptions.AppName"/> is empty, white space or holds
-    /// a path separator; <see cref="AttachOptions.OperatorsGroup"/> names no group the system knows; or a limit is not
+    /// a path separator; <see cref="AttachOptions.OperatorsGroup"/> names no group the system knows; or a timeout is not
     /// positive.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <see cref="AttachOptions.MaxLineLength"/> is not from 1 byte to 16 MiB (<see cref="MaxLineLengthLimit"/>), design D34.
     /// </exception>
     public void Check(ConsoleCommands commands)
     {
@@ -82,8 +88,10 @@ internal sealed class AttachSetup : ISessionHook
             throw new InvalidOperationException(
                 $"AttachOptions.AppName '{name}' cannot name the attach pipe: give a name without '/' or '\\'.");
 
-        if (Options.MaxLineLength <= 0)
-            throw new InvalidOperationException($"AttachOptions.MaxLineLength must be positive; it is {Options.MaxLineLength}.");
+        if (Options.MaxLineLength is < 1 or > MaxLineLengthLimit)
+            throw new ArgumentOutOfRangeException(
+                "AttachOptions.MaxLineLength", Options.MaxLineLength,
+                $"AttachOptions.MaxLineLength must be from 1 byte to 16 MiB ({MaxLineLengthLimit} bytes); it is {Options.MaxLineLength}.");
         if (Options.LineTimeout <= TimeSpan.Zero)
             throw new InvalidOperationException($"AttachOptions.LineTimeout must be positive; it is {Options.LineTimeout}.");
         if (Options.IdleTimeout <= TimeSpan.Zero)

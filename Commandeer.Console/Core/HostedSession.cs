@@ -19,13 +19,20 @@ namespace Commandeer.Console.Core;
 /// it, and writes its prompt again after it (design D30); the token cancels the wait for that turn. An embedded host
 /// just runs it.
 /// </param>
+/// <param name="ExecuteInTurn">
+/// Runs a line through <paramref name="Session"/> when its turn comes, as
+/// <see cref="CommandSession.ExecuteAsync(string, Func{bool}, CancellationToken, CancellationToken)"/>: the line, the
+/// start check called once the turn is the line's (false drops it, as cancelled), the token that bounds only the wait for
+/// the line already running (a form's async handler, an embedded host's own line), and the line's token (design D34).
+/// </param>
 internal sealed record HostedSession(
     ICommandSession Session,
     IServiceProvider Services,
     SynchronizationContext? Context,
     ConsoleCommands Commands,
     RunMode Mode,
-    Func<Func<Task<SessionOutcome>>, CancellationToken, Task<SessionOutcome>> RunElsewhere);
+    Func<Func<Task<SessionOutcome>>, CancellationToken, Task<SessionOutcome>> RunElsewhere,
+    Func<string, Func<bool>, CancellationToken, CancellationToken, Task<SessionOutcome>> ExecuteInTurn);
 
 /// <summary>
 /// A seam for a package above Console (<see cref="CommandeerApp.AddSessionHook"/>): checked when the app is built,
@@ -37,6 +44,7 @@ internal interface ISessionHook
     /// <summary>Checks the hook's declarations against the app's commands, so bad ones stop the app before it starts.</summary>
     /// <param name="commands">The app's commands, the built-in ones included.</param>
     /// <exception cref="InvalidOperationException">A declaration does not fit the app's commands.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A declared limit is out of its range.</exception>
     void Check(ConsoleCommands commands);
 
     /// <summary>

@@ -319,6 +319,38 @@ internal static class CurrentUser
         uint.Parse(File.ReadLines("/proc/self/status").First(line => line.StartsWith("Gid:", StringComparison.Ordinal))
             .Split((char[])['\t', ' '], StringSplitOptions.RemoveEmptyEntries)[1]);
 
+    /// <summary>
+    /// A group of this process other than its primary one, as <c>id -Gn</c> and <c>id -G</c> list them (Linux only), for
+    /// an operators group the process may give its files to. Fails the test with a message when there is none.
+    /// </summary>
+    public static (string Name, uint Id) SecondaryGroup
+    {
+        get
+        {
+            var names = Id("-Gn");
+            var ids = Id("-G").Select(id => uint.Parse(id, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+            for (var i = 0; i < Math.Min(names.Length, ids.Count); i++)
+            {
+                if (ids[i] != GroupId)
+                    return (names[i], ids[i]);
+            }
+
+            throw new AssertionException(
+                $"The user running the tests ({Environment.UserName}) has no secondary group, so OperatorsGroup cannot be "
+                + "tested with a group other than the primary one: add the user to one, such as 'adm'.");
+        }
+    }
+
+    // the words id prints with these options
+    private static string[] Id(string options)
+    {
+        using var id = System.Diagnostics.Process.Start(
+            new System.Diagnostics.ProcessStartInfo("id", [options]) { RedirectStandardOutput = true })!;
+        var output = id.StandardOutput.ReadToEnd();
+        id.WaitForExit();
+        return output.Split((char[])[' ', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
     /// <summary>The name of the primary group, from <c>/etc/group</c> (Linux only).</summary>
     public static string PrimaryGroupName
     {

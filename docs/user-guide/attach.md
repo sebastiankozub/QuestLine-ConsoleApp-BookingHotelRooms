@@ -54,6 +54,9 @@ Every connection's caller is read from the pipe itself; nothing is typed and not
 | Windows | the client's `WindowsIdentity`: a `WindowsPrincipal` named `DOMAIN\user`, whose groups are its roles (`IsInRole(@"CONTOSO\ops")`) |
 | Linux | the socket peer's uid (`SO_PEERCRED`): a `ClaimsPrincipal` named after the user, the uid as `ClaimTypes.NameIdentifier`, and one `ClaimTypes.Role` claim per group name (`IsInRole("ops")`) |
 
+Only Windows and Linux are targets. On other systems, such as macOS, every caller is anonymous (so every line is
+refused) and the `-r` client trusts no socket (exit 70, "nothing was sent").
+
 * **Anonymous callers are refused.** A caller that cannot be identified gets `Forbidden` ("The caller could not
   be identified.", kind `result`, exit 1 in the `-r` client) for every line, `Help()` included. Nothing reaches
   the session; the connection stays open.
@@ -61,6 +64,10 @@ Every connection's caller is read from the pipe itself; nothing is typed and not
   A request covered by several mappings (by `MapAttach<T>()` and by `MapAttachAll()`) must pass every check of
   each. A caller that fails one gets `Forbidden` ("Reindex is not allowed for CONTOSO\bob."), and nothing reaches
   the session. A check that throws refuses. `Require(null)` throws `ArgumentNullException`.
+* **Checks run for each line**, when it arrives, and only the checks of that line's request type: a check that
+  changes its mind (a role removed, a time window closed) refuses the connection's next line, and a connection
+  that sends only `Note(...)` never runs the checks of other requests. `Help()` and an unknown command's "did
+  you mean" run the checks of every mapped request at that line, to list or suggest only what the caller passes.
 * **`AttachChecks.SameUser`** admits only the app's own account (its SID on Windows, its uid on Linux):
   `app.MapAttachAll().Require(AttachChecks.SameUser)`, as the booking sample does.
 * **`Help()`** lists only what this caller may run, then `Help` and `Exit`. A mapped command the caller may not
@@ -96,6 +103,11 @@ checked: map with a check that admits them, such as `Require(c => c.IsInRole(@"C
 system does not know stops the app when it is built (`InvalidOperationException` naming
 `AttachOptions.OperatorsGroup`), before any `OnStart` action.
 
+The Linux socket folder is shared by all of your apps. An app creates it 0700 (0750 with an operators group); when
+it exists already, an app with an operators group gives it that group and widens it to 0750, and an app without one
+leaves its mode alone, so starting a second app never locks operators out of the first app's socket. Two apps with
+different operators groups share that folder, which keeps the group of the last one started with one.
+
 What the group gets is the right to open the pipe, not a client: **the `-r` client talks only to a pipe that
 your own account owns** (the check that keeps another user's pipe from receiving your lines, see
 [Security](security.md)). A member of the group who runs `app -r ...` against an app under another account is
@@ -111,19 +123,21 @@ a folder the group can traverse.
 
 | `AttachOptions` | Default | When it is broken |
 |---|---|---|
-| `MaxLineLength` | 64 KiB (65536 bytes, without the newline) | `parseError`, code `Validation`, "The request is longer than 65536 bytes."; the connection closes (`-r` exits 2). The server never reads more than that. |
-| `LineTimeout` | 10 s, from a request's first byte until its line starts running | the connection closes without a reply (`-r`: "The running app closed the connection.", exit 70). It covers a client that stops in the middle of a request and a line that waits too long behind a slow typed command or a blocked UI thread; a line that runs is never cut off. |
+| `MaxLineLength` | 64 KiB (65536 bytes, without the newline); 1 byte to 16 MiB | `parseError`, code `Validation`, "The request is longer than 65536 bytes."; the connection closes (`-r` exits 2). The server never reads more than that, and a connection's buffer grows only as bytes arrive. |
+| `LineTimeout` | 10 s, from a request's first byte until its line starts running | the connection closes without a reply (`-r`: "The running app closed the connection.", exit 70). It covers a client that stops in the middle of a request and a line that waits too long behind a slow typed command, a blocked UI thread or a line still running in an embedded session (a form's async handler); a line that runs is never cut off. A request sent behind another without waiting for its reply is timed from when the server reads on for it. |
 | `IdleTimeout` | 10 min without a request | the connection closes quietly; the `-r` prompt reconnects on the next line |
 
 Set them in code only, like the name: `app.EnableAttach(o => o.LineTimeout = TimeSpan.FromSeconds(30))`. A
-value that is not positive stops the app when it is built.
+timeout that is not positive stops the app when it is built (`InvalidOperationException`), and so does a
+`MaxLineLength` outside 1 byte to 16 MiB (`ArgumentOutOfRangeException` naming `AttachOptions.MaxLineLength`),
+before any `OnStart` action.
 
 ## Its name
 
 | | Where |
 |---|---|
 | Windows | the named pipe `commandeer.<app>.<pid>`, owned by your account, which admits only that account (and the operators group, if set) and denies network logons |
-| Linux | the socket `$XDG_RUNTIME_DIR/commandeer/<app>.<pid>.sock` (or `/tmp/commandeer-<uid>/` without that variable), in a folder only you can open (0700), the socket itself 0600; 0750 and 0660 with an operators group |
+| Linux | the socket `$XDG_RUNTIME_DIR/commandeer/<app>.<pid>.sock` (or `/tmp/commandeer-<uid>/` without that variable), in a folder only you can open (0700), the socket itself 0600; 0750 and 0660 with an operators group. A folder that exists already is never tightened. |
 
 `<app>` is the entry assembly's name unless you give another, and `<pid>` the app's process id:
 
@@ -154,9 +168,12 @@ line. A leading UTF-8 byte order mark on the connection's first request, as Wind
   prompt after that line.
 * **One at a time.** Remote lines and the ones typed at the prompt or in a form take turns, as in
   [Hosting the session in your own app](embedding.md). A remote line that arrives while a typed command still
-  runs waits for it, up to `LineTimeout` ([Limits](#limits)); then it is dropped without running.
+  runs waits for it, up to `LineTimeout` ([Limits](#limits)); then it is dropped without running. That holds in
+  a session hosted in your own app too, behind a line your code is still running.
 * **As its caller.** The line runs only when its caller may run it ([Who may run what](#who-may-run-what)), and
-  its handlers get that caller through `ICaller`.
+  its handlers get that caller through `ICaller`. The caller flows with the line's async context: a task or
+  timer a handler starts keeps seeing it after the line ended (on Windows its identity is released when the
+  connection closes).
 * **On your UI thread.** A line from the pipe runs on the `SynchronizationContext` that was current when the
   session was built: built from a form's `Load`, your outputs run on its UI thread as for a line typed there.
 * **Not mapped.** A line naming anything else gets exactly the parse error of an unknown command

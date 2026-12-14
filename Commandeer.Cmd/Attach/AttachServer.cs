@@ -10,10 +10,11 @@ using Commandeer.Cqrs.Abstractions;
 namespace Commandeer.Cmd.Attach;
 
 /// <summary>
-/// The server behind an app's attach pipe (design 6.10, 6.13, D30-D32). Each client gets its own connection, whose
-/// caller is read from the pipe once; each request on it is one JSON line <c>{"line":"..."}</c> within the limits of
-/// <see cref="AttachOptions"/> and gets one line of the JSON standard (<see cref="JsonFormatter"/>) back. A line the
-/// caller may run (<see cref="AttachMap.For"/>) runs through the host's own session, as that caller
+/// The server behind an app's attach pipe (design 6.10, 6.13, D30-D32, D34). Each client gets its own connection, whose
+/// caller is read from the pipe once and released when it ends; each request on it is one JSON line
+/// <c>{"line":"..."}</c> within the limits of <see cref="AttachOptions"/> and gets one line of the JSON standard
+/// (<see cref="JsonFormatter"/>) back. A line whose type's checks the caller passes when it arrives
+/// (<see cref="AttachMap.Admits"/>) runs through the host's own session, as that caller
 /// (<see cref="ICaller"/>), on the <see cref="SynchronizationContext"/> captured when it was built, so the app's
 /// outputs see it and lines run one at a time; an anonymous caller and a caller failing a check get <c>Forbidden</c>,
 /// anything not mapped is refused like an unknown command, all without reaching the session. <c>Exit()</c> ends that
@@ -181,11 +182,11 @@ internal sealed class AttachServer : IAsyncDisposable
     // server stops
     private async Task ServeAsync(Stream stream, CancellationToken stopping)
     {
+        // read once the first bytes are in: Windows lets a pipe server impersonate its client only after a read
+        Client? known = null;
         try
         {
-            // read once the first bytes are in: Windows lets a pipe server impersonate its client only after a read
-            Client? known = null;
-            Client Who() => known ??= new Client(ReadCaller(stream), _map);
+            Client Who() => known ??= new Client(ReadCaller(stream));
 
             var reader = new AttachLineReader(stream, _options.MaxLineLength, _options.LineTimeout, _options.IdleTimeout);
             await using var writer = new StreamWriter(stream, Utf8, leaveOpen: true) { NewLine = "\n", AutoFlush = true };
@@ -227,19 +228,47 @@ internal sealed class AttachServer : IAsyncDisposable
         {
             _connections.TryRemove(stream, out _);
             await stream.DisposeAsync();
+
+            // the caller's token (a WindowsIdentity) is released with its connection
+            Release(known?.Caller);
         }
     }
 
+    /// <summary>
+    /// Reads the connection's caller: an authenticated principal, or <see langword="null"/> for an anonymous one. A
+    /// principal that is not authenticated is released at once, and a reader that throws counts as anonymous.
+    /// </summary>
+    /// <param name="stream">The connection, after its first bytes were read.</param>
+    /// <returns>The authenticated caller, or <see langword="null"/>.</returns>
     private ClaimsPrincipal? ReadCaller(Stream stream)
     {
         try
         {
-            return _readCaller(stream) is { Identity.IsAuthenticated: true } caller ? caller : null;
+            var caller = _readCaller(stream);
+            if (caller is { Identity.IsAuthenticated: true })
+                return caller;
+
+            Release(caller);
+            return null;
         }
         catch (Exception)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Disposes what a caller holds, such as the <see cref="System.Security.Principal.WindowsIdentity"/> behind a
+    /// <see cref="System.Security.Principal.WindowsPrincipal"/>.
+    /// </summary>
+    /// <param name="caller">The caller, or <see langword="null"/> for an anonymous one (nothing to release).</param>
+    private static void Release(ClaimsPrincipal? caller)
+    {
+        if (caller is null)
+            return;
+
+        foreach (var identity in caller.Identities)
+            (identity as IDisposable)?.Dispose();
     }
 
     private async Task RefuseTooLongAsync(Client client, LineRead read, StreamWriter writer)
@@ -274,22 +303,22 @@ internal sealed class AttachServer : IAsyncDisposable
             return await RefuseAsync(client, line, started, writer, OutcomeKind.Result, Error.Forbidden(AnonymousMessage),
                 AttachOutcome.Anonymous, keepOpen: true);
 
-        // parsed against what this caller may run; anything else never reaches the session (D32)
-        var parsed = client.Commands.Parse(line);
+        // parsed against what is mapped; anything else never reaches the session (D32)
+        var parsed = _map.Commands.Parse(line);
 
         if (parsed.IsFailure && parsed.Error.Code == ConsoleCommands.UnknownCommandCode)
         {
-            // mapped, but not for this caller: refused by name; otherwise unknown, with "did you mean" among its commands
-            var mapped = _map.Commands.Parse(line);
-            if (mapped.IsFailure && mapped.Error.Code == ConsoleCommands.UnknownCommandCode)
-                return await RefuseAsync(client, line, started, writer, OutcomeKind.ParseError, parsed.Error,
-                    AttachOutcome.Unmapped, keepOpen: true);
-
-            var type = mapped.IsSuccess ? mapped.Value.GetType() : null;
-            var name = type is null ? TypedName(line) : _map.NameOf(type);
-            return await RefuseAsync(client, line, started, writer, OutcomeKind.Result,
-                Error.Forbidden($"{name} is not allowed for {client.Name}."), AttachOutcome.Refused, keepOpen: true, type);
+            // unknown, with "did you mean" only among what this caller passes now
+            var own = _map.For(client.Caller).Commands.Parse(line);
+            return await RefuseAsync(client, line, started, writer, OutcomeKind.ParseError, own.IsFailure ? own.Error : parsed.Error,
+                AttachOutcome.Unmapped, keepOpen: true);
         }
+
+        // the checks of this line's type only, run for each line (D34): mapped, but not for this caller, is refused by name
+        var type = parsed.IsSuccess ? parsed.Value.GetType() : _map.TypeOf(line);
+        if (type is not null && !_map.Admits(type, client.Caller))
+            return await RefuseAsync(client, line, started, writer, OutcomeKind.Result,
+                Error.Forbidden($"{_map.NameOf(type)} is not allowed for {client.Name}."), AttachOutcome.Refused, keepOpen: true, type);
 
         // a remote Exit() ends this client only: no reply, the session stays open (D29, D31)
         if (parsed.IsSuccess && parsed.Value is ExitCommand)
@@ -307,26 +336,24 @@ internal sealed class AttachServer : IAsyncDisposable
         var turn = new Turn();
         var remote = new Caller(client.Caller!, IsRemote: true);
 
-        // the caller is set inside this async method, so it holds for the line's handlers and ends with it
-        async Task<SessionOutcome> RunAsCallerAsync()
+        // the line timeout runs from the first byte until the line starts: a line waiting behind a slow typed command, a
+        // blocked UI thread or a line still running in the session (an embedded host's own, a form's async handler) is
+        // dropped; a line that runs is never cut off (D31, D34)
+        var left = _options.LineTimeout - Stopwatch.GetElapsedTime(started);
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        waiting.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+
+        // the caller is set inside this async method, so it holds for the line's handlers and ends with it; the session
+        // asks the turn once the line's turn has come, so a line whose time ran out meanwhile is dropped there
+        async Task<SessionOutcome> Run()
         {
             Caller.Current = remote;
-            return await _hosted.Session.ExecuteAsync(line, stopping);
+            return await _hosted.ExecuteInTurn(line, turn.TryStart, waiting.Token, stopping);
         }
-
-        // a line whose turn came too late is dropped before it runs, wherever it waited
-        Task<SessionOutcome> Run() => turn.TryStart()
-            ? RunAsCallerAsync()
-            : Task.FromCanceled<SessionOutcome>(new CancellationToken(canceled: true));
 
         SessionOutcome outcome;
         try
         {
-            // the line timeout runs from the first byte until the line starts: a line waiting behind a slow typed command
-            // or a blocked UI thread is dropped; a line that runs is never cut off (D31)
-            var left = _options.LineTimeout - Stopwatch.GetElapsedTime(started);
-            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-            waiting.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
 
             // the host runs it between its own lines' outputs and prompts
             var running = _hosted.RunElsewhere(() => RunOnHostAsync(Run), waiting.Token);
@@ -368,7 +395,7 @@ internal sealed class AttachServer : IAsyncDisposable
 
         // the app's outputs saw the whole list; the client sees only what it can reach (D31)
         var reply = outcome.Kind == OutcomeKind.Help
-            ? outcome with { Result = Result.Success<object>(client.Help) }
+            ? outcome with { Result = Result.Success<object>(_map.For(client.Caller!).Help) }
             : outcome;
 
         // audited before the reply, so a client that has its reply finds the event written
@@ -450,21 +477,18 @@ internal sealed class AttachServer : IAsyncDisposable
         }
     }
 
-    // the command name as typed, before its brackets
-    private static string TypedName(string line)
-    {
-        var open = line.IndexOf('(');
-        return (open >= 0 ? line[..open] : line).Trim();
-    }
-
-    /// <summary>One connection's caller and what it may run, read once when it connects.</summary>
+    /// <summary>
+    /// One connection's caller, read once from the pipe with its first request. What it may run is not kept: the checks
+    /// run for each line (<see cref="AttachMap.Admits"/>, design D34).
+    /// </summary>
     private sealed class Client
     {
-        public Client(ClaimsPrincipal? caller, AttachMap map)
+        /// <summary>Keeps <paramref name="caller"/> and its name.</summary>
+        /// <param name="caller">The caller; null when anonymous.</param>
+        public Client(ClaimsPrincipal? caller)
         {
             Caller = caller;
             Name = caller?.Identity?.Name;
-            (Commands, Help) = caller is null ? (map.Commands, []) : map.For(caller);
         }
 
         /// <summary>The caller; null when anonymous.</summary>
@@ -472,12 +496,6 @@ internal sealed class AttachServer : IAsyncDisposable
 
         /// <summary>The caller's name, as the audit and the refusals give it; null when anonymous.</summary>
         public string? Name { get; }
-
-        /// <summary>The commands the caller may run, <c>Help</c> and <c>Exit</c> included.</summary>
-        public ConsoleCommands Commands { get; }
-
-        /// <summary>What a remote <c>Help()</c> lists for the caller.</summary>
-        public IReadOnlyList<CommandInfo> Help { get; }
     }
 
     /// <summary>Whether a line started running or was dropped while it waited for its turn; the first to decide wins.</summary>
@@ -489,10 +507,15 @@ internal sealed class AttachServer : IAsyncDisposable
 
         private int _state;
 
+        /// <summary>True once the line started running; it then runs to its end.</summary>
         public bool Started => Volatile.Read(ref _state) == Running;
 
+        /// <summary>Starts the line, called by the session once the line's turn has come.</summary>
+        /// <returns>True when it may run; false when the server dropped it first.</returns>
         public bool TryStart() => Interlocked.CompareExchange(ref _state, Running, Waiting) == Waiting;
 
+        /// <summary>Drops the line, called by the server when its time to start is over or the server stops.</summary>
+        /// <returns>True when it never ran and never will; false when it started first.</returns>
         public bool TryDrop() => Interlocked.CompareExchange(ref _state, Dropped, Waiting) == Waiting;
     }
 }

@@ -15,16 +15,36 @@ namespace Commandeer.Cmd.Tests;
 public class AttachEndpointTests
 {
     private string _appName = null!;
+    private string _runtime = null!;
 
     [SetUp]
-    public void SetUp() => _appName = "attach-endpoint-tests-" + Guid.NewGuid().ToString("N")[..12];
+    public void SetUp()
+    {
+        _appName = "attach-endpoint-tests-" + Guid.NewGuid().ToString("N")[..12];
 
-    private async Task<ICommandSession> BuildAttachedAsync()
+        // a runtime folder of the test's own on Linux (short, for the socket path's limit), created by no one yet
+        _runtime = Path.Combine(Path.GetTempPath(), "cmdr-" + Guid.NewGuid().ToString("N")[..8]);
+    }
+
+    [TearDown]
+    public void TearDown()
+    {
+        if (Directory.Exists(_runtime))
+            Directory.Delete(_runtime, recursive: true);
+    }
+
+    private async Task<ICommandSession> BuildAttachedAsync(string? runtimeDirectory = null)
     {
         var app = CommandeerApp.CreateBuilder([]);
         app.EnableAttach(o => o.AppName = _appName);
+        if (runtimeDirectory is not null)
+            AttachExtensions.SetupOf(app).Listen = (name, pid) => AttachEndpoint.Listen(name, pid, null, runtimeDirectory);
         return await app.BuildSessionAsync(typeof(AttachEndpointTests).Assembly);
     }
+
+    private const UnixFileMode Private = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
+    private const UnixFileMode Shared = Private | UnixFileMode.GroupRead | UnixFileMode.GroupExecute;
 
     // the uid as the kernel reports it, independent of the code under test
     private static uint UserIdFromProc() =>
@@ -103,15 +123,35 @@ public class AttachEndpointTests
     [UnsupportedOSPlatform("windows")]
     public async Task Linux_socket_is_private_to_the_user()
     {
-        await using var session = await BuildAttachedAsync();
+        // on a runtime folder of its own: an earlier test's shared folder is never tightened, so it would not count (D34)
+        await using var session = await BuildAttachedAsync(_runtime);
 
-        var path = AttachEndpoint.Describe(_appName, Environment.ProcessId);
+        var path = AttachEndpoint.SocketPath(_appName, Environment.ProcessId, _runtime, UserIdFromProc());
         var folder = Path.GetDirectoryName(path)!;
 
         Assert.Multiple(() =>
         {
-            Assert.That(File.GetUnixFileMode(folder),
-                Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute), "folder 0700");
+            Assert.That(File.GetUnixFileMode(folder), Is.EqualTo(Private), "folder 0700");
+            Assert.That(File.GetUnixFileMode(path), Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite), "socket 0600");
+        });
+    }
+
+    [Test]
+    [Platform("Linux")]
+    [UnsupportedOSPlatform("windows")]
+    public async Task Later_app_leaves_the_folders_mode_alone()
+    {
+        // the folder an app with an operators group made before
+        var folder = Path.Combine(_runtime, "commandeer");
+        Directory.CreateDirectory(folder);
+        File.SetUnixFileMode(folder, Shared);
+
+        await using var session = await BuildAttachedAsync(_runtime);
+        var path = AttachEndpoint.SocketPath(_appName, Environment.ProcessId, _runtime, UserIdFromProc());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.GetUnixFileMode(folder), Is.EqualTo(Shared), "the folder stays 0750: never tightened");
             Assert.That(File.GetUnixFileMode(path), Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite), "socket 0600");
         });
     }

@@ -12,8 +12,10 @@ namespace Commandeer.Cmd.Attach;
 /// <c>commandeer.&lt;app&gt;.&lt;pid&gt;</c>, owned by the current user, with an ACL that admits that user (and the
 /// operators group, if set) and denies NETWORK; elsewhere a Unix domain socket <c>&lt;app&gt;.&lt;pid&gt;.sock</c> in
 /// <c>$XDG_RUNTIME_DIR/commandeer/</c> (or <c>/tmp/commandeer-&lt;uid&gt;/</c>), folder 0700 and socket 0600, or 0750 and
-/// 0660 with the operators group as their group. Opens the server side (<see cref="Listen"/>) and the client side
-/// (<see cref="ConnectAsync"/>), which only talks to a pipe its app's process holds for this user (R8).
+/// 0660 with the operators group as their group; a folder that exists already is never tightened (D34). Only Windows and
+/// Linux are targets: elsewhere every caller is anonymous and the client trusts no socket. Opens the server side
+/// (<see cref="Listen(string, int, string?)"/>) and the client side (<see cref="ConnectAsync"/>), which only talks to a
+/// pipe its app's process holds for this user (R8).
 /// </summary>
 internal static class AttachEndpoint
 {
@@ -201,7 +203,24 @@ internal static class AttachEndpoint
     /// socket file nothing listens on is left over and is replaced.
     /// </exception>
     /// <exception cref="InvalidOperationException"><paramref name="operatorsGroup"/> names no group the system knows.</exception>
-    public static AttachListener Listen(string appName, int processId, string? operatorsGroup = null)
+    public static AttachListener Listen(string appName, int processId, string? operatorsGroup = null) =>
+        OperatingSystem.IsWindows()
+            ? Listen(appName, processId, operatorsGroup, runtimeDirectory: null)
+            : Listen(appName, processId, operatorsGroup, Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"));
+
+    /// <summary>
+    /// Opens the server side of an app's attach pipe as <see cref="Listen(string, int, string?)"/> does, with the socket
+    /// in the folder of <paramref name="runtimeDirectory"/> (<see cref="SocketPath"/>) instead of
+    /// <c>XDG_RUNTIME_DIR</c>'s, so tests on Linux have a socket folder of their own. Ignored on Windows.
+    /// </summary>
+    /// <param name="appName">The app's name.</param>
+    /// <param name="processId">This process's id.</param>
+    /// <param name="operatorsGroup">A group admitted besides the user; none when null.</param>
+    /// <param name="runtimeDirectory">Stands for <c>XDG_RUNTIME_DIR</c>; null or empty for the <c>/tmp</c> fallback.</param>
+    /// <returns>The listener; disposing it closes the pipe (and removes the socket file).</returns>
+    /// <exception cref="IOException">As for <see cref="Listen(string, int, string?)"/>.</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="operatorsGroup"/> names no group the system knows.</exception>
+    internal static AttachListener Listen(string appName, int processId, string? operatorsGroup, string? runtimeDirectory)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -210,7 +229,7 @@ internal static class AttachEndpoint
         }
 
         uint? gid = operatorsGroup is null ? null : (uint)ResolveGroup(operatorsGroup);
-        return new SocketListener(Describe(appName, processId), gid);
+        return new SocketListener(SocketPath(appName, processId, runtimeDirectory, UserId()), gid);
     }
 
     /// <summary>
@@ -317,7 +336,7 @@ internal static class AttachEndpoint
             stream = new NetworkStream(socket, ownsSocket: true);
         }
 
-        if (!IsTrusted(stream, processId, UserId()))
+        if (!IsTrusted(stream, processId, TrustedUserId()))
         {
             await stream.DisposeAsync();
             throw new UntrustedPipeException(appName, processId);
@@ -367,6 +386,12 @@ internal static class AttachEndpoint
     /// <returns>The uid.</returns>
     public static uint UserId() => OperatingSystem.IsWindows() ? 0 : UnixAccounts.UserId();
 
+    /// <summary>
+    /// The uid whose socket <see cref="ConnectAsync"/> trusts on Linux: <see cref="UserId"/>, replaced by tests that make
+    /// the client see a socket of another user (design D34).
+    /// </summary>
+    internal static Func<uint> TrustedUserId { get; set; } = UserId;
+
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint serverProcessId);
@@ -379,9 +404,14 @@ internal static class AttachEndpoint
         private readonly PipeSecurity _security;
         private NamedPipeServerStream? _waiting;
 
-        // the first instance is created at once, so the pipe exists as soon as the server is started; it must be the
-        // pipe's first instance, so a pipe that exists already (another session with this name, or a squatter) is
-        // never joined
+        /// <summary>
+        /// Creates the pipe's first instance at once, so the pipe exists as soon as the server is started. It must be
+        /// the pipe's first instance, so a pipe that exists already (another session with this name, or a squatter) is
+        /// never joined.
+        /// </summary>
+        /// <param name="name">The pipe's name (<see cref="PipeName"/>).</param>
+        /// <param name="operators">The operators group's SID; none when null.</param>
+        /// <exception cref="IOException">The pipe exists already.</exception>
         public PipeListener(string name, SecurityIdentifier? operators)
         {
             _name = name;
@@ -397,6 +427,13 @@ internal static class AttachEndpoint
             }
         }
 
+        /// <summary>
+        /// Waits for a client on the waiting instance and hands it over; the next client gets a fresh instance.
+        /// </summary>
+        /// <param name="cancellationToken">Stops the wait.</param>
+        /// <returns>The connected instance, owned by the caller.</returns>
+        /// <exception cref="ObjectDisposedException">The listener was disposed.</exception>
+        /// <exception cref="IOException">A client connected and left before the wait; the next call has a fresh instance.</exception>
         public override async Task<Stream> AcceptAsync(CancellationToken cancellationToken)
         {
             var pipe = _waiting ?? throw new ObjectDisposedException(nameof(PipeListener));
@@ -418,6 +455,8 @@ internal static class AttachEndpoint
             return pipe;
         }
 
+        /// <summary>Closes the waiting instance, so the pipe goes once the open connections end.</summary>
+        /// <returns>A completed task.</returns>
         public override ValueTask DisposeAsync()
         {
             var waiting = _waiting;
@@ -426,7 +465,9 @@ internal static class AttachEndpoint
             return ValueTask.CompletedTask;
         }
 
-        // later instances join the pipe this listener created first
+        /// <summary>A new instance of the pipe with its security; later instances join the one created first.</summary>
+        /// <param name="first"><see cref="PipeOptions.FirstPipeInstance"/> for the first one, so an existing pipe is never joined.</param>
+        /// <returns>The instance, not connected yet.</returns>
         private NamedPipeServerStream Create(PipeOptions first = PipeOptions.None) =>
             NamedPipeServerStreamAcl.Create(
                 _name, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
@@ -435,7 +476,9 @@ internal static class AttachEndpoint
 
     /// <summary>
     /// The Linux side: a Unix domain socket in a folder only the user can open, the file itself 0600; with an operators
-    /// group, folder 0750 and socket 0660, both given to that group.
+    /// group, folder 0750 and socket 0660, both given to that group. The folder is shared by the user's apps, so one
+    /// that exists already keeps its mode (an app with operators widens it to 0750 and gives it its group): a later app
+    /// never locks operators out of an earlier app's socket (design D34).
     /// </summary>
     [UnsupportedOSPlatform("windows")]
     private sealed class SocketListener : AttachListener
@@ -448,16 +491,27 @@ internal static class AttachEndpoint
         private readonly string _path;
         private readonly Socket _socket;
 
+        /// <summary>Prepares the folder, removes a socket file nothing listens on, and binds and listens on the socket.</summary>
+        /// <param name="path">The socket path (<see cref="SocketPath"/>).</param>
+        /// <param name="operators">The operators group's gid; none when null.</param>
+        /// <exception cref="IOException">The path is too long, or a socket by that path is in use.</exception>
+        /// <exception cref="UnauthorizedAccessException">The folder exists and is not the user's own.</exception>
         public SocketListener(string path, uint? operators)
         {
             CheckSocketPath(path);
             _path = path;
             var folder = Path.GetDirectoryName(path)!;
 
+            // a new folder gets this app's mode; an existing one keeps its own, re-applied so that one which is not the
+            // user's own still fails here, and is only ever widened for operators, never tightened (D34)
+            var existed = Directory.Exists(folder);
             Directory.CreateDirectory(folder, FolderMode);
             if (operators is { } folderGroup)
                 UnixAccounts.SetGroup(folder, folderGroup);
-            File.SetUnixFileMode(folder, operators is null ? FolderMode : GroupFolderMode);
+            var mode = operators is null ? FolderMode : GroupFolderMode;
+            if (existed)
+                mode = File.GetUnixFileMode(folder) | (operators is null ? UnixFileMode.None : GroupFolderMode);
+            File.SetUnixFileMode(folder, mode);
 
             // a socket left by a process that had the same id before is removed; one that something listens on is not
             if (File.Exists(path))
@@ -483,12 +537,19 @@ internal static class AttachEndpoint
             }
         }
 
+        /// <summary>Waits for the next client on the socket.</summary>
+        /// <param name="cancellationToken">Stops the wait.</param>
+        /// <returns>The client's connection, owned by the caller.</returns>
+        /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+        /// <exception cref="ObjectDisposedException">The listener was disposed.</exception>
         public override async Task<Stream> AcceptAsync(CancellationToken cancellationToken)
         {
             var client = await _socket.AcceptAsync(cancellationToken);
             return new NetworkStream(client, ownsSocket: true);
         }
 
+        /// <summary>Closes the socket and removes its file; the folder stays for the user's other apps.</summary>
+        /// <returns>A completed task.</returns>
         public override ValueTask DisposeAsync()
         {
             _socket.Dispose();
@@ -498,7 +559,7 @@ internal static class AttachEndpoint
     }
 }
 
-/// <summary>The server side of an attach pipe (<see cref="AttachEndpoint.Listen"/>): accepts one client at a time.</summary>
+/// <summary>The server side of an attach pipe (<see cref="AttachEndpoint.Listen(string, int, string?)"/>): accepts one client at a time.</summary>
 internal abstract class AttachListener : IAsyncDisposable
 {
     /// <summary>Waits for the next client.</summary>
