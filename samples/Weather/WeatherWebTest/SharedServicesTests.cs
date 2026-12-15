@@ -21,7 +21,11 @@ public sealed class SharedServicesTests
     public void SetUp()
     {
         _seen = new StoreSeenByRequests();
-        _app = new WeatherWebApp(testServices: services => services.AddSingleton<IStartupFilter>(_seen));
+        _app = new WeatherWebApp(testServices: services =>
+        {
+            services.AddSingleton<IStartupFilter>(_seen);
+            services.AddSingleton<TimeProvider>(Clock.At());
+        });
     }
 
     [TearDown]
@@ -34,18 +38,21 @@ public sealed class SharedServicesTests
         var root = _app.Services;
         var store = root.GetRequiredService<IWeatherStore>();
         var noon = root.GetRequiredService<TimeProvider>().GetLocalNow().Date.AddHours(12);
+        var reading = TestReading.At(noon);
+        Assert.That(store.Forecast("Oslo", 1).Hours.Single(h => h.Time == noon), Is.Not.EqualTo(reading),
+            "the generated hour differs from the reading");
 
         var cities = await http.GetFromJsonAsync<string[]>("/api/cities");
         using var scope = root.CreateScope();
         var dispatcher = scope.ServiceProvider.GetRequiredService<IDispatcher>();
-        var added = await dispatcher.SendAsync(new AddReadingCommand("Oslo", noon, -4, 0, 100));
+        var added = await dispatcher.SendAsync(
+            new AddReadingCommand("Oslo", noon, reading.TemperatureC, reading.RainMm, reading.CloudCoverPercent));
         var listed = await dispatcher.SendAsync(new CitiesQuery());
 
         Assert.Multiple(() =>
         {
             Assert.That(added.IsSuccess, Is.True, () => added.Error.ToString());
-            Assert.That(store.Forecast("Oslo", 1).Hours.Single(h => h.Time == noon),
-                Is.EqualTo(new HourlyWeather(noon, -4, 0, 100)));
+            Assert.That(store.Forecast("Oslo", 1).Hours.Single(h => h.Time == noon), Is.EqualTo(reading));
             Assert.That(listed.Value, Is.EqualTo(cities));
             Assert.That(_seen.Store, Is.SameAs(store), "a request scope");
             Assert.That(scope.ServiceProvider.GetRequiredService<IWeatherStore>(), Is.SameAs(store), "a dispatcher scope");

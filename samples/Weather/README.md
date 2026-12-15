@@ -177,9 +177,8 @@ dotnet run --project samples/Weather/WeatherWeb
 Weather__OpsRole=$(id -gn) dotnet run --project samples/Weather/WeatherWeb
 ```
 
-Window 2 goes to the build output and sends lines (in bash `./WeatherWeb`, `$?`, `curl` and `$(date +%F)` in place of
-`.\WeatherWeb.exe`, `$LASTEXITCODE`, `curl.exe` and `$(Get-Date -Format yyyy-MM-dd)`). Each `-r` prints the JSON reply
-and sets the exit code (A3, design D27): 0 success, 1 a failed result, 2 a line that does not parse, 70 no running app.
+Window 2 goes to the build output and sends lines, in PowerShell or in bash. Each `-r` prints the JSON reply and sets
+the exit code (A3, design D27): 0 success, 1 a failed result, 2 a line that does not parse, 70 no running app.
 
 ```powershell
 cd samples/Weather/WeatherWeb/bin/Debug/net8.0
@@ -190,6 +189,17 @@ curl.exe http://localhost:5280/api/cities
 curl.exe "http://localhost:5280/api/forecast?city=Oslo&days=1"   # 12:00 is -4 °C, 0 mm, 100 %
 .\WeatherWeb.exe -r "Forecast(Atlantis, 1)"; $LASTEXITCODE       # "code":"NotFound", then 1
 .\WeatherWeb.exe -r "Forecast(Oslo"; $LASTEXITCODE               # "kind":"parseError", then 2
+```
+
+```bash
+cd samples/Weather/WeatherWeb/bin/Debug/net8.0
+curl http://localhost:5280/api/cities
+curl http://localhost:5280/api/cities
+./WeatherWeb -r "Requests()"; echo $?                            # "value":2, then 0
+./WeatherWeb -r "AddReading(Oslo, $(date +%F)T12:00, -4, 0, 100)"; echo $?    # 0
+curl "http://localhost:5280/api/forecast?city=Oslo&days=1"       # 12:00 is -4 °C, 0 mm, 100 %
+./WeatherWeb -r "Forecast(Atlantis, 1)"; echo $?                 # "code":"NotFound", then 1
+./WeatherWeb -r "Forecast(Oslo"; echo $?                         # "kind":"parseError", then 2
 ```
 
 `Requests()` answers 2 on a fresh app with no page open: the counter the two HTTP calls changed, in the running
@@ -203,6 +213,11 @@ and starts no web server, so nothing listens on the port; `-r` now finds no app:
 ```powershell
 .\WeatherWeb.exe -p "Cities()"; $LASTEXITCODE                    # the cities, then 0
 .\WeatherWeb.exe -r "Cities()"; $LASTEXITCODE                    # No running WeatherWeb accepts -r. ..., then 70
+```
+
+```bash
+./WeatherWeb -p "Cities()"; echo $?                              # the cities, then 0
+./WeatherWeb -r "Cities()"; echo $?                              # No running WeatherWeb accepts -r. ..., then 70
 ```
 
 `WeatherWebProcessTests` does the same with real processes on both CI jobs: it starts the built `WeatherWeb` on a free

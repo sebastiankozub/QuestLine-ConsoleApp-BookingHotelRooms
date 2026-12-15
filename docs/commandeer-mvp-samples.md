@@ -440,19 +440,24 @@ When the app runs under another account (an IIS application pool, a service acco
 
 ```csharp
 await using var app = await WeatherWebProcess.StartAsync();               // W3: real Kestrel on a free port
+var noon = DateTime.Today.AddHours(12);                                   // read once for the whole test
+var reading = TestReading.At(noon);                                       // -4 °C, 5 mm, 100 %: never generated
+var before = await NoonInOsloAsync(app, noon);                            // GET /api/forecast?city=Oslo&days=1, its 12:00 hour
+Assert.That(before, Is.Not.EqualTo(reading));
 
-var added = await Cli.RunAsync("-r", AddReadingLine, "--pid", app.Id.ToString());   // AddReading(Oslo, <today>T12:00, -4, 0, 100)
-var noon = await NoonInOsloAsync(app);                                    // GET /api/forecast?city=Oslo&days=1, its 12:00 hour
+var added = await Cli.RunAsync("-r", TestReading.Line(noon), "--pid", app.Id.ToString());   // AddReading(Oslo, <today>T12:00, -4, 5, 100)
+var after = await NoonInOsloAsync(app, noon);
 
 Assert.That(added.Code, Is.EqualTo(0), added.Error);
-Assert.That(noon, Is.EqualTo(new HourlyWeather(Noon, -4, 0, 100)));
+Assert.That(after, Is.EqualTo(reading));
 ```
 
 `WeatherWebProcess` runs the built apphost from the test output folder and `Cli.RunAsync(args)` runs it again as a
 second process, returning the exit code, stdout and stderr (`WeatherWebProcessTests`, W3). The test takes a free port,
-starts the built app with `--urls http://127.0.0.1:<port>` and `Weather__OpsRole` set to a group the test account has,
-waits for `GET /health`, and passes `--pid` to every `-r` (design D35). It runs on both CI jobs and in
-`nightctl gate -Linux`.
+starts the built app with `--urls http://127.0.0.1:<port>` and `Weather__OpsRole` set to a group the test account
+has, waits for `GET /health`, and passes `--pid` to every `-r` (design D35). The reading it adds has more rain than
+the generator ever makes (at most 2.6 mm), and the test checks that the hour differs before it adds the reading, so
+it fails whenever the reading is not added (F24). It runs on both CI jobs and in `nightctl gate -Linux`.
 
 ---
 

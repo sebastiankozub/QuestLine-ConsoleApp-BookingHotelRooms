@@ -17,7 +17,8 @@ public sealed class ForecastEndpointTests
     private WeatherWebApp _app = null!;
 
     [SetUp]
-    public void SetUp() => _app = new WeatherWebApp();
+    public void SetUp() =>
+        _app = new WeatherWebApp(testServices: services => services.AddSingleton<TimeProvider>(Clock.At()));
 
     [TearDown]
     public void TearDown() => _app.Dispose();
@@ -94,17 +95,21 @@ public sealed class ForecastEndpointTests
     {
         using var http = _app.CreateClient();
         var noon = _app.Services.GetRequiredService<TimeProvider>().GetLocalNow().Date.AddHours(12);
+        var reading = TestReading.At(noon);
+        var before = await http.GetFromJsonAsync<WeatherForecast>("/api/forecast?city=Oslo&days=1");
+        Assert.That(before!.Hours.Single(h => h.Time == noon), Is.Not.EqualTo(reading),
+            "the generated hour differs from the reading");
 
         using (var scope = _app.Services.CreateScope())
         {
             var added = await scope.ServiceProvider.GetRequiredService<IDispatcher>()
-                .SendAsync(new AddReadingCommand("Oslo", noon, -4, 0, 100));
+                .SendAsync(new AddReadingCommand("Oslo", noon, reading.TemperatureC, reading.RainMm, reading.CloudCoverPercent));
             Assert.That(added.IsSuccess, Is.True, () => added.Error.ToString());
         }
 
         var forecast = await http.GetFromJsonAsync<WeatherForecast>("/api/forecast?city=Oslo&days=1");
 
-        Assert.That(forecast!.Hours.Single(h => h.Time == noon), Is.EqualTo(new HourlyWeather(noon, -4, 0, 100)));
+        Assert.That(forecast!.Hours.Single(h => h.Time == noon), Is.EqualTo(reading));
     }
 
     [Test]

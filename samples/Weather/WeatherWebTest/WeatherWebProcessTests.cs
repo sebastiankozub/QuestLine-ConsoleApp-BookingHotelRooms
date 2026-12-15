@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
@@ -66,24 +65,28 @@ public sealed class WeatherWebProcessTests
     public async Task Reading_added_with_r_shows_in_the_next_forecast()
     {
         await using var app = await WeatherWebProcess.StartAsync();
-        var reading = new HourlyWeather(Noon, -4, 0, 100);
-        Assume.That(await NoonInOsloAsync(app), Is.Not.EqualTo(reading), "the generated hour differs from the reading");
+        var noon = DateTime.Today.AddHours(12);
+        var reading = TestReading.At(noon);
+        var before = await NoonInOsloAsync(app, noon);
+        Assert.That(before, Is.Not.EqualTo(reading), "the generated hour differs from the reading");
 
-        var added = await Cli.RunAsync("-r", AddReadingLine, "--pid", app.Id.ToString());
-        var noon = await NoonInOsloAsync(app);
+        var added = await Cli.RunAsync("-r", TestReading.Line(noon), "--pid", app.Id.ToString());
+        var after = await NoonInOsloAsync(app, noon);
 
         Assert.That(added.Code, Is.EqualTo(0), added.Error);
-        Assert.That(noon, Is.EqualTo(reading));
+        Assert.That(after, Is.EqualTo(reading));
     }
 
     [Test]
     public async Task AddReading_without_the_Ops_role_is_forbidden()
     {
         await using var app = await WeatherWebProcess.StartAsync($"a-role-nobody-has-{Guid.NewGuid():N}");
-        var before = await NoonInOsloAsync(app);
+        var noon = DateTime.Today.AddHours(12);
+        var before = await NoonInOsloAsync(app, noon);
+        Assert.That(before, Is.Not.EqualTo(TestReading.At(noon)), "the generated hour differs from the reading");
 
-        var added = await Cli.RunAsync("-r", AddReadingLine, "--pid", app.Id.ToString());
-        var after = await NoonInOsloAsync(app);
+        var added = await Cli.RunAsync("-r", TestReading.Line(noon), "--pid", app.Id.ToString());
+        var after = await NoonInOsloAsync(app, noon);
 
         Assert.Multiple(() =>
         {
@@ -159,18 +162,17 @@ public sealed class WeatherWebProcessTests
         Assert.That(forecast.Code, Is.EqualTo(1), forecast.Error);
     }
 
-    /// <summary>Today 12:00 on this machine, the hour the tests add a reading for: the app shares the local date.</summary>
-    private static DateTime Noon => DateTime.Today.AddHours(12);
-
-    /// <summary>The <c>AddReading</c> line of rows 4 and 5: Oslo, today 12:00, -4 °C, no rain, overcast.</summary>
-    private static string AddReadingLine =>
-        $"AddReading(Oslo, {Noon.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture)}, -4, 0, 100)";
-
-    /// <summary>Today's 12:00 hour of <c>GET /api/forecast?city=Oslo&amp;days=1</c>.</summary>
-    private static async Task<HourlyWeather> NoonInOsloAsync(WeatherWebProcess app)
+    /// <summary>
+    /// The <paramref name="noon"/> hour of <c>GET /api/forecast?city=Oslo&amp;days=1</c>. A test reads today's noon
+    /// (<c>DateTime.Today</c>, the app shares the local date) once and passes it to every call.
+    /// </summary>
+    /// <param name="app">The running app.</param>
+    /// <param name="noon">Today 12:00, as the test read it.</param>
+    /// <returns>The forecast's hour at <paramref name="noon"/>.</returns>
+    private static async Task<HourlyWeather> NoonInOsloAsync(WeatherWebProcess app, DateTime noon)
     {
         var forecast = await app.Http.GetFromJsonAsync<WeatherForecast>("/api/forecast?city=Oslo&days=1");
-        return forecast!.Hours.Single(hour => hour.Time == Noon);
+        return forecast!.Hours.Single(hour => hour.Time == noon);
     }
 
     /// <summary>The strings of a JSON array, such as the reply of <c>Cities()</c>.</summary>

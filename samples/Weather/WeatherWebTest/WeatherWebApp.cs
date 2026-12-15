@@ -49,11 +49,14 @@ internal static class Remote
     /// <summary>Sends <paramref name="line"/> with <c>-r</c> and returns the exit code and what was written.</summary>
     /// <param name="line">The line to run in the app.</param>
     /// <returns>The exit code, stdout and stderr.</returns>
+    /// <exception cref="TimeoutException">The client did not finish within <see cref="Patience"/>; the message names the
+    /// line and holds what the client wrote so far.</exception>
     public static async Task<(int Code, string Out, string Error)> RunAsync(string line)
     {
         var (savedOut, savedError) = (Console.Out, Console.Error);
-        using var output = new StringWriter();
-        using var error = new StringWriter();
+        // not disposed: after a timeout the client may still write to them, and a StringWriter holds no resource
+        var output = new StringWriter();
+        var error = new StringWriter();
         Console.SetOut(output);
         Console.SetError(error);
         try
@@ -62,6 +65,11 @@ internal static class Remote
                 .TryRunClientAsync(["-r", line, "--pid", Environment.ProcessId.ToString()])
                 .WaitAsync(Patience);
             Assert.That(ran, Is.True, "the client ran");
+        }
+        catch (TimeoutException timeout)
+        {
+            throw new TimeoutException(
+                $"-r \"{line}\" gave no reply within {Patience.TotalSeconds} s. Stdout: {output}; stderr: {error}", timeout);
         }
         finally
         {

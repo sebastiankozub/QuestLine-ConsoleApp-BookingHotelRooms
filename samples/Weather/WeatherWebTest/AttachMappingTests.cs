@@ -18,15 +18,24 @@ public sealed class AttachMappingTests
         Environment.ExitCode = 0;
     }
 
-    /// <summary>Starts the app with <c>Weather:OpsRole</c> set to <paramref name="opsRole"/>.</summary>
+    /// <summary>
+    /// Starts the app with <c>Weather:OpsRole</c> set to <paramref name="opsRole"/>, on the fixed clock of
+    /// <see cref="Clock.At"/> so "today" cannot move while a test runs.
+    /// </summary>
+    /// <param name="opsRole">The role <c>AddReading</c> requires.</param>
+    /// <returns>The app's store.</returns>
     private IWeatherStore Start(string opsRole)
     {
-        _app = new WeatherWebApp(new Dictionary<string, string> { ["Weather:OpsRole"] = opsRole });
+        _app = new WeatherWebApp(
+            new Dictionary<string, string> { ["Weather:OpsRole"] = opsRole },
+            services => services.AddSingleton<TimeProvider>(Clock.At()));
         return _app.Services.GetRequiredService<IWeatherStore>();
     }
 
     private static string NobodysRole() => "a-role-nobody-has-" + Guid.NewGuid().ToString("N");
 
+    /// <summary>Today 12:00 by the app's clock; a test reads it once.</summary>
+    /// <returns>The hour the test adds a reading for.</returns>
     private DateTime Noon() => _app.Services.GetRequiredService<TimeProvider>().GetLocalNow().Date.AddHours(12);
 
     [Test]
@@ -60,15 +69,18 @@ public sealed class AttachMappingTests
     public async Task AddReading_is_refused_without_the_Ops_role()
     {
         var store = Start(NobodysRole());
+        var noon = Noon();
         var before = store.Forecast("Oslo", 1).Hours;
 
-        var added = await Remote.RunAsync($"AddReading(Oslo, {Noon():yyyy-MM-dd}T12:00, -4, 0, 100)");
+        var added = await Remote.RunAsync(TestReading.Line(noon));
+        var after = store.Forecast("Oslo", 1).Hours;
 
         Assert.Multiple(() =>
         {
             Assert.That(added.Code, Is.EqualTo(1), added.Error);
             Assert.That(Remote.Reply(added.Out).GetProperty("error").GetProperty("code").GetString(), Is.EqualTo("Forbidden"));
-            Assert.That(store.Forecast("Oslo", 1).Hours, Is.EqualTo(before));
+            Assert.That(after, Is.EqualTo(before));
+            Assert.That(after.Single(h => h.Time == noon), Is.Not.EqualTo(TestReading.At(noon)), "the reading was not added");
         });
     }
 
@@ -77,14 +89,15 @@ public sealed class AttachMappingTests
     {
         var store = Start(Remote.GroupOfTheTestAccount());
         var noon = Noon();
+        var before = store.Forecast("Oslo", 1).Hours.Single(h => h.Time == noon);
+        Assert.That(before, Is.Not.EqualTo(TestReading.At(noon)), "the generated hour differs from the reading");
 
-        var added = await Remote.RunAsync($"AddReading(Oslo, {noon:yyyy-MM-dd}T12:00, -4, 0, 100)");
+        var added = await Remote.RunAsync(TestReading.Line(noon));
 
         Assert.Multiple(() =>
         {
             Assert.That(added.Code, Is.EqualTo(0), added.Error + added.Out);
-            Assert.That(store.Forecast("Oslo", 1).Hours.Single(h => h.Time == noon),
-                Is.EqualTo(new HourlyWeather(noon, -4, 0, 100)));
+            Assert.That(store.Forecast("Oslo", 1).Hours.Single(h => h.Time == noon), Is.EqualTo(TestReading.At(noon)));
         });
     }
 }
