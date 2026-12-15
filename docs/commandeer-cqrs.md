@@ -25,10 +25,10 @@ State as of December 2026.
 | One dispatcher, a DI scope per request | ✅ | `Commandeer.Cqrs/Dispatcher.cs` |
 | Outcomes are values, not exceptions | ✅ | `Result`, `Result<T>`, `Error`, compared by value |
 | Errors carry a code and per-field details | ✅ | `Error` codes `Parse` … `Cancelled`, `ErrorDetail(Field, Message)` (C1) |
-| Rules run before the handler | ✅ | `IValidator<T>`, run by the dispatcher |
+| Rules run before the handler | ✅ | FluentValidation's `AbstractValidator<T>`, found by the scan, run by the built-in `ValidationBehavior`; all failures at once (C4) |
 | Handlers know nothing about the console | ✅ | the session sends; the app's shell only displays |
 | Handlers depend on ports the app defines | ✅ | any service registered in DI |
-| Cross-cutting behaviour written once | 🟡 | an app's `IPipelineBehavior<TRequest, TResponse>`, registered with `AddCommandeerBehavior` (C2); exceptions and cancellation in the built-in `ExceptionBehavior` (C3); validation is still in the dispatcher (C4) |
+| Cross-cutting behaviour written once | 🟡 | an app's `IPipelineBehavior<TRequest, TResponse>`, registered with `AddCommandeerBehavior` (C2); exceptions and cancellation in the built-in `ExceptionBehavior` (C3); validation in the built-in `ValidationBehavior` (C4); logging still to come (C5) |
 | Commands can announce what happened | ❌ | no events (C6) |
 
 ### 1.2 Left to the application
@@ -71,8 +71,9 @@ caller would need a follow-up query just to learn the id.
 * The handler is resolved from a new DI scope per request, so scoped services behave as in a web request.
 * Handlers are registered by scanning the assemblies the app passes in. Two handlers for one request
   fail at startup.
-* Registered `IValidator<TRequest>` instances run first; the first failure is returned.
-* The app's registered `IPipelineBehavior<TRequest, TResponse>`s then run around the handler in ascending
+* Validators (FluentValidation's `IValidator<T>`, usually `AbstractValidator<T>`) are registered by the same
+  scan, as transient; a handler or validator already registered with the same class is not added again.
+* The registered `IPipelineBehavior<TRequest, TResponse>`s run around the handler in ascending
   `Order` (equal orders in registration order), each resolved in the request's scope (C2). A behaviour can
   return its own result without calling the next step.
 * The built-in `ExceptionBehavior` (`Order` -400, registered by `AddCommandeerCqrs`) turns an unexpected
@@ -80,6 +81,10 @@ caller would need a follow-up query just to learn the id.
   (id 3f2a9c1b)." and logs the exception at Error under the same id; the caller's own cancellation becomes
   `Error.Cancelled` "<Name> was cancelled." (C3). A handler's own timeout (an `OperationCanceledException`
   while the caller's token is not cancelled) is a fault like any other. The dispatcher itself catches nothing.
+* The built-in `ValidationBehavior` (`Order` -200, registered by `AddCommandeerCqrs`) runs every validator of
+  the request, resolved in its scope, and returns all failures in one `Error.Validation`: the message joins the
+  failures' texts with a space, and each detail is the property path in camelCase with the failure's text (C4).
+  A validator that throws, or cannot be built, is a fault for `ExceptionBehavior`.
 
 ### 2.3 Outcomes as values
 
@@ -92,8 +97,8 @@ A failure takes one of two channels, depending on its kind:
 
 * **One catch for everyone.** `ExceptionBehavior` (C3) catches every exception
   except the caller's own cancellation and turns it into `Error.Unexpected`. `SendAsync` therefore always returns a
-  `Result`: the app needs no `try/catch` around it, and handlers need none inside. Until C4 Commandeer's
-  validators run before the chain, so a validator that throws still reaches the caller (D39).
+  `Result`: the app needs no `try/catch` around it, and handlers need none inside. Validation runs inside it, so
+  a validator that throws is `Error.Unexpected` too (C4).
 * **Catch in a handler only to translate a specific exception** into a meaningful error, for example
   `IOException` on save into `Error.Conflict("orders file is locked")`. Never a catch-all.
 * **Do not throw for expected cases.** If the user can cause it, return it. The signature then says how
@@ -120,10 +125,10 @@ request → Exception → Logging → Validation → [app's own behaviours] → 
   scanned. The built-ins get orders -400 to -100, so an app's behaviour (default 0) runs inside them.
 * ✅ The dispatcher's `try/catch` became `ExceptionBehavior`: a fault is `Error.Unexpected` with an id that
   matches the logged exception, and the caller's cancellation is `Error.Cancelled` (C3).
-* The validator loop becomes `ValidationBehavior` on FluentValidation: every `AbstractValidator<TRequest>`
+* ✅ The validator loop became `ValidationBehavior` on FluentValidation: every `AbstractValidator<TRequest>`
   found by scanning runs, and all failures come back in one `Error.Validation` whose details name each
   field (C4). Commandeer's own `IValidator<T>` is removed; the booking validators and `BookingRules`
-  become `AbstractValidator<T>` classes.
+  became `AbstractValidator<T>` classes.
 * `LoggingBehavior` records request name, outcome and duration (C5).
 
 Behaviours see whether a request is a command or a query, so an app's own behaviour can act on commands

@@ -1,3 +1,4 @@
+using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Cqrs.Abstractions;
 using Commandeer.Cqrs;
@@ -272,10 +273,9 @@ public sealed class PipelineBehaviorTests
             Task.FromResult(Result.Success(marker.Id));
     }
 
-    private sealed class PositivePing : IValidator<Ping>
+    private sealed class PositivePing : AbstractValidator<Ping>
     {
-        public Result Validate(Ping request) =>
-            request.Value > 0 ? Result.Success() : Error.Validation("Value must be positive.");
+        public PositivePing() => RuleFor(p => p.Value).GreaterThan(0).WithMessage("Value must be positive.");
     }
 
     private abstract class Tracing(TraceLog trace, string name) : IPipelineBehavior<Ping, int>

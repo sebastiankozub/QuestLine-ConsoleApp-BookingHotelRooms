@@ -184,9 +184,8 @@ Assert.That(run.Outcomes.Single().Result.Value, Is.EqualTo("B-0001"));
 ## 2. Weather library (shared)
 
 **Slice:** D1 (done; events added with C6). One class library, `samples/Weather/WeatherSample`, referenced by
-both weather apps. It needs only `Commandeer.Cqrs.Abstractions` and the DI abstractions; C4 adds
-FluentValidation. D1 came before C4, so its validators use today's `IValidator<T>` (shown below) and move to
-`AbstractValidator<T>` when C4 ports the validators. Forecasts cover whole days from today's local midnight,
+both weather apps. It needs only `Commandeer.Cqrs.Abstractions`, the DI abstractions and FluentValidation
+12.0.0, which C4 added: its validators are `AbstractValidator<T>` classes (shown below). Forecasts cover whole days from today's local midnight,
 taken from a `TimeProvider`; a reading replaces the hour it falls in.
 
 ```csharp
@@ -207,14 +206,12 @@ public interface IWeatherStore                                    // public: a h
     void Add(string city, HourlyWeather reading);
 }
 
-internal sealed class ForecastValidator : IValidator<ForecastQuery>   // AbstractValidator<T> from C4
+internal sealed class ForecastValidator : AbstractValidator<ForecastQuery>          // C4
 {
-    public Result Validate(ForecastQuery query) =>
-        query.Days is >= 1 and <= 14
-            ? Result.Success()
-            : Error.Validation("days must be between 1 and 14.", new ErrorDetail("days", "must be between 1 and 14."));
+    public ForecastValidator() =>
+        RuleFor(q => q.Days).InclusiveBetween(1, 14).WithMessage("days must be between 1 and 14.");
 }
-// AddReadingValidator: rain not negative, cloud cover 0–100, a detail per bad field
+// AddReadingValidator: temperature and rain finite, rain not negative, cloud cover 0–100, a detail per bad field
 
 internal sealed class ForecastHandler(IWeatherStore store) : IQueryHandler<ForecastQuery, WeatherForecast>
 {

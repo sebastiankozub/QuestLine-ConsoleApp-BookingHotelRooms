@@ -43,6 +43,14 @@ public class ConsoleCommandsTests
         public int Value { get; } = Value > 0 ? Value : throw new ArgumentException("must be positive", "");
     }
 
+    private sealed record CountCommand : ICommand
+    {
+        public CountCommand(int count) =>
+            Count = count > 0 ? count : throw new ArgumentOutOfRangeException(nameof(count), "must be positive");
+
+        public int Count { get; }
+    }
+
     private record BrokenCommand(int Value) : ICommand
     {
         public int Value { get; } = Value < 0 ? Value : throw new InvalidOperationException("boom");
@@ -213,6 +221,15 @@ public class ConsoleCommandsTests
     }
 
     [Test]
+    public void ArgumentExceptionWithParameter_HasTheParameterAsDetail()
+    {
+        var commands = new ConsoleCommands([typeof(CountCommand)]);
+
+        Assert.That(commands.Parse("Count(0)").Error, Is.EqualTo(Error.Validation(
+            "'count': must be positive Usage: Count(count)", new ErrorDetail("count", "must be positive"))));
+    }
+
+    [Test]
     public void OtherConstructorException_StaysUnexpected()
     {
         var commands = new ConsoleCommands([typeof(BrokenCommand)]);
@@ -224,7 +241,8 @@ public class ConsoleCommandsTests
     public void ValueRejectedByTheRequest_IsAValidationError()
     {
         Assert.That(Commands.Parse("Picky(0)").Error, Is.EqualTo(
-            Error.Validation("'value': Specified argument was out of the range of valid values. Usage: Picky(value)")));
+            Error.Validation("'value': Specified argument was out of the range of valid values. Usage: Picky(value)",
+                new ErrorDetail("value", "Specified argument was out of the range of valid values."))));
     }
 
     [Test]

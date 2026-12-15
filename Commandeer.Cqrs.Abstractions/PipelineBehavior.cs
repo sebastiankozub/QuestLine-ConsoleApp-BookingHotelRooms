@@ -21,8 +21,9 @@ public interface IPipelineBehavior<in TRequest, TResponse> where TRequest : IReq
 {
     /// <summary>
     /// Where this behaviour runs among the others: a lower value runs further outside. The default, 0, runs
-    /// inside Commandeer's own behaviours (exceptions, logging, validation and events, all below 0), so it sees
-    /// only valid requests; a value below theirs runs outside them. Equal values run in registration order.
+    /// inside Commandeer's own behaviours (exceptions at -400, logging, validation at -200 and events, all below 0),
+    /// so it sees only valid requests; a value below -200 runs outside validation and sees invalid requests and
+    /// their <c>Validation</c> failures. Equal values run in registration order.
     /// </summary>
     int Order => 0;
 

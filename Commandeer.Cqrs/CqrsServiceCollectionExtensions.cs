@@ -12,21 +12,28 @@ namespace Commandeer.Cqrs;
 public static class CqrsServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the dispatcher, the built-in <see cref="ExceptionBehavior{TRequest, TResponse}"/> and every handler
-    /// and validator found in <paramref name="assemblies"/>. A request may have one handler only.
+    /// Registers the dispatcher, the built-in <see cref="ExceptionBehavior{TRequest, TResponse}"/> and
+    /// <see cref="ValidationBehavior{TRequest, TResponse}"/>, and every handler and FluentValidation validator found in
+    /// <paramref name="assemblies"/>. A request may have one handler only.
     /// </summary>
     /// <remarks>
     /// One singleton dispatcher is registered behind <see cref="ICommandDispatcher"/>,
     /// <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; each concrete, non-generic implementation of
-    /// <see cref="IRequestHandler{TRequest, TResponse}"/> or <see cref="IValidator{TRequest}"/> is registered as
-    /// transient. Handlers registered before this call count against the one-handler rule. An
+    /// <see cref="IRequestHandler{TRequest, TResponse}"/> or <see cref="FluentValidation.IValidator{T}"/> (usually an
+    /// <see cref="FluentValidation.AbstractValidator{T}"/>) is registered as transient. Handlers registered before this
+    /// call count against the one-handler rule; a handler or validator registered earlier with the same class is not
+    /// added again, so a second call with the same assembly changes nothing. A validator the app registers by hand
+    /// after this call is added beside the scanned one and reports its failures twice. An
     /// <see cref="IDispatcher"/> the app registered before this call is replaced: to wrap every request, register
     /// an <see cref="IPipelineBehavior{TRequest, TResponse}"/> with
     /// <see cref="AddCommandeerBehavior(IServiceCollection, Type)"/> instead. Behaviours are not scanned. The
     /// exception behaviour wraps every request at <see cref="BehaviorOrder.Exception"/>: a fault becomes an
     /// <see cref="Error.UnexpectedCode"/> failure with an id that is logged with the exception through the app's
     /// <c>ILoggerFactory</c>, if it registers one, and the caller's cancellation becomes an
-    /// <see cref="Error.CancelledCode"/> failure. A second call does not add it again.
+    /// <see cref="Error.CancelledCode"/> failure. The validation behaviour runs inside it, at
+    /// <see cref="BehaviorOrder.Validation"/>: every validator of the request runs, and all their failures come back in
+    /// one <see cref="Error.ValidationCode"/> failure before any behaviour with a higher order or the handler runs. A
+    /// second call adds neither built-in again.
     /// </remarks>
     /// <param name="services">The collection to add to.</param>
     /// <param name="assemblies">Where to look for handlers and validators; duplicates are ignored.</param>
@@ -39,6 +46,7 @@ public static class CqrsServiceCollectionExtensions
         services.AddSingleton<ICommandDispatcher>(provider => provider.GetRequiredService<Dispatcher>());
         services.AddSingleton<IQueryDispatcher>(provider => provider.GetRequiredService<Dispatcher>());
         services.TryAddEnumerable(ServiceDescriptor.Scoped(typeof(IPipelineBehavior<,>), typeof(ExceptionBehavior<,>)));
+        services.TryAddEnumerable(ServiceDescriptor.Scoped(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>)));
 
         var types = assemblies
             .Distinct()
@@ -54,15 +62,17 @@ public static class CqrsServiceCollectionExtensions
                 if (definition == typeof(IRequestHandler<,>))
                 {
                     var existing = services.FirstOrDefault(d => d.ServiceType == contract);
+                    if (existing?.ImplementationType == type)
+                        continue;
                     if (existing is not null)
                         throw new InvalidOperationException(
                             $"Two handlers for {contract.GetGenericArguments()[0].Name}: {existing.ImplementationType?.Name} and {type.Name}.");
 
                     services.AddTransient(contract, type);
                 }
-                else if (definition == typeof(IValidator<>))
+                else if (definition == typeof(FluentValidation.IValidator<>))
                 {
-                    services.AddTransient(contract, type);
+                    services.TryAddEnumerable(ServiceDescriptor.Transient(contract, type));
                 }
             }
         }

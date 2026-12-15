@@ -44,7 +44,9 @@ All three are **the same singleton**, so the pipeline below is identical whichev
 ## What every dispatch guarantees
 
 - Each request runs in its **own DI scope**.
-- Every `IValidator<TRequest>` runs first. The first failure is returned and the handler isn't called.
+- The request's validators (FluentValidation `AbstractValidator<T>`, found by the scan) all run in Commandeer's
+  `ValidationBehavior` at `Order` -200. If any rule fails, every failure comes back in one `Validation` error
+  with a detail per field, and the behaviours inside it and the handler aren't called.
 - The behaviours you registered run around the handler (see below).
 - An exception thrown by a behaviour or a handler comes back as an `Unexpected` failure "An unexpected error
   occurred (id 3f2a9c1b).", never with the exception's message. The full exception is logged at Error under
@@ -56,10 +58,10 @@ All three are **the same singleton**, so the pipeline below is identical whichev
   behaviour of yours with a lower `Order` runs outside it: it sees these failures, and what it throws itself
   reaches your call, so it handles its own exceptions. `Order` -400 itself is reserved: pick -401 or lower to
   run outside, -399 or higher to run inside.
-- Until C4 moves validation into a behaviour, the validators run before `ExceptionBehavior`, so an exception
-  thrown by a validator reaches your call.
+- Validation runs inside `ExceptionBehavior`, so an exception thrown by a validator (in a rule or its
+  constructor) is `Unexpected` too.
 - A request with no handler gives an `Unexpected` failure. `AddCommandeerCqrs` throws at registration if a
-  request has two handlers.
+  request has two handlers; calling it again with the same assembly changes nothing.
 
 ## Wrapping every request
 
@@ -92,9 +94,9 @@ services
   is not a behaviour throws `ArgumentException` at registration.
 - `Order` decides where it runs: lower runs further outside. It defaults to 0, which is inside Commandeer's
   own behaviours (exceptions, logging, validation, events, all below 0), so your behaviour sees only valid
-  requests. Declare `public int Order => -500;` in your class to run outside them; from C4 on, such a
-  behaviour also sees invalid requests (until then Commandeer's validators run before every behaviour).
-  Equal orders run in registration order.
+  requests. A behaviour below -200 runs outside validation: it also sees invalid requests and their
+  `Validation` failures. Declare `public int Order => -500;` in your class to run outside them all. Equal
+  orders run in registration order.
 - A closed behaviour applies to its own request type only: `IPipelineBehavior<IAuditable, Unit>` does not
   wrap a request that implements `IAuditable`. To wrap a family of requests, write an open generic with a
   constraint, as above.

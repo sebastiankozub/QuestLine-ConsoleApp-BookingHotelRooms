@@ -5,10 +5,11 @@ using Commandeer.Cqrs.Abstractions;
 namespace Commandeer.Cqrs;
 
 /// <summary>
-/// Sends a request to its handler. Each request gets its own DI scope; registered validators run first, then
-/// the registered <see cref="IPipelineBehavior{TRequest, TResponse}"/>s in ascending
-/// <see cref="IPipelineBehavior{TRequest, TResponse}.Order"/> around the handler. The dispatcher catches nothing:
-/// turning a fault into an <see cref="Error.UnexpectedCode"/> failure and the caller's cancellation into an
+/// Sends a request to its handler. Each request gets its own DI scope, in which the registered
+/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s run in ascending
+/// <see cref="IPipelineBehavior{TRequest, TResponse}.Order"/> around the handler. The dispatcher neither validates
+/// (<see cref="ValidationBehavior{TRequest, TResponse}"/> does) nor catches anything: turning a fault into an
+/// <see cref="Error.UnexpectedCode"/> failure and the caller's cancellation into an
 /// <see cref="Error.CancelledCode"/> one is the job of <see cref="ExceptionBehavior{TRequest, TResponse}"/>, which
 /// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs"/> registers.
 /// </summary>
@@ -84,7 +85,7 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatche
     private abstract class Invoker<TResponse> : Invoker
     {
         /// <summary>
-        /// Runs the validators, then the registered <see cref="IPipelineBehavior{TRequest, TResponse}"/>s in
+        /// Runs the registered <see cref="IPipelineBehavior{TRequest, TResponse}"/>s, validation among them, in
         /// ascending order around the handler, all resolved from <paramref name="services"/>.
         /// </summary>
         public abstract Task<Result<TResponse>> InvokeAsync(IRequest<TResponse> request, IServiceProvider services, CancellationToken cancellationToken);
@@ -101,13 +102,6 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatche
         public override async Task<Result<TResponse>> InvokeAsync(IRequest<TResponse> request, IServiceProvider services, CancellationToken cancellationToken)
         {
             var typedRequest = (TRequest)request;
-
-            foreach (var validator in services.GetServices<IValidator<TRequest>>())
-            {
-                var validation = validator.Validate(typedRequest);
-                if (validation.IsFailure)
-                    return Result.Failure<TResponse>(validation.Error);
-            }
 
             Func<Task<Result<TResponse>>> next = () => CallHandlerAsync(typedRequest, services, cancellationToken);
 

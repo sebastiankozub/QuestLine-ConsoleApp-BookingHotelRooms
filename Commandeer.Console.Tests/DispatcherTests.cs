@@ -1,3 +1,4 @@
+using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Cqrs.Abstractions;
 using Commandeer.Console.Commands;
@@ -23,10 +24,9 @@ public class DispatcherTests
         }
     }
 
-    public class PositivePing : IValidator<Ping>
+    public sealed class PositivePing : AbstractValidator<Ping>
     {
-        public Result Validate(Ping request) =>
-            request.Value > 0 ? Result.Success() : Error.Validation("Value must be positive.");
+        public PositivePing() => RuleFor(p => p.Value).GreaterThan(0).WithMessage("Value must be positive.");
     }
 
     private readonly record struct DoubleQuery(int Value) : IQuery<int>;
@@ -39,6 +39,13 @@ public class DispatcherTests
 
     private static ServiceProvider Build() => new ServiceCollection()
         .AddSingleton<IDispatcher, Dispatcher>()
+        .AddScoped<ScopeMarker>()
+        .AddTransient<IRequestHandler<Ping, Guid>, PingHandler>()
+        .BuildServiceProvider();
+
+    /// <summary>The bare dispatcher has no behaviours; validation is the built-in one of AddCommandeerCqrs.</summary>
+    private static ServiceProvider BuildWithValidation() => new ServiceCollection()
+        .AddCommandeerCqrs()
         .AddScoped<ScopeMarker>()
         .AddTransient<IRequestHandler<Ping, Guid>, PingHandler>()
         .AddTransient<IValidator<Ping>, PositivePing>()
@@ -78,11 +85,12 @@ public class DispatcherTests
     [Test]
     public async Task FailedValidation_IsReturned()
     {
-        using var services = Build();
+        using var services = BuildWithValidation();
 
         var result = await services.GetRequiredService<IDispatcher>().SendAsync(new Ping(0));
 
-        Assert.That(result.Error, Is.EqualTo(Error.Validation("Value must be positive.")));
+        Assert.That(result.Error, Is.EqualTo(
+            Error.Validation("Value must be positive.", new ErrorDetail("value", "Value must be positive."))));
     }
 
     [Test]
@@ -137,7 +145,7 @@ public class DispatcherTests
     [Test]
     public async Task UntypedRequest_StillRunsValidators()
     {
-        using var services = Build();
+        using var services = BuildWithValidation();
         object request = new Ping(0);
 
         var result = await services.GetRequiredService<IDispatcher>().SendAsync(request);

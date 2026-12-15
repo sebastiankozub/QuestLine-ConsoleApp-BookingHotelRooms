@@ -1,7 +1,7 @@
 # Results and errors
 
-Expected failures are **values**, not exceptions. Handlers and validators return a `Result` or a
-`Result<T>`, and the dispatcher returns the same type to the caller.
+Expected failures are **values**, not exceptions. Handlers return a `Result` or a `Result<T>`, a validator's
+failures become one `Validation` error, and the dispatcher returns the same type to the caller.
 
 ## Creating results
 
@@ -42,7 +42,7 @@ An `Error` is a `Code` that code can match on, a `Message` for the user, and opt
 | Code | Created with | Who produces it |
 |---|---|---|
 | `Parse` | `Error.Parse(msg)` | the binder: wrong number of arguments, or a value of the wrong type |
-| `Validation` | `Error.Validation(msg)` | your validators (the place for a request's rules); the binder as a safety net when a request's constructor throws `ArgumentException` |
+| `Validation` | `Error.Validation(msg)` | your validators (the place for a request's rules), all failures in one error with a detail per field; the binder as a safety net when a request's constructor throws `ArgumentException` (with the parameter as the detail's field when the exception names it) |
 | `NotFound` | `Error.NotFound(msg)` | your handlers |
 | `Conflict` | `Error.Conflict(msg)` | your handlers: the request clashes with the current state (room already booked) |
 | `Forbidden` | `Error.Forbidden(msg)` | your handlers: the caller may not do this |

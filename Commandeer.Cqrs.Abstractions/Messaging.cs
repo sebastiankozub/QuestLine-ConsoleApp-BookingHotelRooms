@@ -42,8 +42,9 @@ public interface IQuery<TResponse> : IRequest<TResponse>;
 public interface IRequestHandler<in TRequest, TResponse> where TRequest : IRequest<TResponse>
 {
     /// <summary>
-    /// Answers <paramref name="request"/>. Runs only after every <see cref="IValidator{TRequest}"/> registered
-    /// for the request has passed, inside the registered <see cref="IPipelineBehavior{TRequest, TResponse}"/>s.
+    /// Answers <paramref name="request"/>. Runs inside the registered
+    /// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s, and only after the request's FluentValidation
+    /// validators (<c>AbstractValidator&lt;T&gt;</c>), run by <c>Commandeer.Cqrs</c>, have all passed.
     /// An exception thrown here becomes an <see cref="Error.UnexpectedCode"/> failure whose message is only an id; the
     /// exception is logged under that id. Cancellation on <paramref name="cancellationToken"/> becomes an
     /// <see cref="Error.CancelledCode"/> failure, while a timeout of the handler's own stays unexpected.
@@ -75,31 +76,16 @@ public interface IQueryHandler<in TQuery, TResponse> : IRequestHandler<TQuery, T
     where TQuery : IQuery<TResponse>;
 
 /// <summary>
-/// Rules a request has to satisfy before its handler runs. Any number of validators may exist for one request
-/// type; <see cref="IDispatcher"/> runs them in registration order and stops at the first failure.
-/// </summary>
-/// <typeparam name="TRequest">The request type being checked.</typeparam>
-public interface IValidator<in TRequest>
-{
-    /// <summary>
-    /// Checks <paramref name="request"/>. Return <see cref="Result.Success()"/> to let it through, or a
-    /// failure, typically <see cref="Error.Validation"/>, to stop it before the handler.
-    /// </summary>
-    /// <param name="request">The request about to be handled.</param>
-    /// <returns>A success, or the reason the request is rejected.</returns>
-    Result Validate(TRequest request);
-}
-
-/// <summary>
 /// The write side's entry point: sends an <see cref="ICommand"/> or <see cref="ICommand{TResponse}"/> to its
 /// handler. Application code that changes state depends on this rather than on <see cref="IDispatcher"/>, so
 /// the command/query split shows in its constructor.
 /// </summary>
 /// <remarks>
 /// Registered by <c>services.AddCommandeerCqrs(assemblies)</c> from <c>Commandeer.Cqrs</c>, as the same instance
-/// as <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; the pipeline (validators, the registered
-/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s around the handler, error handling, DI scope per request)
-/// is identical for all three.
+/// as <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; the pipeline (the registered
+/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s around the handler, among them error handling and the
+/// request's FluentValidation validators (<c>AbstractValidator&lt;T&gt;</c>), DI scope per request) is identical for
+/// all three.
 /// </remarks>
 public interface ICommandDispatcher
 {
@@ -133,8 +119,8 @@ public interface ICommandDispatcher
 /// </summary>
 /// <remarks>
 /// Registered by <c>services.AddCommandeerCqrs(assemblies)</c> as the same instance as
-/// <see cref="ICommandDispatcher"/> and <see cref="IDispatcher"/>, so the same validators and
-/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s run around a query's handler.
+/// <see cref="ICommandDispatcher"/> and <see cref="IDispatcher"/>, so the same
+/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s, validation among them, run around a query's handler.
 /// </remarks>
 public interface IQueryDispatcher
 {
@@ -152,10 +138,10 @@ public interface IQueryDispatcher
 }
 
 /// <summary>
-/// Sends any request to its single <see cref="IRequestHandler{TRequest, TResponse}"/> after its
-/// <see cref="IValidator{TRequest}"/>s have passed, wrapped in the registered
-/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s. For generic callers that handle commands and queries
-/// alike, such as the text layer; application code prefers <see cref="ICommandDispatcher"/> and
+/// Sends any request to its single <see cref="IRequestHandler{TRequest, TResponse}"/>, wrapped in the registered
+/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s, among them the one that runs the request's FluentValidation
+/// validators (<c>AbstractValidator&lt;T&gt;</c>) from <c>Commandeer.Cqrs</c>. For generic callers that handle
+/// commands and queries alike, such as the text layer; application code prefers <see cref="ICommandDispatcher"/> and
 /// <see cref="IQueryDispatcher"/>. Register it with <c>services.AddCommandeerCqrs(assemblies)</c> from
 /// <c>Commandeer.Cqrs</c>.
 /// </summary>

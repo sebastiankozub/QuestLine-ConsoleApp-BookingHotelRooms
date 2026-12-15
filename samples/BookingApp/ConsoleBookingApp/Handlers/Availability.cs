@@ -1,6 +1,7 @@
 using BookingApp.Service;
 using Commandeer.Cqrs.Abstractions;
 using Commandeer.Console.Commands;
+using FluentValidation;
 
 namespace ConsoleBookingApp.Handlers;
 
@@ -10,9 +11,12 @@ public record AvailabilityQuery(string HotelId, DateRange Period, string RoomTyp
 
 public record AvailabilityResponse(IReadOnlyList<RoomAvailabilityServiceResult> Days);
 
-public class AvailabilityQueryValidator : IValidator<AvailabilityQuery>
+/// <summary>Availability's rules: only the shared <see cref="BookingRules{T}"/>; past periods are allowed.</summary>
+public sealed class AvailabilityQueryValidator : AbstractValidator<AvailabilityQuery>
 {
-    public Result Validate(AvailabilityQuery query) => BookingRules.Identifiers(query.HotelId, query.RoomType);
+    /// <summary>Includes the shared identifier rules; there is no rule of its own.</summary>
+    public AvailabilityQueryValidator() =>
+        Include(new BookingRules<AvailabilityQuery>(q => q.HotelId, q => q.RoomType));
 }
 
 public class AvailabilityQueryHandler(IRoomAvailabilityService roomAvailabilityService)

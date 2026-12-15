@@ -42,8 +42,9 @@ public sealed record Error(string Code, string Message)
     public const string ParseCode = "Parse";
 
     /// <summary>
-    /// The input was read but breaks a rule, typically reported by an <see cref="IValidator{TRequest}"/>. Created
-    /// with <see cref="Validation"/>; its <see cref="Details"/> can name each failing field.
+    /// The input was read but breaks a rule, typically reported by the request's FluentValidation validators
+    /// (<c>AbstractValidator&lt;T&gt;</c>), run by <c>Commandeer.Cqrs</c>. Created with <see cref="Validation"/>; its
+    /// <see cref="Details"/> can name each failing field.
     /// </summary>
     public const string ValidationCode = "Validation";
 
@@ -84,8 +85,8 @@ public sealed record Error(string Code, string Message)
     public static Error Parse(string message, params ErrorDetail[] details) => new(ParseCode, message, details);
 
     /// <summary>
-    /// Creates an error with <see cref="ValidationCode"/>; the usual return value of a failing
-    /// <see cref="IValidator{TRequest}.Validate"/>.
+    /// Creates an error with <see cref="ValidationCode"/>. <c>Commandeer.Cqrs</c> builds one from the failures of
+    /// the request's FluentValidation validators (<c>AbstractValidator&lt;T&gt;</c>), with a detail per failure.
     /// </summary>
     /// <param name="message">Which rule was broken, for the user.</param>
     /// <param name="details">The problems per field, in order; none by default.</param>

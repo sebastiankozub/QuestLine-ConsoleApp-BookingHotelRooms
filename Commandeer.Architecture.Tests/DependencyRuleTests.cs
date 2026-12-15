@@ -35,6 +35,19 @@ public class DependencyRuleTests
     }
 
     [Test]
+    public void Only_cqrs_references_fluentvalidation()
+    {
+        static IEnumerable<string> ReferencesOf(Type type) =>
+            type.Assembly.GetReferencedAssemblies().Select(r => r.Name!);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ReferencesOf(typeof(Commandeer.Cqrs.CqrsServiceCollectionExtensions)), Has.One.EqualTo("FluentValidation"));
+            Assert.That(ReferencesOf(typeof(Commandeer.Cqrs.Abstractions.Result)), Has.None.EqualTo("FluentValidation"));
+        });
+    }
+
+    [Test]
     public void Console_references_only_cqrs_and_abstractions()
     {
         var assembly = typeof(Commandeer.Console.CommandeerApp).Assembly;

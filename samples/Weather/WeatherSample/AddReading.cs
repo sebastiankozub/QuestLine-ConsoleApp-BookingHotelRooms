@@ -1,4 +1,5 @@
 using Commandeer.Cqrs.Abstractions;
+using FluentValidation;
 
 namespace WeatherSample;
 
@@ -38,26 +39,16 @@ internal sealed class AddReadingHandler(IWeatherStore store) : ICommandHandler<A
 /// Rejects readings that cannot happen, before <see cref="AddReadingHandler"/> runs: a temperature or rain that is not a
 /// finite number (<c>NaN</c> and <c>Infinity</c> parse as numbers), rain below 0 mm or cloud cover outside 0–100 %.
 /// </summary>
-internal sealed class AddReadingValidator : IValidator<AddReadingCommand>
+internal sealed class AddReadingValidator : AbstractValidator<AddReadingCommand>
 {
-    /// <inheritdoc />
-    public Result Validate(AddReadingCommand command)
+    /// <summary>Declares the rules; the rain rule stops at its first failure, so NaN is only "not finite".</summary>
+    public AddReadingValidator()
     {
-        var details = new List<ErrorDetail>();
-
-        if (!double.IsFinite(command.TemperatureC))
-            details.Add(new ErrorDetail("temperatureC", "must be a finite number."));
-
-        if (!double.IsFinite(command.RainMm))
-            details.Add(new ErrorDetail("rainMm", "must be a finite number."));
-        else if (command.RainMm < 0)
-            details.Add(new ErrorDetail("rainMm", "must not be negative."));
-
-        if (command.CloudCoverPercent is < 0 or > 100)
-            details.Add(new ErrorDetail("cloudCoverPercent", "must be between 0 and 100."));
-
-        return details.Count == 0
-            ? Result.Success()
-            : Error.Validation("The reading is not valid.", [.. details]);
+        RuleFor(c => c.TemperatureC).Must(double.IsFinite).WithMessage("temperatureC must be a finite number.");
+        RuleFor(c => c.RainMm).Cascade(CascadeMode.Stop)
+            .Must(double.IsFinite).WithMessage("rainMm must be a finite number.")
+            .GreaterThanOrEqualTo(0).WithMessage("rainMm must not be negative.");
+        RuleFor(c => c.CloudCoverPercent).InclusiveBetween(0, 100)
+            .WithMessage("cloudCoverPercent must be between 0 and 100.");
     }
 }

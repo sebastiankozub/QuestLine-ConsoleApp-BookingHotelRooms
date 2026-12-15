@@ -28,7 +28,7 @@ framework.
  Commandeer.Console   startup arguments → services → console host (prompt loop)
      │                 line  "Name(a, b, c)"  →  session  →  request record   (Help/Exit answered here)
      ▼
- Commandeer.Cqrs      new DI scope → IValidator<T> → your behaviours → your handler → Result
+ Commandeer.Cqrs      new DI scope → behaviours, validation among them (-200) → your handler → Result
      │
      ▼
  your outputs         the session passes each SessionOutcome (the C# result) to every attached IOutputSink;
@@ -42,8 +42,8 @@ segment is in [commandeer-cqrs.md](../docs/commandeer-cqrs.md).
 
 | Project | Segment | Contains |
 |---|---|---|
-| `Commandeer.Cqrs.Abstractions` | shared | request and handler contracts, `IValidator<T>`, `IPipelineBehavior<TRequest, TResponse>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
-| `Commandeer.Cqrs` | cqrs | the dispatcher behind `ICommandDispatcher`, `IQueryDispatcher` and `IDispatcher`, handler registration and `AddCommandeerBehavior`; nothing about consoles, usable on its own |
+| `Commandeer.Cqrs.Abstractions` | shared | request and handler contracts, `IPipelineBehavior<TRequest, TResponse>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange`; no third-party dependency |
+| `Commandeer.Cqrs` | cqrs | the dispatcher behind `ICommandDispatcher`, `IQueryDispatcher` and `IDispatcher`, handler and validator registration, `AddCommandeerBehavior`, the built-in exception and validation behaviours; takes FluentValidation 12 for `AbstractValidator<T>`; nothing about consoles, usable on its own |
 | `Commandeer.Console` | app, params | `CommandeerApp`, `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IOutputSink`, `IOutputFormatter`, `TextSink`; parser and argument binder (the binder moves into the App package, plan N2); never writes to the console |
 | `Commandeer.Cmd` | app | running from another window, on top of Console: `app.RunOrProcessAsync()` with the `-p` runner, scripts and exit codes (plan A3); the attach pipe, `app.EnableAttach()` and `app.MapAttach<T>()` (R1); the `-r` client, `CommandeerAttach.TryRunClientAsync(args)` (R2), and its prompt with `-r` alone (R3); `CommandeerAttach.WithoutOwnArguments(args)` for an app that hands `args` to a host builder (R0). An app that never runs from another window takes no pipe or runner code |
 | `Commandeer.Asp` | app | generic-host and ASP.NET hosting on top of Cmd and `Microsoft.Extensions.Hosting`, with no ASP.NET Core framework reference so workers can use it too (N4); `services.AddAttach()`, `host.MapAttach<T>()` and `host.RunOrProcessAsync(args)` for `-p` and the hosted attach pipe (R4); `host.MapAttach<T>().RequireAuthorization("Ops")` running the app's named policies through `Microsoft.AspNetCore.Authorization` (R9) |
@@ -51,7 +51,8 @@ segment is in [commandeer-cqrs.md](../docs/commandeer-cqrs.md).
 Key design ideas:
 
 * **Command/query split in the types.** A request is an `ICommand`, `ICommand<T>` or `IQuery<T>`.
-* **Handlers contain only logic.** Parsing is the binder's job, rules belong to `IValidator<T>`,
+* **Handlers contain only logic.** Parsing is the binder's job, rules belong to validators (FluentValidation's
+  `AbstractValidator<T>`, every failure at once),
   display belongs to the app's formatter or output.
 * **Commands come from types.** Names and aliases match ignoring case. Duplicate names, clashing
   aliases (also when they differ only by case), parameters that cannot be bound and requests without a
@@ -98,10 +99,10 @@ public class ListOrdersQueryHandler(IOrderService orders) : IQueryHandler<ListOr
 [ConsoleCommand(Aliases = ["cancel"])]
 public record CancelOrderCommand(int OrderId) : ICommand;
 
-public class CancelOrderValidator : IValidator<CancelOrderCommand>
+public sealed class CancelOrderValidator : AbstractValidator<CancelOrderCommand>   // using FluentValidation;
 {
-    public Result Validate(CancelOrderCommand command)
-        => command.OrderId > 0 ? Result.Success() : Error.Validation("orderId must be positive.");
+    public CancelOrderValidator()
+        => RuleFor(c => c.OrderId).GreaterThan(0).WithMessage("orderId must be positive.");
 }
 
 public class CancelOrderCommandHandler(IOrderService orders) : ICommandHandler<CancelOrderCommand>
@@ -156,9 +157,10 @@ A `ParseError` outcome is a line that did not become a request: `ConsoleCommands
 or alias with its usage: `Command 'Serch' not found. Did you mean Search? Usage: Search(hotelId,
 daysAhead, roomType)`), `Error.ParseCode` (wrong arguments, with the usage line) or
 `Error.ValidationCode` when the request's constructor throws an `ArgumentException` (the parameter and the
-usage line are named). `Help()`'s value is the command list; `Exit()` and the end of input give an exit
-outcome. An output that throws gets the outcome again as `Unexpected`, without the request; the others go on. An app with
-no output attached writes each outcome as one JSON line (`JsonFormatter`) to `app.Console.Output`;
+usage line are named, and the parameter is the error's one detail field). `Help()`'s value is the command
+list; `Exit()` and the end of input give an exit outcome. An output that throws gets the outcome again as
+`Unexpected`, without the request; the others go on. An app with no output attached writes each outcome as one
+JSON line (`JsonFormatter`) to `app.Console.Output`;
 `app.AddJsonOutput(writer)` writes the same JSON anywhere, next to other outputs.
 
 **Adding a request** is a record (a `record` class or a `record struct`) and a handler, plus a line
@@ -302,7 +304,7 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
 | API docs | ✅ XML docs on every public member, generated with the build |
 | Package graph | ✅ projects named after their packages; `Commandeer.Architecture.Tests` checks that each assembly references only those below it (design 2.2), `Commandeer.Cmd` (N3) only Console and below, `Commandeer.Asp` (N4) only Cmd and below, that no framework package pulls in the ASP.NET Core shared framework, and that Console has no pipe code |
 | Errors | ✅ codes `Parse`, `Validation`, `NotFound`, `Conflict`, `Forbidden`, `Cancelled`, `Unexpected`; optional per-field details; errors, results and `SessionOutcome`s compare by value (a result's value with its own `Equals`) |
-| Pipeline behaviours, logging | 🟡 an app's own `IPipelineBehavior<TRequest, TResponse>` around every handler, registered with `AddCommandeerBehavior<T>()` or `AddCommandeerBehavior(typeof(T<,>))` (never scanned), in ascending `Order`, scoped per request (C2); the built-in `ExceptionBehavior` at -400 turns a fault into `Unexpected` "An unexpected error occurred (id …)." and logs the exception under that id, and the caller's cancellation into `Cancelled` (C3); the logging, validation and event behaviours are not there yet (C4–C6) |
+| Pipeline behaviours, logging | 🟡 an app's own `IPipelineBehavior<TRequest, TResponse>` around every handler, registered with `AddCommandeerBehavior<T>()` or `AddCommandeerBehavior(typeof(T<,>))` (never scanned), in ascending `Order`, scoped per request (C2); the built-in `ExceptionBehavior` at -400 turns a fault into `Unexpected` "An unexpected error occurred (id …)." and logs the exception under that id, and the caller's cancellation into `Cancelled` (C3); the built-in `ValidationBehavior` at -200 runs every FluentValidation validator found by the scan (sync or async rules, DI services from the request's scope) and returns all failures in one `Validation` error with a camelCase field per detail (C4); the logging and event behaviours are not there yet (C5, C6) |
 | Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; built-in JSON (`JsonFormatter`, `AddJsonOutput`), the default when no output is attached |
 | Embedding | ✅ `app.BuildSessionAsync()` and `app.AddEventOutput()` for a form or service; `services.AddCommandeer(assemblies)` (and `AddCommandeer(aliases, assemblies)`, R4) and `ICommandSessionFactory` in any container, the same registration `RunAsync` uses; one line at a time, outputs on the caller's context |
 | Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches (`--pid` without `-r` included); `RunMode` in the services; ✅ `-r "line"` (repeatable), `-r --script file`, `--pid` against the running app (`CommandeerAttach.TryRunClientAsync`, R2); ✅ `--timeout <seconds>` per reply (60 s by default, `0` for none), its own message for a busy instance, scripts read whole while the switches are checked (an unreadable one is 64), `--continue` keeping the first failure's code when the connection closes (F12); ✅ `-r` alone, a prompt `<app>[<pid>]> ` that drives it until `Exit()` or the end of input, reconnecting quietly when the app closed an idle connection (R3); `Exit()` after an idle close ends it with 0 at once, a WinExe app reads the console's input only for the prompt, and misused switches are named left to right (F13); ✅ a switch written with `=` (`--script=f.cmdr`) gives 64 with a hint for `-p` and `-r` (F16); ✅ `--app-account <name>` (or `AttachOptions.AppAccount`) for an app under another account: its pipe is trusted too, the pid check stays, an unknown name is 64, and on Linux that account's `/tmp/commandeer-<uid>/` is listed (R11); a group or a blank switch is 64, a blank option is none (F21) |
@@ -310,6 +312,16 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation comes back as `Error.Cancelled` "<Name> was cancelled." (C3); no Ctrl+C yet |
 
 ### Changed (December 2026)
+
+* Validators are FluentValidation's (C4, design D14, D37): Commandeer's own `IValidator<T>` is gone; write a
+  request's rules as an `AbstractValidator<T>` (`FluentValidation` 12 comes with `Commandeer.Cqrs`). The scan finds
+  them as before, and the built-in `ValidationBehavior` at `Order` -200 runs every one of them, so an invalid request
+  gives every failure at once: one `Validation` error whose message joins the failures' texts and whose details name
+  each field in camelCase (`hotelId`, `stay.to`). Validators may have async rules and take services from the
+  request's scope. Validation now runs inside `ExceptionBehavior`, so a validator that throws gives `Unexpected`,
+  and an app behaviour below -200 sees invalid requests. A request constructor's `ArgumentException` that names its
+  parameter now carries that parameter as the `Validation` error's detail field; the message is unchanged.
+  Calling `AddCommandeerCqrs` again with the same assembly no longer throws "Two handlers".
 
 * Faults no longer show their message (C3, design D37): a handler or behaviour that throws gives `Unexpected` "An
   unexpected error occurred (id 3f2a9c1b)." and the built-in `ExceptionBehavior` logs the full exception at Error
