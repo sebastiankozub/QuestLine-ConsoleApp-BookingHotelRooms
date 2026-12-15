@@ -46,9 +46,18 @@ All three are **the same singleton**, so the pipeline below is identical whichev
 - Each request runs in its **own DI scope**.
 - Every `IValidator<TRequest>` runs first. The first failure is returned and the handler isn't called.
 - The behaviours you registered run around the handler (see below).
-- An exception thrown by a behaviour or a handler comes back as an `Unexpected` failure carrying the exception's message.
-  The only exception that passes through is `OperationCanceledException` from **your own** cancelled
-  token.
+- An exception thrown by a behaviour or a handler comes back as an `Unexpected` failure "An unexpected error
+  occurred (id 3f2a9c1b).", never with the exception's message. The full exception is logged at Error under
+  the same id (`ErrorId`) through the app's `ILoggerFactory`, so the id a user reports finds the log entry;
+  without logging the reply still carries an id.
+- When **your own** token is cancelled, the request comes back as a `Cancelled` failure "<Name> was
+  cancelled." (the request type's name) instead of throwing. A handler's own timeout stays `Unexpected`.
+- Commandeer's `ExceptionBehavior` does this at `Order` -400, and `AddCommandeerCqrs` always registers it. A
+  behaviour of yours with a lower `Order` runs outside it: it sees these failures, and what it throws itself
+  reaches your call, so it handles its own exceptions. `Order` -400 itself is reserved: pick -401 or lower to
+  run outside, -399 or higher to run inside.
+- Until C4 moves validation into a behaviour, the validators run before `ExceptionBehavior`, so an exception
+  thrown by a validator reaches your call.
 - A request with no handler gives an `Unexpected` failure. `AddCommandeerCqrs` throws at registration if a
   request has two handlers.
 

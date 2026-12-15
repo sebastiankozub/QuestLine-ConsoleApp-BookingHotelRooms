@@ -176,15 +176,14 @@ public sealed class PipelineBehaviorTests
         await cancelled.CancelAsync();
 
         var thrown = await throwing.GetRequiredService<IQueryDispatcher>().QueryAsync(new Ping(1));
+        var cancelledResult = await passing.GetRequiredService<IQueryDispatcher>().QueryAsync(new Ping(1), cancelled.Token);
 
         Assert.Multiple(() =>
         {
             Assert.That(thrown.IsFailure, Is.True);
             Assert.That(thrown.Error.Code, Is.EqualTo(Error.UnexpectedCode));
-            Assert.That(thrown.Error.Message, Is.EqualTo("boom"));
-            Assert.That(
-                async () => await passing.GetRequiredService<IQueryDispatcher>().QueryAsync(new Ping(1), cancelled.Token),
-                Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(thrown.Error.Message, Does.Match(@"^An unexpected error occurred \(id [0-9a-f]{8}\)\.$"));
+            Assert.That(cancelledResult.Error, Is.EqualTo(Error.Cancelled("Ping was cancelled.")));
         });
     }
 

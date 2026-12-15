@@ -8,7 +8,10 @@ namespace Commandeer.Cqrs;
 /// </summary>
 internal static class BehaviorOrder
 {
-    /// <summary>Turns faults into <see cref="Error.UnexpectedCode"/> failures; the outermost built-in (C3).</summary>
+    /// <summary>
+    /// <see cref="ExceptionBehavior{TRequest, TResponse}"/>: turns faults into <see cref="Error.UnexpectedCode"/>
+    /// failures and the caller's cancellation into <see cref="Error.CancelledCode"/> ones; the outermost built-in.
+    /// </summary>
     public const int Exception = -400;
 
     /// <summary>Logs each request and its outcome (C5).</summary>

@@ -7,8 +7,10 @@ namespace Commandeer.Cqrs;
 /// <summary>
 /// Sends a request to its handler. Each request gets its own DI scope; registered validators run first, then
 /// the registered <see cref="IPipelineBehavior{TRequest, TResponse}"/>s in ascending
-/// <see cref="IPipelineBehavior{TRequest, TResponse}.Order"/> around the handler. An unexpected exception, from a
-/// behaviour or the handler, is returned as an <see cref="Error.UnexpectedCode"/> failure.
+/// <see cref="IPipelineBehavior{TRequest, TResponse}.Order"/> around the handler. The dispatcher catches nothing:
+/// turning a fault into an <see cref="Error.UnexpectedCode"/> failure and the caller's cancellation into an
+/// <see cref="Error.CancelledCode"/> one is the job of <see cref="ExceptionBehavior{TRequest, TResponse}"/>, which
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs"/> registers.
 /// </summary>
 /// <remarks>
 /// Internal: callers depend on <see cref="ICommandDispatcher"/>, <see cref="IQueryDispatcher"/> or
@@ -28,7 +30,7 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatche
 
         var invoker = (Invoker<TResponse>)GetInvoker(request.GetType(), typeof(TResponse));
 
-        return InScopeAsync(services => invoker.InvokeAsync(request, services, cancellationToken), cancellationToken);
+        return InScopeAsync(services => invoker.InvokeAsync(request, services, cancellationToken));
     }
 
     /// <inheritdoc />
@@ -56,25 +58,20 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatche
 
         var invoker = GetInvoker(request.GetType(), contract.GetGenericArguments()[0]);
 
-        return InScopeAsync(services => invoker.InvokeUntypedAsync(request, services, cancellationToken), cancellationToken);
+        return InScopeAsync(services => invoker.InvokeUntypedAsync(request, services, cancellationToken));
     }
 
     private static Invoker GetInvoker(Type requestType, Type responseType) => Invokers.GetOrAdd(
         (requestType, responseType),
         key => (Invoker)Activator.CreateInstance(typeof(Invoker<,>).MakeGenericType(key.Request, key.Response))!);
 
-    private async Task<Result<T>> InScopeAsync<T>(Func<IServiceProvider, Task<Result<T>>> send, CancellationToken cancellationToken)
+    /// <summary>
+    /// Runs <paramref name="send"/> in the request's own DI scope, disposed once the pipeline has finished.
+    /// </summary>
+    private async Task<Result<T>> InScopeAsync<T>(Func<IServiceProvider, Task<Result<T>>> send)
     {
-        try
-        {
-            await using var scope = scopeFactory.CreateAsyncScope();
-            return await send(scope.ServiceProvider);
-        }
-        // only the caller's own cancellation passes through; a handler's timeout is a fault like any other
-        catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
-        {
-            return Result.Failure<T>(Error.Unexpected(ex.Message));
-        }
+        await using var scope = scopeFactory.CreateAsyncScope();
+        return await send(scope.ServiceProvider);
     }
 
     // Bridges an untyped request to the generic Invoker<TRequest, TResponse> that knows its types.

@@ -108,13 +108,17 @@ public class DispatcherTests
     {
         // a handler's own timeout throws TaskCanceledException while the caller's token is untouched
         using var services = new ServiceCollection()
-            .AddSingleton<IDispatcher, Dispatcher>()
+            .AddCommandeerCqrs()
             .AddTransient<IRequestHandler<TimeoutQuery, int>, TimeoutHandler>()
             .BuildServiceProvider();
 
         var result = await services.GetRequiredService<IDispatcher>().SendAsync(new TimeoutQuery());
 
-        Assert.That(result.Error, Is.EqualTo(Error.Unexpected("The request timed out.")));
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Error.Code, Is.EqualTo(Error.UnexpectedCode));
+            Assert.That(result.Error.Message, Does.Match(@"^An unexpected error occurred \(id [0-9a-f]{8}\)\.$"));
+        });
     }
 
     // ---- request type known only at run time ------------------------------------

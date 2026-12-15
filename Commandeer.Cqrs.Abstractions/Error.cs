@@ -53,8 +53,9 @@ public sealed record Error(string Code, string Message)
     public const string NotFoundCode = "NotFound";
 
     /// <summary>
-    /// A fault nobody planned for, such as an exception the dispatcher caught from a handler or a request with
-    /// no registered handler. Created with <see cref="Unexpected"/>.
+    /// A fault nobody planned for, such as a request with no registered handler, or an exception from a handler or
+    /// behaviour: then the message is "An unexpected error occurred (id 3f2a9c1b)." and the exception is logged under
+    /// that id. Created with <see cref="Unexpected"/>.
     /// </summary>
     public const string UnexpectedCode = "Unexpected";
 
@@ -69,7 +70,9 @@ public sealed record Error(string Code, string Message)
     public const string ForbiddenCode = "Forbidden";
 
     /// <summary>
-    /// The caller cancelled the request before it finished. Created with <see cref="Cancelled"/>; meant for the caller's own cancellation, never for a handler's own timeout, which is <see cref="UnexpectedCode"/>.
+    /// The caller cancelled the request before it finished. Created with <see cref="Cancelled"/>; the dispatcher
+    /// returns it as "&lt;Request&gt; was cancelled." for the caller's own cancellation, never for a handler's own
+    /// timeout, which is <see cref="UnexpectedCode"/>.
     /// </summary>
     public const string CancelledCode = "Cancelled";
 
@@ -98,7 +101,7 @@ public sealed record Error(string Code, string Message)
     public static Error NotFound(string message, params ErrorDetail[] details) => new(NotFoundCode, message, details);
 
     /// <summary>Creates an error with <see cref="UnexpectedCode"/>.</summary>
-    /// <param name="message">What went wrong, usually an exception's message.</param>
+    /// <param name="message">What went wrong, for the user.</param>
     /// <param name="details">The problems per field, in order; none by default.</param>
     /// <returns>A new <see cref="Error"/>.</returns>
     /// <exception cref="ArgumentException"><paramref name="details"/> contains null.</exception>

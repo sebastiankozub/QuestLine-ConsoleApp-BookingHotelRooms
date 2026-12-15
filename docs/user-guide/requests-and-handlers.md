@@ -77,11 +77,13 @@ public class SearchHandler(IHotelService hotels) : IQueryHandler<SearchQuery, Se
 - **Lifetime.** Handlers are transient and resolved in a new DI scope for each request, so they can take
   scoped services.
 - **Return expected failures; let faults throw.** The dispatcher turns any exception into an
-  `Unexpected` error with the exception's message, and the app keeps running. Don't wrap handlers in
-  `try/catch`. Catch only a specific exception that you want to turn into a meaningful `Error`.
-- **Honour the `CancellationToken`.** When the caller cancels, the `OperationCanceledException` passes
-  through. A cancellation the handler causes itself, such as an `HttpClient` timeout, is reported as
-  `Unexpected`, like any other fault.
+  `Unexpected` error "An unexpected error occurred (id 3f2a9c1b).", logs the exception at Error under that
+  id, and the app keeps running. The user never sees the exception's message; look the id up in the log.
+  Don't wrap handlers in `try/catch`. Catch only a specific exception that you want to turn into a
+  meaningful `Error`.
+- **Honour the `CancellationToken`.** When the caller cancels, the `OperationCanceledException` you let
+  through becomes a `Cancelled` error "<Name> was cancelled.". A cancellation the handler causes itself,
+  such as an `HttpClient` timeout, is reported as `Unexpected`, like any other fault.
 - **Registered by hand.** You can register a handler yourself in `app.Services` instead of relying on the
   scan. It counts toward the one-handler rule.
 

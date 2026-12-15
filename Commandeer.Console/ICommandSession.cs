@@ -30,9 +30,11 @@ public interface ICommandSession : IAsyncDisposable
     /// Parses <paramref name="line"/>, answers <c>Help</c> and <c>Exit</c>, sends anything else through the
     /// dispatcher, then passes the outcome to every attached <see cref="IOutputSink"/> (not for blank lines). A
     /// handler that throws, including one whose own timeout throws <see cref="OperationCanceledException"/>, gives a
-    /// failed outcome. A sink that throws gets the outcome again as <see cref="Error.Unexpected"/>, without the
-    /// request; the other sinks and the caller get it unchanged. Once the request has run, its outcome reaches every
-    /// sink and the caller even if <paramref name="cancellationToken"/> is cancelled meanwhile. The session stays open.
+    /// failed outcome. A line whose <paramref name="cancellationToken"/> is cancelled while its request runs gives a
+    /// <see cref="Error.CancelledCode"/> outcome that reaches the sinks like any other. A sink that throws gets the
+    /// outcome again as <see cref="Error.Unexpected"/>, without the request; the other sinks and the caller get it
+    /// unchanged. Once the request has run, its outcome reaches every sink and the caller even if
+    /// <paramref name="cancellationToken"/> is cancelled meanwhile. The session stays open.
     /// One line runs at a time: a call made while another line runs waits for it, then runs. The handler's result and
     /// the sinks continue on the context this was called from, so a UI thread's sinks may touch its controls. Don't
     /// await <see cref="ExecuteAsync"/>, <see cref="CloseAsync"/> or <see cref="IAsyncDisposable.DisposeAsync"/> from
@@ -45,8 +47,10 @@ public interface ICommandSession : IAsyncDisposable
     /// <exception cref="ArgumentNullException"><paramref name="line"/> is null.</exception>
     /// <exception cref="InvalidOperationException">The session is closed, also when the line before this one closed it.</exception>
     /// <exception cref="OperationCanceledException">
-    /// <paramref name="cancellationToken"/> was cancelled before the request finished, including while the line waited
-    /// for the one before it; such a line reaches no sink.
+    /// <paramref name="cancellationToken"/> was cancelled before the request started, including while the line waited
+    /// for the one before it; such a line reaches no sink. Also while the request runs, when the dispatcher lets the
+    /// caller's cancellation through instead of returning it as an <see cref="Error.CancelledCode"/> failure, as one not
+    /// built by <c>AddCommandeerCqrs</c> may.
     /// </exception>
     Task<SessionOutcome> ExecuteAsync(string line, CancellationToken cancellationToken = default);
 

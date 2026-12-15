@@ -218,8 +218,8 @@ internal sealed class CommandSession(
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
-            // The dispatcher already turns handler faults into failures; this guards the rest of the way, with
-            // the same rules: the outer message, and only the caller's own cancellation passes through.
+            // The dispatcher's exception behaviour already turns faults into failures; this guards an IDispatcher
+            // without it: the outer message, and only the caller's own cancellation passes through.
             result = Result.Failure<object>(Error.Unexpected(ex.Message));
         }
 

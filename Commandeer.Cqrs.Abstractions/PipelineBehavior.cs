@@ -12,7 +12,8 @@ namespace Commandeer.Cqrs.Abstractions;
 /// never found by assembly scanning. A generic constraint such as <c>where TRequest : ICommand</c> limits a
 /// behaviour to the requests that meet it. Return a failed <see cref="Result{T}"/> without calling <c>next</c>
 /// to stop the request; an exception thrown here is a fault and becomes an
-/// <see cref="Error.UnexpectedCode"/> failure, as a handler's does.
+/// <see cref="Error.UnexpectedCode"/> failure, as a handler's does. A behaviour with an <see cref="Order"/> below
+/// Commandeer's own runs outside that rule: it sees those failures, and what it throws itself reaches the caller.
 /// </remarks>
 /// <typeparam name="TRequest">The request type this behaviour wraps.</typeparam>
 /// <typeparam name="TResponse">The value of a successful result.</typeparam>

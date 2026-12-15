@@ -28,7 +28,7 @@ State as of December 2026.
 | Rules run before the handler | ✅ | `IValidator<T>`, run by the dispatcher |
 | Handlers know nothing about the console | ✅ | the session sends; the app's shell only displays |
 | Handlers depend on ports the app defines | ✅ | any service registered in DI |
-| Cross-cutting behaviour written once | 🟡 | an app's `IPipelineBehavior<TRequest, TResponse>`, registered with `AddCommandeerBehavior` (C2); validation and exception handling are still in the dispatcher (C3, C4) |
+| Cross-cutting behaviour written once | 🟡 | an app's `IPipelineBehavior<TRequest, TResponse>`, registered with `AddCommandeerBehavior` (C2); exceptions and cancellation in the built-in `ExceptionBehavior` (C3); validation is still in the dispatcher (C4) |
 | Commands can announce what happened | ❌ | no events (C6) |
 
 ### 1.2 Left to the application
@@ -75,10 +75,11 @@ caller would need a follow-up query just to learn the id.
 * The app's registered `IPipelineBehavior<TRequest, TResponse>`s then run around the handler in ascending
   `Order` (equal orders in registration order), each resolved in the request's scope (C2). A behaviour can
   return its own result without calling the next step.
-* An unexpected exception, from a behaviour or the handler, becomes `Error.Unexpected` with the exception's
-  message; the caller's own
-  cancellation is passed through. A handler's own timeout (an `OperationCanceledException` while the
-  caller's token is not cancelled) is a fault like any other.
+* The built-in `ExceptionBehavior` (`Order` -400, registered by `AddCommandeerCqrs`) turns an unexpected
+  exception, from a behaviour inside it or the handler, into `Error.Unexpected` "An unexpected error occurred
+  (id 3f2a9c1b)." and logs the exception at Error under the same id; the caller's own cancellation becomes
+  `Error.Cancelled` "<Name> was cancelled." (C3). A handler's own timeout (an `OperationCanceledException`
+  while the caller's token is not cancelled) is a fault like any other. The dispatcher itself catches nothing.
 
 ### 2.3 Outcomes as values
 
@@ -89,14 +90,15 @@ A failure takes one of two channels, depending on its kind:
 | **Expected**, part of the business | hotel not found, room full, date in the past | **returns** a failed `Result`: `return Error.NotFound(...)` | that `Error` |
 | **Fault**, a bug or a broken environment | null reference, file locked, disk full | lets the exception **propagate** | `Error.Unexpected` |
 
-* **One catch for everyone.** The dispatcher (later `ExceptionBehavior`, C3) catches every exception
+* **One catch for everyone.** `ExceptionBehavior` (C3) catches every exception
   except the caller's own cancellation and turns it into `Error.Unexpected`. `SendAsync` therefore always returns a
-  `Result`: the app needs no `try/catch` around it, and handlers need none inside.
+  `Result`: the app needs no `try/catch` around it, and handlers need none inside. Until C4 Commandeer's
+  validators run before the chain, so a validator that throws still reaches the caller (D39).
 * **Catch in a handler only to translate a specific exception** into a meaningful error, for example
   `IOException` on save into `Error.Conflict("orders file is locked")`. Never a catch-all.
 * **Do not throw for expected cases.** If the user can cause it, return it. The signature then says how
   a handler can fail, and no stack trace is built for an ordinary outcome.
-* **The caller's cancellation passes through** today; C3 turns it into `Error.Cancelled`.
+* **The caller's cancellation is `Error.Cancelled`** (C3), so a cancelled request also returns a `Result`.
 
 Outputs show parse errors and handler errors the same way (the JSON standard carries the code, message
 and details), and `-p`/`-r` runs map error codes to exit codes.
@@ -116,8 +118,8 @@ request → Exception → Logging → Validation → [app's own behaviours] → 
 * ✅ `IPipelineBehavior<TRequest, TResponse>` with an order, composed by the dispatcher (C2). An app registers
   each behaviour with `AddCommandeerBehavior<T>()` or `AddCommandeerBehavior(typeof(MyBehavior<,>))`; none is
   scanned. The built-ins get orders -400 to -100, so an app's behaviour (default 0) runs inside them.
-* The dispatcher's `try/catch` becomes `ExceptionBehavior`; cancellation becomes `Error.Cancelled`, which
-  exists since C1 (C3).
+* ✅ The dispatcher's `try/catch` became `ExceptionBehavior`: a fault is `Error.Unexpected` with an id that
+  matches the logged exception, and the caller's cancellation is `Error.Cancelled` (C3).
 * The validator loop becomes `ValidationBehavior` on FluentValidation: every `AbstractValidator<TRequest>`
   found by scanning runs, and all failures come back in one `Error.Validation` whose details name each
   field (C4). Commandeer's own `IValidator<T>` is removed; the booking validators and `BookingRules`
