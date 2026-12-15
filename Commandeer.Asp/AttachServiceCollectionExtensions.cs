@@ -54,7 +54,7 @@ public static class AttachServiceCollectionExtensions
 
         services.AddSingleton(provider =>
         {
-            var setup = new AttachSetup(provider.GetService<IConfiguration>) { Enabled = true };
+            var setup = new AttachSetup(provider.GetService<IConfiguration>) { Enabled = true, IsHost = true };
             configure?.Invoke(setup.Options);
             return setup;
         });

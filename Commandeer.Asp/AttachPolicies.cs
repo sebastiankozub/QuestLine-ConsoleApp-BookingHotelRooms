@@ -38,14 +38,25 @@ internal sealed class AttachPolicies
         lock (_lock)
         {
             if (_checked)
-                throw new InvalidOperationException(
-                    "RequireAuthorization must be called before the host runs: its policy names are checked when "
-                    + $"RunOrProcessAsync or the host's start begins ({declaration}.RequireAuthorization).");
+                throw new InvalidOperationException(LateMessage(declaration));
 
             foreach (var policyName in policyNames)
                 _required.Add((declaration, policyName));
         }
     }
+
+    /// <summary>
+    /// The message of a <see cref="AttachAuthorizationExtensions.RequireAuthorization"/> too late to be checked: after
+    /// <see cref="CheckAsync"/> has begun, or after the host's setup was sealed for its start (F23, F25).
+    /// </summary>
+    /// <param name="declaration">The call that made the mapping, such as <c>MapAttach&lt;CountQuery&gt;()</c>.</param>
+    /// <returns>
+    /// "RequireAuthorization must be called before the host runs: its policy names are checked when RunOrProcessAsync or
+    /// the host's start begins (&lt;declaration&gt;.RequireAuthorization)."
+    /// </returns>
+    public static string LateMessage(string declaration) =>
+        "RequireAuthorization must be called before the host runs: its policy names are checked when "
+        + $"RunOrProcessAsync or the host's start begins ({declaration}.RequireAuthorization).";
 
     /// <summary>
     /// Asks the app's <see cref="IAuthorizationPolicyProvider"/> for every recorded policy name, in the order they were

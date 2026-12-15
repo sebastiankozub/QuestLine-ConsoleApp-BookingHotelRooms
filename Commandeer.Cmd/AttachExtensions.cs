@@ -48,22 +48,32 @@ public static class AttachExtensions
     /// <typeparam name="T">One of the app's request types.</typeparam>
     /// <param name="app">The app, not yet built.</param>
     /// <exception cref="ArgumentNullException"><paramref name="app"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The call comes after the app started running (<see cref="CommandeerApp.RunAsync"/>,
+    /// <see cref="CommandeerApp.BuildSessionAsync"/>, a <c>-p</c> run): nothing is mapped (design D36).
+    /// </exception>
     /// <returns>The mapping, to add checks with <see cref="AttachRequestBuilder.Require"/>.</returns>
     public static AttachRequestBuilder MapAttach<T>(this CommandeerApp app)
     {
-        var builder = new AttachRequestBuilder();
-        SetupOf(app).Mapped.Add((typeof(T), builder));
+        var setup = SetupOf(app);
+        var builder = new AttachRequestBuilder { Declaration = $"MapAttach<{CSharpName.Of(typeof(T))}>()", Setup = setup };
+        setup.AddBeforeSeal("MapAttach", builder.Declaration, () => setup.Mapped.Add((typeof(T), builder)));
         return builder;
     }
 
     /// <summary>Makes every query of the app (each <c>IQuery&lt;TResponse&gt;</c>) reachable through the attach pipe.</summary>
     /// <param name="app">The app, not yet built.</param>
     /// <exception cref="ArgumentNullException"><paramref name="app"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The call comes after the app started running (<see cref="CommandeerApp.RunAsync"/>,
+    /// <see cref="CommandeerApp.BuildSessionAsync"/>, a <c>-p</c> run): nothing is mapped (design D36).
+    /// </exception>
     /// <returns>The mapping, to add checks with <see cref="AttachRequestBuilder.Require"/>.</returns>
     public static AttachRequestBuilder MapAttachQueries(this CommandeerApp app)
     {
-        var builder = new AttachRequestBuilder();
-        SetupOf(app).Queries.Add(builder);
+        var setup = SetupOf(app);
+        var builder = new AttachRequestBuilder { Declaration = "MapAttachQueries()", Setup = setup };
+        setup.AddBeforeSeal("MapAttach", builder.Declaration, () => setup.Queries.Add(builder));
         return builder;
     }
 
@@ -73,11 +83,16 @@ public static class AttachExtensions
     /// </summary>
     /// <param name="app">The app, not yet built.</param>
     /// <exception cref="ArgumentNullException"><paramref name="app"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The call comes after the app started running (<see cref="CommandeerApp.RunAsync"/>,
+    /// <see cref="CommandeerApp.BuildSessionAsync"/>, a <c>-p</c> run): nothing is mapped (design D36).
+    /// </exception>
     /// <returns>The mapping, to add checks with <see cref="AttachRequestBuilder.Require"/>.</returns>
     public static AttachRequestBuilder MapAttachAll(this CommandeerApp app)
     {
-        var builder = new AttachRequestBuilder();
-        SetupOf(app).All.Add(builder);
+        var setup = SetupOf(app);
+        var builder = new AttachRequestBuilder { Declaration = "MapAttachAll()", Setup = setup };
+        setup.AddBeforeSeal("MapAttach", builder.Declaration, () => setup.All.Add(builder));
         return builder;
     }
 

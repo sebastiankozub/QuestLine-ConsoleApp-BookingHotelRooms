@@ -60,16 +60,21 @@ public static class AttachAuthorizationExtensions
         if (policyNames.Any(string.IsNullOrWhiteSpace))
             throw new ArgumentException("A policy name cannot be null, empty or white space.", nameof(policyNames));
 
-        if (builder is not { Services: { } services, Declaration: { } declaration })
+        if (builder is not { Services: { } services, Declaration: { } declaration, Setup: { } setup })
             throw new InvalidOperationException(
                 "RequireAuthorization needs a host's mapping: call services.AddAttach() and map with host.MapAttach<T>(). "
                 + "A console app's mapping takes .Require(...) instead.");
 
-        // recorded first: a call too late to be checked throws before the mapping gains a check
+        // the names and the check in one step under the seal: a call racing the start adds neither (F25)
         string[] names = [.. policyNames];
-        services.GetRequiredService<AttachPolicies>().Add(declaration, names);
+        var policies = services.GetRequiredService<AttachPolicies>();
+        setup.AddBeforeSeal(() => AttachPolicies.LateMessage(declaration), () =>
+        {
+            policies.Add(declaration, names);
+            builder.AddUnsealed(caller => PassesAsync(services, caller, names));
+        });
 
-        return builder.RequireAsync(caller => PassesAsync(services, caller, names));
+        return builder;
     }
 
     /// <summary>

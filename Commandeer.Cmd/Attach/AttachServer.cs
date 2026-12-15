@@ -13,11 +13,12 @@ namespace Commandeer.Cmd.Attach;
 /// The server behind an app's attach pipe (design 6.10, 6.13, D30-D32, D34). Each client gets its own connection, whose
 /// caller is read from the pipe once and released when it ends; each request on it is one JSON line
 /// <c>{"line":"..."}</c> within the limits of <see cref="AttachOptions"/> and gets one line of the JSON standard
-/// (<see cref="JsonFormatter"/>) back. A line whose type's checks the caller passes when it arrives
-/// (<see cref="AttachMap.AdmitsAsync"/>) runs through the host's own session, as that caller
-/// (<see cref="ICaller"/>), on the <see cref="SynchronizationContext"/> captured when it was built, so the app's
-/// outputs see it and lines run one at a time; an anonymous caller and a caller failing a check get <c>Forbidden</c>,
-/// anything not mapped is refused like an unknown command, all without reaching the session. <c>Exit()</c> ends that
+/// (<see cref="JsonFormatter"/>) back. A line whose type's checks the caller passes when it arrives, within what is
+/// left of <see cref="AttachOptions.LineTimeout"/> (<see cref="AttachMap.CheckLineAsync"/>, D36), runs through the host's
+/// own session, as that caller (<see cref="ICaller"/>), on the <see cref="SynchronizationContext"/> captured when it
+/// was built, so the app's outputs see it and lines run one at a time; an anonymous caller, a caller failing a check
+/// and a line whose check did not finish in time get <c>Forbidden</c>, anything not mapped is refused like an unknown
+/// command, all without reaching the session. <c>Exit()</c> ends that
 /// client's connection only. Every request is audited (<see cref="AttachAudit"/>). Disposing stops the server: no new
 /// client, open connections closed.
 /// </summary>
@@ -34,6 +35,9 @@ internal sealed class AttachServer : IAsyncDisposable
 
     /// <summary>The message for a caller that could not be identified.</summary>
     internal const string AnonymousMessage = "The caller could not be identified.";
+
+    /// <summary>The message of a line whose check was still running when its line timeout ran out (design D36).</summary>
+    internal const string UnfinishedCheckMessage = "The check for {0} did not finish within LineTimeout.";
 
     /// <summary>How many failures of the listener in a row stop accepting clients.</summary>
     internal const int MaxAcceptFailures = 10;
@@ -329,9 +333,31 @@ internal sealed class AttachServer : IAsyncDisposable
 
         // the checks of this line's type only, run for each line (D34): mapped, but not for this caller, is refused by name
         var type = parsed.IsSuccess ? parsed.Value.GetType() : _map.TypeOf(line);
-        if (type is not null && !await _map.AdmitsAsync(type, client.Caller))
-            return await RefuseAsync(client, line, started, writer, OutcomeKind.Result,
-                Error.Forbidden($"{_map.NameOf(type)} is not allowed for {client.Name}."), AttachOutcome.Refused, keepOpen: true, type);
+        if (type is not null)
+        {
+            LineCheck check;
+            try
+            {
+                // within the line's timeout, from its first byte; what is left bounds the wait for its turn (D36)
+                check = await _map.CheckLineAsync(type, client.Caller, _options.LineTimeout - Stopwatch.GetElapsedTime(started),
+                    stopping);
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                // the server stopped while the check ran: no reply, and the line never ran (F18, F23)
+                _audit.Write(client.Name, line, null, AttachOutcome.Refused, Stopwatch.GetElapsedTime(started));
+                return false;
+            }
+
+            if (check != LineCheck.Passed)
+            {
+                var message = check == LineCheck.Unfinished
+                    ? string.Format(UnfinishedCheckMessage, _map.NameOf(type))
+                    : $"{_map.NameOf(type)} is not allowed for {client.Name}.";
+                return await RefuseAsync(client, line, started, writer, OutcomeKind.Result, Error.Forbidden(message),
+                    AttachOutcome.Refused, keepOpen: true, type);
+            }
+        }
 
         // a remote Exit() ends this client only: no reply, the session stays open (D29, D31)
         if (parsed.IsSuccess && parsed.Value is ExitCommand)
@@ -531,7 +557,7 @@ internal sealed class AttachServer : IAsyncDisposable
 
     /// <summary>
     /// One connection's caller, read once from the pipe with its first request. What it may run is not kept: the checks
-    /// run for each line (<see cref="AttachMap.AdmitsAsync"/>, design D34).
+    /// run for each line (<see cref="AttachMap.CheckLineAsync"/>, design D34).
     /// </summary>
     private sealed class Client
     {

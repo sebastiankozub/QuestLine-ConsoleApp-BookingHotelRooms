@@ -418,7 +418,7 @@ public sealed class HostAuthorizationTests
         {
             // a call that blocked its thread until the gate opens would never hand its task back: the wait times out
             var help = await ReturnedAsync(() => map.ForAsync(caller, Wait.Patience, CancellationToken.None));
-            var admits = await ReturnedAsync(() => map.AdmitsAsync(typeof(CountQuery), caller));
+            var admits = await ReturnedAsync(() => map.CheckLineAsync(typeof(CountQuery), caller, Timeout.InfiniteTimeSpan, CancellationToken.None));
             var helpWaited = !help.IsCompleted;
             var admitsWaited = !admits.IsCompleted;
 
@@ -429,9 +429,9 @@ public sealed class HostAuthorizationTests
             Assert.Multiple(() =>
             {
                 Assert.That(helpWaited, Is.True, "ForAsync returned while the policy waits");
-                Assert.That(admitsWaited, Is.True, "AdmitsAsync returned while the policy waits");
+                Assert.That(admitsWaited, Is.True, "CheckLineAsync returned while the policy waits");
                 Assert.That(listed, Does.Contain("Count"));
-                Assert.That(admitted, Is.True);
+                Assert.That(admitted, Is.EqualTo(LineCheck.Passed));
             });
         }
         finally
@@ -586,6 +586,86 @@ public sealed class HostAuthorizationTests
             Assert.That(_out.ToString(), Is.Empty, "no reply");
             Assert.That(_error.ToString(), Does.Contain("The running app closed the connection."));
             Assert.That(AuditEvents.Single().Fields["Outcome"], Is.EqualTo("Failed"));
+        });
+    }
+
+    [Test]
+    public async Task Line_policy_that_never_completes_is_refused_within_LineTimeout()
+    {
+        var host = BuildWithNeverPolicy(TimeSpan.FromSeconds(1));
+        await host.StartAsync();
+
+        await using var client = await AttachConnection.ConnectAsync(_appName, Environment.ProcessId).WaitAsync(Wait.Patience);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var note = await client.SendAsync("Note(x)").WaitAsync(Wait.Patience)
+            ?? throw new AssertionException("No reply to Note(x).");
+        var took = watch.Elapsed;
+        var count = await client.SendAsync("Count()").WaitAsync(Wait.Patience)
+            ?? throw new AssertionException("No reply to Count(): the connection closed.");
+        var noteReply = JsonDocument.Parse(note).RootElement;
+        var countReply = JsonDocument.Parse(count).RootElement;
+        var code = await RemoteAsync("Note(y)");
+        await Wait.Until(() => AuditEvents.Count >= 3, "the lines are audited");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(took, Is.LessThan(TimeSpan.FromSeconds(5)), "answered within the line timeout");
+            Assert.That(noteReply.GetProperty("kind").GetString(), Is.EqualTo("result"));
+            Assert.That(noteReply.GetProperty("error").GetProperty("code").GetString(), Is.EqualTo("Forbidden"));
+            Assert.That(noteReply.GetProperty("error").GetProperty("message").GetString(),
+                Is.EqualTo("The check for Note did not finish within LineTimeout."));
+            Assert.That(countReply.TryGetProperty("error", out _), Is.False, "the next line on the connection runs");
+            Assert.That(code, Is.EqualTo(1), "-r exits 1 on Forbidden");
+            Assert.That(AuditEvents.Select(e => e.Fields["Outcome"]), Is.EqualTo(new[] { "Refused", "Succeeded", "Refused" }),
+                "the notes never ran");
+        });
+    }
+
+    [Test]
+    public async Task Stop_during_a_line_check_closes_without_reply()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var host = BuildWithNeverPolicy(TimeSpan.FromSeconds(30), entered);
+        host.Services.GetRequiredService<AttachSetup>().StopWait = TimeSpan.FromSeconds(30);
+        await host.StartAsync();
+
+        var note = RemoteAsync("Note(x)");
+        await entered.Task.WaitAsync(Wait.Patience);
+
+        // the host's own shutdown timeout and the stop wait are 30 s: a stop that waited for the policy times out here
+        await host.StopAsync().WaitAsync(Wait.Patience);
+        var code = await note;
+        await Wait.Until(() => AuditEvents.Count > 0, "the line is audited");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(70));
+            Assert.That(_out.ToString(), Is.Empty, "no reply");
+            Assert.That(_error.ToString(), Does.Contain("The running app closed the connection."));
+            Assert.That(AuditEvents.Single().Fields["Outcome"], Is.EqualTo("Refused"), "the line never ran");
+        });
+    }
+
+    [Test]
+    public async Task Require_authorization_racing_the_start_adds_no_name()
+    {
+        var host = Build();
+        var mapping = host.MapAttach<CountQuery>();
+        var setup = host.Services.GetRequiredService<AttachSetup>();
+        setup.Seal();
+
+        var late = Assert.Throws<InvalidOperationException>(() => mapping.RequireAuthorization("Missing"));
+        var policies = host.Services.GetRequiredService<AttachPolicies>();
+        Assert.DoesNotThrowAsync(() => policies.CheckAsync(host.Services), "no name was added");
+        var map = AttachMap.Create(host.Services.GetRequiredService<ConsoleCommands>(), setup);
+        var check = await map.CheckLineAsync(typeof(CountQuery), Principal("alice"), Timeout.InfiniteTimeSpan, CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(late!.Message, Is.EqualTo(
+                "RequireAuthorization must be called before the host runs: its policy names are checked when "
+                + "RunOrProcessAsync or the host's start begins (MapAttach<CountQuery>().RequireAuthorization)."));
+            Assert.That(check, Is.EqualTo(LineCheck.Passed), "the mapping gained no check");
         });
     }
 

@@ -136,14 +136,14 @@ internal static class AttachEndpoint
     /// <summary>
     /// The instance of process <paramref name="processId"/> among those <see cref="Find"/> listed; on Windows a pipe the
     /// listing missed is looked up by its name (<see cref="PipeExists"/>), so <c>--pid</c> never depends on the listing
-    /// of <c>\\.\pipe\</c>, which can skip a pipe while others come and go (F22).
+    /// of <c>\\.\pipe\</c>, which can skip a pipe while others come and go (F22). A pipe found by name passes the same
+    /// check of who may connect as a listed one (<see cref="AdmitsUser"/>, F25), so another user's pipe is no instance.
     /// </summary>
     /// <param name="listed">The instances <see cref="Find"/> gave.</param>
     /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>).</param>
     /// <param name="processId">The pid the client chose.</param>
     /// <returns>
-    /// The instance; null when that process has no pipe (on Linux: none was listed for it). A pipe found by name has
-    /// not passed <see cref="Find"/>'s check of who may connect: the connect admits or refuses the caller.
+    /// The instance; null when that process has no pipe that admits this user (on Linux: none was listed for it).
     /// </returns>
     internal static AttachInstance? Chosen(IReadOnlyList<AttachInstance> listed, string appName, int processId)
     {
@@ -154,7 +154,7 @@ internal static class AttachEndpoint
             return null;
 
         var named = new AttachInstance(appName, processId, PipeName(appName, processId));
-        return PipeExists(named.Endpoint) ? named : null;
+        return PipeExists(named.Endpoint) && AdmitsUser(named.Endpoint) ? named : null;
     }
 
     /// <summary>

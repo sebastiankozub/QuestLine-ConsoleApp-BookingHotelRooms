@@ -27,7 +27,7 @@ internal sealed class AttachSetup : ISessionHook
     private readonly Func<IConfiguration?> _configuration;
     private readonly object _sealLock = new();
 
-    /// <summary>Set by <see cref="Seal"/>: from then on <see cref="AddBeforeSeal"/> throws.</summary>
+    /// <summary>Set by <see cref="Seal"/>: from then on both <c>AddBeforeSeal</c> overloads throw.</summary>
     private bool _sealed;
 
     /// <summary>Creates a setup with nothing mapped and attach off.</summary>
@@ -41,6 +41,12 @@ internal sealed class AttachSetup : ISessionHook
         _configuration = configuration;
         Listen = (name, processId) => AttachEndpoint.Listen(name, processId, Options.OperatorsGroup);
     }
+
+    /// <summary>
+    /// True for a generic host's setup (<c>Commandeer.Asp</c>'s <c>AddAttach()</c>), false for a console app's: the
+    /// message of a call after <see cref="Seal"/> names the host's start or the app's <c>RunAsync</c> (design D36).
+    /// </summary>
+    internal bool IsHost { get; init; }
 
     /// <summary>True once the app's code called <see cref="AttachExtensions.EnableAttach"/>.</summary>
     public bool Enabled { get; set; }
@@ -86,10 +92,11 @@ internal sealed class AttachSetup : ISessionHook
     internal AttachServer? Server { get; private set; }
 
     /// <summary>
-    /// Locks the mappings of a generic host before its startup check (F23): <c>Commandeer.Asp</c> calls it where
-    /// <c>RunOrProcessAsync</c> and the host's start check the mapping, so the running map reads mappings and checks
-    /// that no longer change, and a later <c>MapAttach</c> or <c>Require</c> throws at the call
-    /// (<see cref="AddBeforeSeal"/>). A console app never seals: it reads its mapping again for each session it builds.
+    /// Locks the mappings before the startup check (F23, D36), so the running map reads mappings and checks that no
+    /// longer change, and a later <c>MapAttach</c> or <c>Require</c> throws at the call
+    /// (<see cref="AddBeforeSeal(string, string, Action)"/>).
+    /// <c>Commandeer.Asp</c> calls it where <c>RunOrProcessAsync</c> and the host's start check the mapping; a console
+    /// app's <see cref="Check"/> calls it as the app starts, which happens once since an app builds one session.
     /// </summary>
     internal void Seal()
     {
@@ -105,26 +112,44 @@ internal sealed class AttachSetup : ISessionHook
     /// <param name="declaration">The call as the app wrote it, such as <c>MapAttach&lt;CountQuery&gt;().Require</c>.</param>
     /// <param name="add">What the call adds.</param>
     /// <exception cref="InvalidOperationException">
-    /// The setup is sealed: "&lt;method&gt; must be called before the host runs: the mappings are checked when
-    /// RunOrProcessAsync or the host's start begins (&lt;declaration&gt;)."; nothing is added.
+    /// The setup is sealed; nothing is added. A host's: "&lt;method&gt; must be called before the host runs: the
+    /// mappings are checked when RunOrProcessAsync or the host's start begins (&lt;declaration&gt;)." A console app's:
+    /// "&lt;method&gt; must be called before the app runs: the mappings are checked when RunAsync or RunOrProcessAsync
+    /// begins (&lt;declaration&gt;)." (design D36)
     /// </exception>
-    internal void AddBeforeSeal(string method, string declaration, Action add)
+    internal void AddBeforeSeal(string method, string declaration, Action add) =>
+        AddBeforeSeal(
+            () => IsHost
+                ? $"{method} must be called before the host runs: the mappings are checked when RunOrProcessAsync or "
+                  + $"the host's start begins ({declaration})."
+                : $"{method} must be called before the app runs: the mappings are checked when RunAsync or "
+                  + $"RunOrProcessAsync begins ({declaration}).",
+            add);
+
+    /// <summary>
+    /// Runs <paramref name="add"/> unless <see cref="Seal"/> has been called, as the other overload does, with a message
+    /// of the caller's own: <c>Commandeer.Asp</c>'s <c>RequireAuthorization</c> records its policy names and adds its
+    /// check in this one step, so a call racing the start adds neither and is told about its policy names.
+    /// </summary>
+    /// <param name="sealedMessage">Gives the message of the exception when the setup is sealed.</param>
+    /// <param name="add">What the call adds.</param>
+    /// <exception cref="InvalidOperationException">The setup is sealed; nothing is added.</exception>
+    internal void AddBeforeSeal(Func<string> sealedMessage, Action add)
     {
         lock (_sealLock)
         {
             if (_sealed)
-                throw new InvalidOperationException(
-                    $"{method} must be called before the host runs: the mappings are checked when RunOrProcessAsync or "
-                    + $"the host's start begins ({declaration}).");
+                throw new InvalidOperationException(sealedMessage());
 
             add();
         }
     }
 
     /// <summary>
-    /// Checks what the app declared, before any <see cref="CommandeerApp.OnStart"/> action: the mapping against the app's
-    /// commands, and, once <see cref="AttachExtensions.EnableAttach"/> was called, the app's name, the operators group and
-    /// the limits, whatever the configuration says (a bad declaration is bad in code).
+    /// Seals the setup (<see cref="Seal"/>) and checks what the app declared, before any
+    /// <see cref="CommandeerApp.OnStart"/> action: the mapping against the app's commands, and, once
+    /// <see cref="AttachExtensions.EnableAttach"/> was called, the app's name, the operators group and the limits,
+    /// whatever the configuration says (a bad declaration is bad in code).
     /// </summary>
     /// <param name="commands">The app's commands, the built-in ones included.</param>
     /// <exception cref="InvalidOperationException">
@@ -137,6 +162,8 @@ internal sealed class AttachSetup : ISessionHook
     /// </exception>
     public void Check(ConsoleCommands commands)
     {
+        // a console app starts here; a host has sealed already
+        Seal();
         AttachMap.Create(commands, this);
 
         if (!Enabled)

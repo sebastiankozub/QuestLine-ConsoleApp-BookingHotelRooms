@@ -710,4 +710,54 @@ public class AttachTests
             input.Give(null);
         }
     }
+
+    [Test]
+    public async Task Late_mapping_fails_at_the_call()
+    {
+        var app = CreateAttachedApp(app => app.MapAttach<CountQuery>());
+        await using var session = await BuildAsync(app);
+
+        var one = Assert.Throws<InvalidOperationException>(() => app.MapAttach<NoteCommand>());
+        var queries = Assert.Throws<InvalidOperationException>(() => app.MapAttachQueries());
+        var all = Assert.Throws<InvalidOperationException>(() => app.MapAttachAll());
+        await using var client = await ConnectAsync();
+        var note = Json(await SendAsync(client, "Note(x)"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(one!.Message, Is.EqualTo(
+                "MapAttach must be called before the app runs: the mappings are checked when RunAsync or "
+                + "RunOrProcessAsync begins (MapAttach<NoteCommand>())."));
+            Assert.That(queries!.Message, Is.EqualTo(
+                "MapAttach must be called before the app runs: the mappings are checked when RunAsync or "
+                + "RunOrProcessAsync begins (MapAttachQueries())."));
+            Assert.That(all!.Message, Is.EqualTo(
+                "MapAttach must be called before the app runs: the mappings are checked when RunAsync or "
+                + "RunOrProcessAsync begins (MapAttachAll())."));
+            Assert.That(note.GetProperty("error").GetProperty("code").GetString(), Is.EqualTo("UnknownCommand"),
+                "nothing was mapped");
+            Assert.That(_log.Entries, Is.Empty, "no handler ran");
+        });
+    }
+
+    [Test]
+    public async Task Late_require_fails_at_the_call()
+    {
+        AttachRequestBuilder mapping = null!;
+        var app = CreateAttachedApp(app => mapping = app.MapAttach<CountQuery>());
+        await using var session = await BuildAsync(app);
+
+        var late = Assert.Throws<InvalidOperationException>(() => mapping.Require(_ => false));
+        await using var client = await ConnectAsync();
+        var count = Json(await SendAsync(client, "Count()"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(late!.Message, Is.EqualTo(
+                "Require must be called before the app runs: the mappings are checked when RunAsync or "
+                + "RunOrProcessAsync begins (MapAttach<CountQuery>().Require)."));
+            Assert.That(count.TryGetProperty("error", out _), Is.False, "the mapping gained no check");
+            Assert.That(count.GetProperty("value").GetInt32(), Is.EqualTo(1));
+        });
+    }
 }

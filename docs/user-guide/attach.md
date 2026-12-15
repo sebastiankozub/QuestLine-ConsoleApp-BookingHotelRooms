@@ -34,6 +34,13 @@ Each call returns an `AttachRequestBuilder`, to which `Require(...)` adds checks
 type that is not one of the app's commands stops the app when it is built (`InvalidOperationException` naming the
 type), before any `OnStart` action runs. Mapping without `EnableAttach` opens nothing.
 
+Map and add `Require(...)` checks before the app runs: the mappings are checked and locked when it starts
+(`RunAsync`, `RunOrProcessAsync`, `BuildSessionAsync`, a `-p` run). A later `MapAttach<T>()`, `MapAttachQueries()`,
+`MapAttachAll()` or `.Require(...)` throws `InvalidOperationException` and adds nothing: "MapAttach must be called
+before the app runs: the mappings are checked when RunAsync or RunOrProcessAsync begins (MapAttach<NoteCommand>())."
+(for `Require`: "Require must be called ... (MapAttach<CountQuery>().Require)."). A generic host says "before the host
+runs" ([hosting](hosting.md)).
+
 The [security page](security.md) has the threat model, the defaults and a production checklist.
 
 ## When the pipe is open
@@ -64,6 +71,10 @@ refused) and the `-r` client trusts no socket (exit 70, "nothing was sent").
   A request covered by several mappings (by `MapAttach<T>()` and by `MapAttachAll()`) must pass every check of
   each. A caller that fails one gets `Forbidden` ("Reindex is not allowed for CONTOSO\bob."), and nothing reaches
   the session. A check that throws refuses. `Require(null)` throws `ArgumentNullException`.
+* **A check that does not finish in time refuses.** A line's checks share its `LineTimeout`, counted from the
+  request's first byte ([Limits](#limits)). A check still running then gets `Forbidden` "The check for Reindex did
+  not finish within LineTimeout." (exit 1 in `-r`, audited `Refused`); the connection stays open for the next line.
+  The check itself is not cancelled: the line only stops waiting for it.
 * **Checks run for each line**, when it arrives, and only the checks of that line's request type: a check that
   changes its mind (a role removed, a time window closed) refuses the connection's next line, and a connection
   that sends only `Note(...)` never runs the checks of other requests. `Help()` and an unknown command's "did
@@ -144,7 +155,7 @@ only `/tmp/commandeer-<uid of that account>/`, never `XDG_RUNTIME_DIR`: an app w
 | `AttachOptions` | Default | When it is broken |
 |---|---|---|
 | `MaxLineLength` | 64 KiB (65536 bytes, without the newline); 1 byte to 16 MiB | `parseError`, code `Validation`, "The request is longer than 65536 bytes."; the connection closes (`-r` exits 2). The server never reads more than that, and a connection's buffer grows only as bytes arrive. |
-| `LineTimeout` | 10 s, from a request's first byte until its line starts running | the connection closes without a reply (`-r`: "The running app closed the connection.", exit 70). It covers a client that stops in the middle of a request and a line that waits too long behind a slow typed command, a blocked UI thread or a line still running in an embedded session (a form's async handler); a line that runs is never cut off. A request sent behind another without waiting for its reply is timed from when the server reads on for it. It also bounds the checks a `Help()` or an unknown line's "did you mean" waits for, counted from when that listing starts: a check still running then leaves its request out of the answer. |
+| `LineTimeout` | 10 s, from a request's first byte until its line starts running | the connection closes without a reply (`-r`: "The running app closed the connection.", exit 70). It covers a client that stops in the middle of a request and a line that waits too long behind a slow typed command, a blocked UI thread or a line still running in an embedded session (a form's async handler); a line that runs is never cut off. A request sent behind another without waiting for its reply is timed from when the server reads on for it. It also bounds the line's own checks: a check still running when it runs out refuses the line with `Forbidden` "The check for Reindex did not finish within LineTimeout." (exit 1, audited `Refused`) and the connection stays open; the rest of it still bounds the wait for the line's turn. And it bounds the checks a `Help()` or an unknown line's "did you mean" waits for, counted from when that listing starts: a check still running then leaves its request out of the answer. |
 | `IdleTimeout` | 10 min without a request | the connection closes quietly; the `-r` prompt reconnects on the next line |
 
 Set them in code only, like the name: `app.EnableAttach(o => o.LineTimeout = TimeSpan.FromSeconds(30))`. A

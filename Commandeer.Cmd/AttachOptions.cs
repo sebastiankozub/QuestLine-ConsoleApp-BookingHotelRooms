@@ -52,9 +52,11 @@ public sealed class AttachOptions
     /// <summary>
     /// How long a request may take from its first byte until its line starts running, 10 seconds by default: a client
     /// that stops in the middle of a request, or a line that waits too long for its turn (behind a slow typed command, a
-    /// blocked UI thread, a line still running in an embedded session), is dropped and its connection closed. A line that
-    /// runs is never cut off. A request sent behind another without waiting for its reply is timed from when the server
-    /// reads on for it.
+    /// blocked UI thread, a line still running in an embedded session), is dropped and its connection closed. The line's
+    /// own checks (<see cref="AttachRequestBuilder.Require"/>, an app's policies) spend part of it: a check still running
+    /// when it runs out refuses the line with <c>Forbidden</c> "The check for &lt;Name&gt; did not finish within
+    /// LineTimeout." and keeps the connection open (the check itself is not cancelled). A line that runs is never cut
+    /// off. A request sent behind another without waiting for its reply is timed from when the server reads on for it.
     /// </summary>
     public TimeSpan LineTimeout { get; set; } = TimeSpan.FromSeconds(10);
 

@@ -1394,6 +1394,102 @@ public class AttachSecurityTests
     }
 
     [Test]
+    public async Task Line_check_that_never_completes_is_refused_within_LineTimeout()
+    {
+        var never = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var app = CreateApp(app =>
+        {
+            app.MapAttach<NoteCommand>().RequireAsync(_ => never.Task);
+            app.MapAttach<CountQuery>();
+        }, o => o.LineTimeout = TimeSpan.FromSeconds(1));
+        AttachExtensions.SetupOf(app).ReadCaller = _ => Principal("alice");
+        await using var session = await BuildAsync(app);
+
+        await using var client = await ConnectAsync();
+        var watch = Stopwatch.StartNew();
+        var note = await SendAsync(client, "Note(x)");
+        var waited = watch.Elapsed;
+        var count = await SendAsync(client, "Count()");
+        var code = await Client("-r", "Note(y)", "--pid", Environment.ProcessId.ToString());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(waited, Is.LessThan(TimeSpan.FromSeconds(5)), "the reply came within the bound");
+            Assert.That(Kind(note), Is.EqualTo("result"));
+            Assert.That(Code(note), Is.EqualTo("Forbidden"));
+            Assert.That(Message(note), Is.EqualTo("The check for Note did not finish within LineTimeout."));
+            Assert.That(Json(count).GetProperty("value").GetInt32(), Is.EqualTo(1), "the connection stayed open");
+            Assert.That(code, Is.EqualTo(1), "-r exits 1 on Forbidden");
+            Assert.That(_out.ToString(), Does.Contain("The check for Note did not finish within LineTimeout."), "-r writes the reply");
+            Assert.That(_log.Entries, Has.None.StartsWith("start"), "the note never ran");
+            Assert.That(AuditEvents.Select(e => e.Fields["Outcome"]), Is.EqualTo(new[] { "Refused", "Succeeded", "Refused" }));
+            Assert.That(AuditEvents[0].Fields["RequestType"], Is.EqualTo(nameof(NoteCommand)));
+        });
+    }
+
+    [Test]
+    public async Task Line_check_finished_in_time_keeps_its_verdict()
+    {
+        var app = CreateApp(app =>
+        {
+            app.MapAttach<NoteCommand>().RequireAsync(async _ =>
+            {
+                await Task.Delay(100);
+                return true;
+            });
+            app.MapAttach<CountQuery>().RequireAsync(async _ =>
+            {
+                await Task.Delay(100);
+                return false;
+            });
+        }, o => o.LineTimeout = TimeSpan.FromSeconds(2));
+        AttachExtensions.SetupOf(app).ReadCaller = _ => Principal("alice");
+        await using var session = await BuildAsync(app);
+
+        await using var client = await ConnectAsync();
+        var note = await SendAsync(client, "Note(a)");
+        var count = await SendAsync(client, "Count()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(note, Does.Not.Contain("\"error\""), "a check that passes in time lets the line run");
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("a") }));
+            Assert.That(Code(count), Is.EqualTo("Forbidden"));
+            Assert.That(Message(count), Is.EqualTo("Count is not allowed for alice."), "a check that fails in time is a decision");
+            Assert.That(AuditEvents.Select(e => e.Fields["Outcome"]), Is.EqualTo(new[] { "Succeeded", "Refused" }));
+        });
+    }
+
+    [Test]
+    public async Task Help_checks_start_together()
+    {
+        var never = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var laterStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var letThrough = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var setup = new AttachSetup(() => null);
+        setup.Mapped.Add((typeof(NoteCommand), new AttachRequestBuilder().RequireAsync(_ => never.Task)));
+        setup.Mapped.Add((typeof(CountQuery), new AttachRequestBuilder().RequireAsync(_ =>
+        {
+            laterStarted.TrySetResult();
+            return letThrough.Task;
+        })));
+        using var services = new ServiceCollection().AddCommandeer(typeof(AttachSecurityTests).Assembly).BuildServiceProvider();
+        var map = AttachMap.Create(services.GetRequiredService<ConsoleCommands>(), setup);
+
+        var listing = map.ForAsync(Principal("alice"), TimeSpan.FromSeconds(1), CancellationToken.None);
+        await laterStarted.Task.WaitAsync(Patience);
+        var waitingWhenStarted = !listing.IsCompleted;
+        letThrough.SetResult(true);
+        var listed = (await listing.WaitAsync(Patience)).Help.Select(c => c.Name).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(waitingWhenStarted, Is.True, "the later check started while the listing still waited");
+            Assert.That(listed, Is.EqualTo(new[] { "Count", "Help", "Exit" }), "the later type passed; the unfinished one is out");
+        });
+    }
+
+    [Test]
     public void Require_null_fails_at_startup()
     {
         var app = CommandeerApp.CreateBuilder([]);

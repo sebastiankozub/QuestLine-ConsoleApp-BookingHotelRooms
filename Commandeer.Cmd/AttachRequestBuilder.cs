@@ -33,15 +33,15 @@ public sealed class AttachRequestBuilder
 
     /// <summary>
     /// The call that made this mapping as the app wrote it, such as <c>MapAttach&lt;CountQuery&gt;()</c>,
-    /// <c>MapAttachQueries()</c> or <c>MapAttachAll()</c>, for the messages of a bad declaration; set with
-    /// <see cref="Services"/> by <c>Commandeer.Asp</c>, null for a console app's mapping.
+    /// <c>MapAttachQueries()</c> or <c>MapAttachAll()</c>, for the messages of a bad declaration; set by the
+    /// <c>MapAttach</c> calls of a console app and of <c>Commandeer.Asp</c>, null for a mapping a test made itself.
     /// </summary>
     internal string? Declaration { get; init; }
 
     /// <summary>
-    /// The setup of the generic host whose <c>MapAttach</c> call made this mapping, set with <see cref="Services"/> by
-    /// <c>Commandeer.Asp</c>: once the host's startup check has sealed it (<see cref="AttachSetup.Seal"/>),
-    /// <see cref="Require"/> and <see cref="RequireAsync"/> throw. Null for a console app's mapping, which never seals.
+    /// The setup of the app or generic host whose <c>MapAttach</c> call made this mapping: once its startup check has
+    /// sealed it (<see cref="AttachSetup.Seal"/>), <see cref="Require"/> and <see cref="RequireAsync"/> throw. Null for a
+    /// mapping a test made itself, which never seals.
     /// </summary>
     internal AttachSetup? Setup { get; init; }
 
@@ -51,15 +51,16 @@ public sealed class AttachRequestBuilder
     /// it gets <c>Forbidden</c> and the attempt is audited as refused. Several calls add several checks, all of which must
     /// pass. These checks and the asynchronous ones (<c>Commandeer.Asp</c>'s <c>RequireAuthorization</c>) share one list
     /// and run in the order they were added, stopping at the first that fails. <c>Help()</c> and <c>Exit()</c> need none;
-    /// a remote <c>Help()</c> runs the checks of every mapped request to list only what the caller passes. On a generic
-    /// host's mapping, call it before the host runs: a later call throws.
+    /// a remote <c>Help()</c> runs the checks of every mapped request to list only what the caller passes. Call it before
+    /// the app or host runs: a later call throws (design D36).
     /// </summary>
     /// <param name="check">True when the caller may run the mapped requests; a check that throws refuses the caller.</param>
     /// <returns>This mapping, for more checks.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="check"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The mapping is a generic host's and the call comes after <c>RunOrProcessAsync</c> or the host's start began
-    /// checking the mappings; the mapping gains no check.
+    /// The call comes after the app started running (<c>RunAsync</c>, <c>BuildSessionAsync</c>, a <c>-p</c> run) or,
+    /// for a generic host's mapping, after <c>RunOrProcessAsync</c> or the host's start began checking the mappings; the
+    /// mapping gains no check.
     /// </exception>
     public AttachRequestBuilder Require(Func<ClaimsPrincipal, bool> check)
     {
@@ -78,7 +79,7 @@ public sealed class AttachRequestBuilder
     /// </param>
     /// <returns>This mapping, for more checks.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="check"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">As for <see cref="Require"/>, after a host's startup check.</exception>
+    /// <exception cref="InvalidOperationException">As for <see cref="Require"/>, after the startup check.</exception>
     internal AttachRequestBuilder RequireAsync(Func<ClaimsPrincipal, Task<bool>> check)
     {
         ArgumentNullException.ThrowIfNull(check);
@@ -86,12 +87,12 @@ public sealed class AttachRequestBuilder
     }
 
     /// <summary>
-    /// Adds <paramref name="check"/> to the one ordered list, through the host's setup when there is one, so a sealed
-    /// mapping gains nothing (<see cref="AttachSetup.AddBeforeSeal"/>).
+    /// Adds <paramref name="check"/> to the one ordered list, through the setup when there is one, so a sealed mapping
+    /// gains nothing (<see cref="AttachSetup.AddBeforeSeal(string, string, Action)"/>).
     /// </summary>
     /// <param name="check">The check.</param>
     /// <returns>This mapping.</returns>
-    /// <exception cref="InvalidOperationException">The host's setup is sealed.</exception>
+    /// <exception cref="InvalidOperationException">The setup is sealed.</exception>
     private AttachRequestBuilder Add(Func<ClaimsPrincipal, Task<bool>> check)
     {
         if (Setup is null)
@@ -101,6 +102,14 @@ public sealed class AttachRequestBuilder
 
         return this;
     }
+
+    /// <summary>
+    /// Adds <paramref name="check"/> to the one ordered list as it is, for a caller that already holds the setup's seal
+    /// lock (<see cref="AttachSetup.AddBeforeSeal(Func{string}, Action)"/>): <c>Commandeer.Asp</c>'s
+    /// <c>RequireAuthorization</c>, which records its policy names in the same step.
+    /// </summary>
+    /// <param name="check">The check.</param>
+    internal void AddUnsealed(Func<ClaimsPrincipal, Task<bool>> check) => _checks.Add(check);
 
     /// <summary>
     /// Whether <paramref name="principal"/> passes every check of this mapping, awaiting each in the order it was added

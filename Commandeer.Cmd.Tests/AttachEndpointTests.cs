@@ -259,6 +259,31 @@ public class AttachEndpointTests
         });
     }
 
+    // F25: found by name, a pipe that refuses this user is not chosen, as the listing would not list it
+    [Test]
+    [Platform("Win")]
+    [SupportedOSPlatform("windows")]
+    public async Task Pid_of_another_user_is_not_chosen()
+    {
+        // pipe names are machine-wide: this one stands in for another user's instance, its ACL denies this user
+        var foreign = Environment.ProcessId + 500_000;
+        using var identity = WindowsIdentity.GetCurrent();
+        var security = new PipeSecurity();
+        security.AddAccessRule(new PipeAccessRule(identity.User!, PipeAccessRights.FullControl, AccessControlType.Deny));
+        await using var other = NamedPipeServerStreamAcl.Create(
+            AttachEndpoint.PipeName(_appName, foreign), PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous, 0, 0, security);
+
+        // an empty listing stands for one that missed the pipe
+        var chosen = AttachEndpoint.Chosen([], _appName, foreign);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(AttachEndpoint.PipeExists(AttachEndpoint.PipeName(_appName, foreign)), Is.True, "the pipe is there");
+            Assert.That(chosen, Is.Null, "a pipe that refuses this user is no instance");
+        });
+    }
+
     // F22: looked up by name, a pipe whose only instance is taken still exists, and the lookup takes no instance
     [Test]
     [Platform("Win")]
