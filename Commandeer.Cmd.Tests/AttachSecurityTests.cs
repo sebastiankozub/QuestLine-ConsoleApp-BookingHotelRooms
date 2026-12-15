@@ -1371,6 +1371,29 @@ public class AttachSecurityTests
     }
 
     [Test]
+    public async Task Help_bound_leaves_out_only_unfinished_checks()
+    {
+        var never = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var setup = new AttachSetup(() => null);
+        setup.Mapped.Add((typeof(NoteCommand), new AttachRequestBuilder().RequireAsync(_ => never.Task)));
+        setup.Mapped.Add((typeof(CountQuery), new AttachRequestBuilder().Require(_ => true)));
+        setup.Mapped.Add((typeof(FailCommand), new AttachRequestBuilder().Require(_ => false)));
+        using var services = new ServiceCollection().AddCommandeer(typeof(AttachSecurityTests).Assembly).BuildServiceProvider();
+        var commands = services.GetRequiredService<ConsoleCommands>();
+        var map = AttachMap.Create(commands, setup);
+
+        var listing = map.ForAsync(Principal("alice"), TimeSpan.Zero, CancellationToken.None);
+        var returned = listing.IsCompleted;
+        var listed = (await listing.WaitAsync(Patience)).Help.Select(c => c.Name).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(returned, Is.True, "the call does not wait for the unfinished check");
+            Assert.That(listed, Is.EqualTo(new[] { "Count", "Help", "Exit" }));
+        });
+    }
+
+    [Test]
     public void Require_null_fails_at_startup()
     {
         var app = CommandeerApp.CreateBuilder([]);

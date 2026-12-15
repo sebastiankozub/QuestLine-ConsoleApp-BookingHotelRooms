@@ -49,9 +49,9 @@ internal sealed class AttachHostedService(
     public ExceptionDispatchInfo? ListenFailure { get; private set; }
 
     /// <summary>
-    /// Checks the mapping against the app's commands and the options, and that every policy a mapping requires is
-    /// registered (<see cref="AttachPolicies"/>), then registers the start of the pipe on
-    /// <see cref="IHostApplicationLifetime.ApplicationStarted"/>.
+    /// Locks the mappings (<see cref="AttachSetup.Seal"/>), checks them against the app's commands and the options, and
+    /// that every policy a mapping requires is registered (<see cref="AttachPolicies"/>), then registers the start of the
+    /// pipe on <see cref="IHostApplicationLifetime.ApplicationStarted"/>.
     /// </summary>
     /// <param name="cancellationToken">Not used: nothing waits here.</param>
     /// <returns>A task that completes once the checks passed.</returns>
@@ -63,6 +63,8 @@ internal sealed class AttachHostedService(
     /// </exception>
     public async Task StartAsync(CancellationToken cancellationToken)
     {
+        // locked first: a later MapAttach or Require throws instead of reaching the running map (F23)
+        setup.Seal();
         setup.Check(commands);
         await policies.CheckAsync(services);
         _started = lifetime.ApplicationStarted.Register(Listen);

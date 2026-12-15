@@ -128,13 +128,21 @@ await app.RunOrProcessAsync(args);
   allowed for alice."), `-r` exits 1, and the attempt is audited `Refused` with its request type. A policy that throws
   refuses too. A remote `Help()` lists only what the caller passes. The policies are awaited, so a policy handler that
   waits for I/O holds no thread meanwhile.
+* **A policy still running after `LineTimeout` leaves its request out** of a remote `Help()` and of an unknown line's
+  "did you mean": they wait for the policies of what they list at most `LineTimeout` ([Limits](attach.md#limits)),
+  counted from when the listing starts, and answer with what passed by then. The policy handler itself is not
+  cancelled. When the host stops while such a listing waits, the connection closes without a reply.
 * **An unknown policy name stops the app at startup**: `RunOrProcessAsync` (both branches) and the host's start throw
   `InvalidOperationException` "No authorization policy named 'Nope' is registered
   (MapAttach<CountQuery>().RequireAuthorization)." before any line runs or the pipe listens.
-* **Mappings and their `RequireAuthorization` come first**, before `RunOrProcessAsync` (or the host's start), since
-  that is when the policy names are checked. A later `RequireAuthorization` throws `InvalidOperationException`
-  "RequireAuthorization must be called before the host runs: its policy names are checked when RunOrProcessAsync or
-  the host's start begins (MapAttach<CountQuery>().RequireAuthorization)." and the mapping gains no check.
+* **Mappings, their `Require(...)` and their `RequireAuthorization` come first**, before `RunOrProcessAsync` (or the
+  host's start), since that is when the mappings and the policy names are checked. A later `RequireAuthorization`
+  throws `InvalidOperationException` "RequireAuthorization must be called before the host runs: its policy names are
+  checked when RunOrProcessAsync or the host's start begins (MapAttach<CountQuery>().RequireAuthorization)." and the
+  mapping gains no check. A later `MapAttach<T>()`, `MapAttachQueries()` or `MapAttachAll()` throws "MapAttach must be
+  called before the host runs: the mappings are checked when RunOrProcessAsync or the host's start begins
+  (MapAttach<NoteCommand>())." and maps nothing; a later `.Require(...)` throws the same with "Require must be called"
+  and "(MapAttach<CountQuery>().Require)", and the mapping gains no check.
 * **Only a host's mapping takes it.** A console app's `app.MapAttach<T>()` has no container to hold policies, so
   `RequireAuthorization` throws there; such an app uses `.Require(...)`.
 * **`-p` is not checked.** Lines run with `-p` are the app's own run, like a console app's; policies guard the pipe.

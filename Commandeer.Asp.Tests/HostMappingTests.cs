@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Commandeer.Cmd;
 using Commandeer.Cmd.Attach;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -63,6 +65,92 @@ public sealed class HostMappingTests
             Assert.That(AttachEndpoint.Exists(_appName, Environment.ProcessId), Is.False, "the pipe never listened");
             Assert.That(firstProbe.Started, Is.False, "-p starts nothing");
         });
+    }
+
+    /// <summary>
+    /// The <c>-r</c> client against this process's pipe: its exit code and its reply's error code, if any.
+    /// </summary>
+    private async Task<(int Code, string? Error)> RemoteAsync(string line)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        string[] args = ["-r", line, "--pid", Environment.ProcessId.ToString()];
+        var code = await CommandeerAttach.RunClientAsync(args, o => o.AppName = _appName, TextReader.Null, output, error)
+            .WaitAsync(Wait.Patience);
+        var reply = output.ToString();
+        if (string.IsNullOrWhiteSpace(reply))
+            throw new AssertionException($"The client wrote no reply (exit code {code}); stderr: '{error.ToString().Trim()}'.");
+
+        var root = JsonDocument.Parse(reply).RootElement;
+        return (code!.Value, root.TryGetProperty("error", out var failure) ? failure.GetProperty("code").GetString() : null);
+    }
+
+    [Test]
+    public async Task Late_mapping_fails_at_the_call()
+    {
+        var host = HostTestApp.Build([], _appName);
+        _hosts.Add(host);
+        await host.StartAsync();
+
+        string[] process = ["-p", "Count()"];
+        var processed = HostTestApp.Build(process, _appName + "-p");
+        _hosts.Add(processed);
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var processCode = await CommandeerHostExtensions.RunOrProcessAsync(processed, process, output, error)
+            .WaitAsync(Wait.Patience);
+
+        try
+        {
+            var late = Assert.Throws<InvalidOperationException>(() => host.MapAttach<NoteCommand>());
+            var lateQueries = Assert.Throws<InvalidOperationException>(() => processed.MapAttachQueries());
+            var (code, failure) = await RemoteAsync("Note(x)");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(late!.Message, Is.EqualTo(
+                    "MapAttach must be called before the host runs: the mappings are checked when RunOrProcessAsync or "
+                    + "the host's start begins (MapAttach<NoteCommand>())."));
+                Assert.That(processCode, Is.EqualTo(0), "the -p run itself");
+                Assert.That(lateQueries!.Message, Is.EqualTo(
+                    "MapAttach must be called before the host runs: the mappings are checked when RunOrProcessAsync or "
+                    + "the host's start begins (MapAttachQueries())."));
+                Assert.That(code, Is.EqualTo(2));
+                Assert.That(failure, Is.EqualTo("UnknownCommand"), "nothing was mapped");
+            });
+        }
+        finally
+        {
+            await host.StopAsync().WaitAsync(Wait.Patience);
+        }
+    }
+
+    [Test]
+    public async Task Late_require_fails_at_the_call()
+    {
+        var host = HostTestApp.Build([], _appName);
+        _hosts.Add(host);
+        var mapping = host.MapAttach<CountQuery>();
+        await host.StartAsync();
+
+        try
+        {
+            var late = Assert.Throws<InvalidOperationException>(() => mapping.Require(_ => false));
+            var (code, failure) = await RemoteAsync("Count()");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(late!.Message, Is.EqualTo(
+                    "Require must be called before the host runs: the mappings are checked when RunOrProcessAsync or "
+                    + "the host's start begins (MapAttach<CountQuery>().Require)."));
+                Assert.That(code, Is.EqualTo(0), "the mapping gained no check");
+                Assert.That(failure, Is.Null);
+            });
+        }
+        finally
+        {
+            await host.StopAsync().WaitAsync(Wait.Patience);
+        }
     }
 
     [Test]

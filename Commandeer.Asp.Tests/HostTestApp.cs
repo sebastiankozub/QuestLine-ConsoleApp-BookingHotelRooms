@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace Commandeer.Asp.Tests;
 
 // This assembly is the app the tests host (lesson "Test assemblies are scanned as apps"): its public requests become
-// the commands Count(), City(), Fail(), Boom(), Hold(text), Secret() and WhoAmI().
+// the commands Count(), City(), Fail(), Boom(), Hold(text), Secret(), WhoAmI() and Note(text).
 
 /// <summary>A query that answers the value of the host's <see cref="HostCounter"/> singleton.</summary>
 public sealed record CountQuery : IQuery<int>;
@@ -28,6 +28,10 @@ public sealed record HoldCommand(string Text) : ICommand;
 
 /// <summary>A command that no test maps for the attach pipe.</summary>
 public sealed record SecretCommand : ICommand;
+
+/// <summary>A command that succeeds at once, for mappings a test guards or maps late.</summary>
+/// <param name="Text">Any text.</param>
+public sealed record NoteCommand(string Text) : ICommand;
 
 /// <summary>A query whose handler takes <see cref="ICaller"/> in its constructor and answers who it is.</summary>
 public sealed record WhoAmIQuery : IQuery<WhoAmIAnswer>;
@@ -125,6 +129,17 @@ internal sealed class WhoAmIQueryHandler(ICaller caller) : IQueryHandler<WhoAmIQ
     /// <returns>The caller.</returns>
     public Task<Result<WhoAmIAnswer>> HandleAsync(WhoAmIQuery request, CancellationToken cancellationToken) =>
         Task.FromResult(Result.Success(new WhoAmIAnswer(caller.Principal.Identity?.Name, caller.IsRemote)));
+}
+
+/// <summary>Handles <see cref="NoteCommand"/>: succeeds at once.</summary>
+internal sealed class NoteCommandHandler : ICommandHandler<NoteCommand>
+{
+    /// <summary>Succeeds at once.</summary>
+    /// <param name="request">Not used.</param>
+    /// <param name="cancellationToken">Not used.</param>
+    /// <returns>Success.</returns>
+    public Task<Result<Unit>> HandleAsync(NoteCommand request, CancellationToken cancellationToken) =>
+        Task.FromResult(Result.Success(Unit.Value));
 }
 
 /// <summary>Handles the <see cref="SecretCommand"/> that no test maps, so a remote line naming it is refused.</summary>

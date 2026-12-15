@@ -25,6 +25,10 @@ internal sealed class AttachSetup : ISessionHook
     internal const int MaxLineLengthLimit = 16 * 1024 * 1024;
 
     private readonly Func<IConfiguration?> _configuration;
+    private readonly object _sealLock = new();
+
+    /// <summary>Set by <see cref="Seal"/>: from then on <see cref="AddBeforeSeal"/> throws.</summary>
+    private bool _sealed;
 
     /// <summary>Creates a setup with nothing mapped and attach off.</summary>
     /// <param name="configuration">
@@ -80,6 +84,42 @@ internal sealed class AttachSetup : ISessionHook
     /// can stop the server while a line runs: the session's own dispose waits for the running line first.
     /// </summary>
     internal AttachServer? Server { get; private set; }
+
+    /// <summary>
+    /// Locks the mappings of a generic host before its startup check (F23): <c>Commandeer.Asp</c> calls it where
+    /// <c>RunOrProcessAsync</c> and the host's start check the mapping, so the running map reads mappings and checks
+    /// that no longer change, and a later <c>MapAttach</c> or <c>Require</c> throws at the call
+    /// (<see cref="AddBeforeSeal"/>). A console app never seals: it reads its mapping again for each session it builds.
+    /// </summary>
+    internal void Seal()
+    {
+        lock (_sealLock)
+            _sealed = true;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="add"/>, which adds a mapping or a check, unless <see cref="Seal"/> has been called; under
+    /// the same lock, so nothing is added once <see cref="Seal"/> has returned.
+    /// </summary>
+    /// <param name="method">The call the app made, such as <c>MapAttach</c> or <c>Require</c>, for the message.</param>
+    /// <param name="declaration">The call as the app wrote it, such as <c>MapAttach&lt;CountQuery&gt;().Require</c>.</param>
+    /// <param name="add">What the call adds.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The setup is sealed: "&lt;method&gt; must be called before the host runs: the mappings are checked when
+    /// RunOrProcessAsync or the host's start begins (&lt;declaration&gt;)."; nothing is added.
+    /// </exception>
+    internal void AddBeforeSeal(string method, string declaration, Action add)
+    {
+        lock (_sealLock)
+        {
+            if (_sealed)
+                throw new InvalidOperationException(
+                    $"{method} must be called before the host runs: the mappings are checked when RunOrProcessAsync or "
+                    + $"the host's start begins ({declaration}).");
+
+            add();
+        }
+    }
 
     /// <summary>
     /// Checks what the app declared, before any <see cref="CommandeerApp.OnStart"/> action: the mapping against the app's

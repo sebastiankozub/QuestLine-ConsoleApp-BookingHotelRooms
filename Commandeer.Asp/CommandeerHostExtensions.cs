@@ -32,12 +32,17 @@ public static class CommandeerHostExtensions
     /// <param name="host">The built host, not yet started.</param>
     /// <returns>The mapping, to add checks with <see cref="AttachRequestBuilder.Require"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="host"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The host's services have no <c>AddAttach()</c>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The host's services have no <c>AddAttach()</c>, or the call comes after
+    /// <see cref="RunOrProcessAsync(IHost, string[])"/> or the host's start began checking the mappings: nothing is
+    /// mapped.
+    /// </exception>
     public static AttachRequestBuilder MapAttach<T>(this IHost host)
     {
         var setup = SetupOf(host);
-        var builder = new AttachRequestBuilder { Services = host.Services, Declaration = $"MapAttach<{CSharpName(typeof(T))}>()" };
-        setup.Mapped.Add((typeof(T), builder));
+        var declaration = $"MapAttach<{CSharpName.Of(typeof(T))}>()";
+        var builder = new AttachRequestBuilder { Services = host.Services, Declaration = declaration, Setup = setup };
+        setup.AddBeforeSeal("MapAttach", declaration, () => setup.Mapped.Add((typeof(T), builder)));
         return builder;
     }
 
@@ -47,12 +52,16 @@ public static class CommandeerHostExtensions
     /// <param name="host">The built host, not yet started.</param>
     /// <returns>The mapping, to add checks with <see cref="AttachRequestBuilder.Require"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="host"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The host's services have no <c>AddAttach()</c>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The host's services have no <c>AddAttach()</c>, or the call comes after
+    /// <see cref="RunOrProcessAsync(IHost, string[])"/> or the host's start began checking the mappings: nothing is
+    /// mapped.
+    /// </exception>
     public static AttachRequestBuilder MapAttachQueries(this IHost host)
     {
         var setup = SetupOf(host);
-        var builder = new AttachRequestBuilder { Services = host.Services, Declaration = "MapAttachQueries()" };
-        setup.Queries.Add(builder);
+        var builder = new AttachRequestBuilder { Services = host.Services, Declaration = "MapAttachQueries()", Setup = setup };
+        setup.AddBeforeSeal("MapAttach", builder.Declaration, () => setup.Queries.Add(builder));
         return builder;
     }
 
@@ -63,12 +72,16 @@ public static class CommandeerHostExtensions
     /// <param name="host">The built host, not yet started.</param>
     /// <returns>The mapping, to add checks with <see cref="AttachRequestBuilder.Require"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="host"/> is null.</exception>
-    /// <exception cref="InvalidOperationException">The host's services have no <c>AddAttach()</c>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The host's services have no <c>AddAttach()</c>, or the call comes after
+    /// <see cref="RunOrProcessAsync(IHost, string[])"/> or the host's start began checking the mappings: nothing is
+    /// mapped.
+    /// </exception>
     public static AttachRequestBuilder MapAttachAll(this IHost host)
     {
         var setup = SetupOf(host);
-        var builder = new AttachRequestBuilder { Services = host.Services, Declaration = "MapAttachAll()" };
-        setup.All.Add(builder);
+        var builder = new AttachRequestBuilder { Services = host.Services, Declaration = "MapAttachAll()", Setup = setup };
+        setup.AddBeforeSeal("MapAttach", builder.Declaration, () => setup.All.Add(builder));
         return builder;
     }
 
@@ -140,8 +153,14 @@ public static class CommandeerHostExtensions
             ?? throw new InvalidOperationException(
                 "Commandeer is not registered in this host: call services.AddCommandeer(assemblies) before Build().");
 
-        // bad declarations stop the app before either branch, so -p fails as fast as the hosted pipe would
-        services.GetService<AttachSetup>()?.Check(commands);
+        // bad declarations stop the app before either branch, so -p fails as fast as the hosted pipe would; the mappings
+        // are locked first, so a later MapAttach or Require throws instead of reaching the running map (F23)
+        if (services.GetService<AttachSetup>() is { } setup)
+        {
+            setup.Seal();
+            setup.Check(commands);
+        }
+
         if (services.GetService<AttachPolicies>() is { } policies)
             await policies.CheckAsync(services);
 
@@ -166,43 +185,6 @@ public static class CommandeerHostExtensions
         Environment.ExitCode = code;
         return code;
     }
-
-    /// <summary>
-    /// The C# name of <paramref name="type"/> without its namespace, as the app writes it in <c>MapAttach&lt;T&gt;()</c>:
-    /// <c>CountQuery</c>, <c>Page&lt;Order&gt;</c> for a generic type, <c>Outer.Inner</c> for a nested type and
-    /// <c>Outer&lt;Order&gt;.Inner</c> for a nested type of a generic type. Type arguments keep their type names
-    /// (<c>Int32</c>, not <c>int</c>).
-    /// </summary>
-    /// <param name="type">A mapped request type.</param>
-    /// <returns>The name.</returns>
-    internal static string CSharpName(Type type)
-    {
-        if (type.IsGenericParameter)
-            return type.Name;
-
-        // a constructed type holds the arguments of every level, the outermost first; each level of its definition
-        // takes as many as it declares beyond its declaring type's (a nested type of a generic type has no backtick)
-        var arguments = type.GetGenericArguments();
-        var levels = new List<string>();
-        for (Type? level = type.IsConstructedGenericType ? type.GetGenericTypeDefinition() : type;
-             level is not null;
-             level = level.DeclaringType)
-        {
-            var outer = level.DeclaringType is { } declaring ? Arity(declaring) : 0;
-            var own = Arity(level);
-            var tick = level.Name.IndexOf('`');
-            var name = tick < 0 ? level.Name : level.Name[..tick];
-            levels.Add(own > outer ? $"{name}<{string.Join(", ", arguments[outer..own].Select(CSharpName))}>" : name);
-        }
-
-        levels.Reverse();
-        return string.Join(".", levels);
-    }
-
-    /// <summary>How many generic parameters <paramref name="type"/> has, its declaring types' included.</summary>
-    /// <param name="type">A type definition.</param>
-    /// <returns>The count; 0 for a type that is not generic.</returns>
-    private static int Arity(Type type) => type.IsGenericType ? type.GetGenericArguments().Length : 0;
 
     /// <summary>The attach setup <c>AddAttach()</c> registered in the host's container.</summary>
     /// <param name="host">The built host.</param>

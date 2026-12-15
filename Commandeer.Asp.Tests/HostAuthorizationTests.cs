@@ -417,7 +417,7 @@ public sealed class HostAuthorizationTests
         try
         {
             // a call that blocked its thread until the gate opens would never hand its task back: the wait times out
-            var help = await ReturnedAsync(() => map.ForAsync(caller));
+            var help = await ReturnedAsync(() => map.ForAsync(caller, Wait.Patience, CancellationToken.None));
             var admits = await ReturnedAsync(() => map.AdmitsAsync(typeof(CountQuery), caller));
             var helpWaited = !help.IsCompleted;
             var admitsWaited = !admits.IsCompleted;
@@ -486,11 +486,106 @@ public sealed class HostAuthorizationTests
     {
         Assert.Multiple(() =>
         {
-            Assert.That(CommandeerHostExtensions.CSharpName(typeof(Outer.Inner)), Is.EqualTo("Outer.Inner"));
-            Assert.That(CommandeerHostExtensions.CSharpName(typeof(Outer.Inner<Order>)), Is.EqualTo("Outer.Inner<Order>"));
-            Assert.That(CommandeerHostExtensions.CSharpName(typeof(Outer<Order>.Inner)), Is.EqualTo("Outer<Order>.Inner"));
-            Assert.That(CommandeerHostExtensions.CSharpName(typeof(Page<Outer.Inner>)), Is.EqualTo("Page<Outer.Inner>"));
-            Assert.That(CommandeerHostExtensions.CSharpName(typeof(CountQuery)), Is.EqualTo("CountQuery"));
+            Assert.That(CSharpName.Of(typeof(Outer.Inner)), Is.EqualTo("Outer.Inner"));
+            Assert.That(CSharpName.Of(typeof(Outer.Inner<Order>)), Is.EqualTo("Outer.Inner<Order>"));
+            Assert.That(CSharpName.Of(typeof(Outer<Order>.Inner)), Is.EqualTo("Outer<Order>.Inner"));
+            Assert.That(CSharpName.Of(typeof(Page<Outer.Inner>)), Is.EqualTo("Page<Outer.Inner>"));
+            Assert.That(CSharpName.Of(typeof(CountQuery)), Is.EqualTo("CountQuery"));
+        });
+    }
+
+    /// <summary>
+    /// A host with <c>Count()</c> open and <c>Note(text)</c> behind the policy "Never", whose handler marks
+    /// <paramref name="entered"/> and never completes; <paramref name="lineTimeout"/> as its <c>LineTimeout</c>.
+    /// </summary>
+    private IHost BuildWithNeverPolicy(TimeSpan lineTimeout, TaskCompletionSource? entered = null)
+    {
+        var never = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var host = Build(
+            o => o.AddPolicy("Never", policy => policy.AddRequirements(new SlowRequirement())),
+            configure: builder => builder.Services.AddSingleton<IAuthorizationHandler>(new SlowHandler(() =>
+            {
+                entered?.TrySetResult();
+                return never.Task;
+            })));
+        host.MapAttach<CountQuery>();
+        host.MapAttach<NoteCommand>().RequireAuthorization("Never");
+        host.Services.GetRequiredService<AttachSetup>().Options.LineTimeout = lineTimeout;
+        return host;
+    }
+
+    [Test]
+    public async Task Help_leaves_out_a_policy_that_never_completes()
+    {
+        var host = BuildWithNeverPolicy(TimeSpan.FromSeconds(1));
+        await host.StartAsync();
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var code = await RemoteAsync("Help()");
+        var took = watch.Elapsed;
+        var kind = Reply.GetProperty("kind").GetString();
+        var listed = Reply.GetProperty("value").EnumerateArray().Select(c => c.GetProperty("name").GetString()).ToList();
+        await Wait.Until(() => AuditEvents.Count > 0, "the line is audited");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0));
+            Assert.That(took, Is.LessThan(TimeSpan.FromSeconds(5)), "answered within the line timeout, not the client's");
+            Assert.That(kind, Is.EqualTo("help"));
+            Assert.That(listed, Is.EqualTo(new[] { "Count", "Help", "Exit" }));
+            Assert.That(AuditEvents.Single().Fields["Outcome"], Is.EqualTo("Succeeded"));
+        });
+    }
+
+    [Test]
+    public async Task Did_you_mean_leaves_out_a_policy_that_never_completes()
+    {
+        var host = BuildWithNeverPolicy(TimeSpan.FromSeconds(1));
+        await host.StartAsync();
+
+        await using var client = await AttachConnection.ConnectAsync(_appName, Environment.ProcessId).WaitAsync(Wait.Patience);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var unknown = await client.SendAsync("Nte()").WaitAsync(Wait.Patience)
+            ?? throw new AssertionException("No reply to Nte().");
+        var took = watch.Elapsed;
+        var count = await client.SendAsync("Count()").WaitAsync(Wait.Patience)
+            ?? throw new AssertionException("No reply to Count(): the connection closed.");
+        var unknownReply = JsonDocument.Parse(unknown).RootElement;
+        var countReply = JsonDocument.Parse(count).RootElement;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(took, Is.LessThan(TimeSpan.FromSeconds(5)), "answered within the line timeout");
+            Assert.That(unknownReply.GetProperty("kind").GetString(), Is.EqualTo("parseError"));
+            Assert.That(unknownReply.GetProperty("error").GetProperty("code").GetString(), Is.EqualTo("UnknownCommand"));
+            Assert.That(unknownReply.GetProperty("error").GetProperty("message").GetString(), Does.Not.Contain("Note"));
+            Assert.That(countReply.GetProperty("kind").GetString(), Is.EqualTo("result"), "the connection stays usable");
+            Assert.That(countReply.TryGetProperty("error", out _), Is.False);
+        });
+    }
+
+    [Test]
+    public async Task Stop_during_Help_closes_without_reply()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var host = BuildWithNeverPolicy(TimeSpan.FromSeconds(30), entered);
+        host.Services.GetRequiredService<AttachSetup>().StopWait = TimeSpan.FromSeconds(30);
+        await host.StartAsync();
+
+        var help = RemoteAsync("Help()");
+        await entered.Task.WaitAsync(Wait.Patience);
+
+        // the host's own shutdown timeout and the stop wait are 30 s: a stop that waited for the policy times out here
+        await host.StopAsync().WaitAsync(Wait.Patience);
+        var code = await help;
+        await Wait.Until(() => AuditEvents.Count > 0, "the line is audited");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(70));
+            Assert.That(_out.ToString(), Is.Empty, "no reply");
+            Assert.That(_error.ToString(), Does.Contain("The running app closed the connection."));
+            Assert.That(AuditEvents.Single().Fields["Outcome"], Is.EqualTo("Failed"));
         });
     }
 

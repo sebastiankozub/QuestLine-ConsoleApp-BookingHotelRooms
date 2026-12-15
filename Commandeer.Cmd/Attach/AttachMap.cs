@@ -47,7 +47,7 @@ internal sealed class AttachMap
         var unknown = setup.Mapped.Select(mapped => mapped.Type).FirstOrDefault(type => !known.ContainsKey(type));
         if (unknown is not null)
             throw new InvalidOperationException(
-                $"MapAttach<{unknown.Name}>(): {unknown.FullName} is not a command of this app. Map one of the public request types it scans.");
+                $"MapAttach<{CSharpName.Of(unknown)}>(): {unknown.FullName} is not a command of this app. Map one of the public request types it scans.");
 
         var mappings = new Dictionary<Type, IReadOnlyList<AttachRequestBuilder>>();
         foreach (var command in known.Values)
@@ -76,16 +76,40 @@ internal sealed class AttachMap
     /// <summary>
     /// What <paramref name="caller"/> may run now: the mapped commands whose every covering mapping admits it, with
     /// <c>Help</c> and <c>Exit</c>; a remote <c>Help()</c> lists these, and an unknown line's "did you mean" suggests only
-    /// among them (design D31). It runs the checks of every mapped type, so the server calls it only for those lines.
+    /// among them (design D31). It starts the checks of every mapped type at once, so the server calls it only for those
+    /// lines, and waits for them all no longer than <paramref name="bound"/> (F23): a check not done by then counts as
+    /// not passed, so its type is left out, while a check already done, such as every
+    /// <see cref="AttachRequestBuilder.Require"/>, keeps its verdict. The checks left behind are not cancelled; the
+    /// listing only stops waiting for them.
     /// </summary>
     /// <param name="caller">The connection's caller.</param>
+    /// <param name="bound">
+    /// How long the listing waits for the checks, counted from this call: the line timeout
+    /// (<see cref="AttachOptions.LineTimeout"/>); <see cref="Timeout.InfiniteTimeSpan"/> waits for every check.
+    /// </param>
+    /// <param name="stopping">The server's stop: the listing ends at once, without a list.</param>
     /// <returns>A task that completes with the commands, for parsing, and the list <c>Help()</c> answers with.</returns>
-    public async Task<(ConsoleCommands Commands, IReadOnlyList<CommandInfo> Help)> ForAsync(ClaimsPrincipal caller)
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="stopping"/> was cancelled before the listing ended.
+    /// </exception>
+    public async Task<(ConsoleCommands Commands, IReadOnlyList<CommandInfo> Help)> ForAsync(
+        ClaimsPrincipal caller, TimeSpan bound, CancellationToken stopping)
     {
+        // a bound already run out cancels now: CancelAfter's timer would let the first check's wait begin first
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        if (bound == TimeSpan.Zero)
+            waiting.Cancel();
+        else
+            waiting.CancelAfter(bound);
+
+        // every type's checks start before any wait, so one slow check does not use up the bound of those after it
+        var started = _mappings.Select(mapping => (Type: mapping.Key, Admits: AdmitsAllAsync(mapping.Value, caller)))
+            .ToList();
         var allowed = new List<Type>();
-        foreach (var (type, covering) in _mappings)
+        foreach (var (type, admits) in started)
         {
-            if (await AdmitsAllAsync(covering, caller))
+            stopping.ThrowIfCancellationRequested();
+            if (await AdmitsWithinAsync(admits, waiting.Token, stopping))
                 allowed.Add(type);
         }
 
@@ -143,6 +167,29 @@ internal sealed class AttachMap
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// The verdict of <paramref name="admits"/> once it is done, or false once <paramref name="waiting"/> is cancelled
+    /// first: a check that cannot decide in time refuses, as one that faults does (F20). A verdict already in is kept
+    /// even when the bound has run out.
+    /// </summary>
+    /// <param name="admits">The checks of one type, already started.</param>
+    /// <param name="waiting">Cancelled when the bound runs out or the server stops.</param>
+    /// <param name="stopping">The server's stop, told apart from the bound.</param>
+    /// <returns>A task that completes with the verdict, or false when the bound ran out first.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="stopping"/> was cancelled first.</exception>
+    private static async Task<bool> AdmitsWithinAsync(Task<bool> admits, CancellationToken waiting, CancellationToken stopping)
+    {
+        try
+        {
+            return await admits.WaitAsync(waiting);
+        }
+        catch (OperationCanceledException) when (waiting.IsCancellationRequested)
+        {
+            stopping.ThrowIfCancellationRequested();
+            return admits.IsCompletedSuccessfully && admits.Result;
+        }
     }
 
     private static bool IsQuery(Type type) =>
