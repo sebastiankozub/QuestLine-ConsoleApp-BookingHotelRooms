@@ -10,8 +10,8 @@ framework code may depend on their types.
 | `WeatherSampleTest` | its tests |
 | `WeatherDesktop` | a WinForms window that hosts the session and draws a forecast as a chart (Windows only) |
 | `WeatherDesktopTest` | its tests: the chart series, the log lines and auto-complete, and `-r` from a terminal, without a window |
-| `WeatherWeb` | an ASP.NET minimal API on the same handlers, questioned with `-r` and `-p` (W1; its chart page is W2) |
-| `WeatherWebTest` | its tests, on `WebApplicationFactory`: the endpoints and handlers share the app's singletons, and the attach pipe's mappings |
+| `WeatherWeb` | an ASP.NET minimal API on the same handlers with a chart page, questioned with `-r` and `-p` |
+| `WeatherWebTest` | its tests, on `WebApplicationFactory`: the endpoints and their problem responses, the chart page and its vendored Chart.js, the shared singletons and the attach pipe's mappings |
 
 ## The library
 
@@ -118,7 +118,29 @@ dotnet run --project samples/Weather/WeatherWeb
 `WeatherWeb` is first an ordinary minimal API with its own services: the weather store (`AddWeatherSample()`), a
 `RequestCounter` singleton, `WeatherOptions` bound from the `Weather` section, a health check and an `Ops`
 authorization policy. It listens on `http://localhost:5280` (the launch profile; `--urls` says otherwise) and answers
-`GET /api/cities` (the store's cities, counted by `RequestCounter`) and `GET /health` (`Healthy`).
+`GET /api/cities` (the store's cities), `GET /api/forecast?city=Oslo&days=3` (the forecast as JSON) and `GET /health`
+(`Healthy`); both `/api` endpoints are counted by `RequestCounter`.
+
+`GET /api/forecast` sends `ForecastQuery` through the dispatcher, the very handler the desktop app and
+`-r "Forecast(...)"` run. A failed result becomes a problem response (`application/problem+json`, its `detail` the
+error's message): an unknown city is 404 (`Unknown city Atlantis.`), `days` outside 1–14 is 400
+(`days must be between 1 and 14.`) and a fault in the handler is 500. A missing or non-numeric `days` is ASP.NET's own
+400 and never reaches the handler. The 500's `detail` is the exception's message, which suits a sample; a real app
+would keep it to itself.
+
+### The chart page
+
+Open `http://localhost:5280/` in a browser: a city picker filled from `/api/cities` and three days of the chosen city,
+temperature as a line (°C), rain as bars (mm) and cloud cover as a shaded area (%), each on its own axis, as in the
+desktop app. The page asks `/api/forecast` again every five seconds, so a reading added with
+`-r "AddReading(...)"` shows within a few seconds without a reload. A failed request keeps the last chart and shows the
+problem's `detail` above it.
+
+The page is `wwwroot/index.html`, served by `app.UseDefaultFiles(); app.UseStaticFiles();`, and it loads nothing from
+the internet. It draws with Chart.js 4.6.3, vendored from npm (`npm pack chart.js@4`, which gave 4.6.3): only
+`dist/chart.umd.js` and its MIT licence (`LICENSE.md`) are in `wwwroot/lib/chart.js/`. To update it, take both files
+from the new version's package and change the version here; a test checks that this README names the vendored file's
+version.
 
 Commandeer is added in a few lines of `Program.cs`, and the handlers get the app's own registrations, so the endpoints
 and the commands see the same store and the same counter:
@@ -136,7 +158,7 @@ await app.RunOrProcessAsync(args);                                           // 
 ```
 
 The app references Commandeer only through `Commandeer.Asp`. Besides the library's commands it has its own query,
-`Requests()`: how many `/api/cities` requests it answered.
+`Requests()`: how many `/api/cities` and `/api/forecast` requests it answered.
 
 With the app stopped, `-p` runs a line with the app's services and configuration and starts no web server:
 
@@ -145,7 +167,9 @@ dotnet run --project samples/Weather/WeatherWeb --no-launch-profile -- -p "Citie
 ```
 
 While it runs, a second terminal questions it with `-r` from the build output (`bin/Debug/net8.0`). After two
-`curl http://localhost:5280/api/cities`, `Requests()` answers 2:
+`curl http://localhost:5280/api/cities` on a fresh app with no page open, `Requests()` answers 2 (an open chart page
+adds one every five seconds). With the chart page open on Oslo, the reading below shows at 12:00 within five seconds,
+once the `Ops` policy lets it through (see below):
 
 ```powershell
 .\WeatherWeb.exe -r "Requests()"

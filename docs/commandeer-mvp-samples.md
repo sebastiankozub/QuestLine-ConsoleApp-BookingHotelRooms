@@ -385,7 +385,7 @@ app.MapHealthChecks("/health");
 app.MapAttachQueries();                                                      // R1: every query, to any identified caller
 app.MapAttach<AddReadingCommand>().RequireAuthorization("Ops");              // R9: the same policy as an endpoint
 app.MapWatch<ReadingAdded>().RequireAuthorization("Ops");                    // R7, R9
-app.UseStaticFiles();                                                        // wwwroot/index.html: the chart page (W2)
+app.UseDefaultFiles(); app.UseStaticFiles();                                 // / is wwwroot/index.html: the chart page (W2)
 
 await app.RunOrProcessAsync(args);                                           // -p: run here and exit, no Kestrel
 ```

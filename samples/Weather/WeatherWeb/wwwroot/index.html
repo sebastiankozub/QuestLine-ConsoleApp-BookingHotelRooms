@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Weather</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 1.5rem; }
+    #status { color: #b00020; min-height: 1.2em; }
+    #chart-box { position: relative; height: 70vh; }
+  </style>
+</head>
+<body>
+  <h1>Weather</h1>
+  <label>City <select id="city"></select></label>
+  <p id="status"></p>
+  <div id="chart-box"><canvas id="chart"></canvas></div>
+
+  <!-- Chart.js 4, vendored in wwwroot/lib/chart.js (see the Weather README); no CDN -->
+  <script src="/lib/chart.js/chart.umd.js"></script>
+  <script>
+    // The chart page (MVP samples 4.2): three days of the chosen city from GET /api/forecast, redrawn every five
+    // seconds so a reading added with -r "AddReading(...)" appears without a reload.
+    const citySelect = document.getElementById('city');
+    const status = document.getElementById('status');
+
+    const chart = new Chart(document.getElementById('chart'), {
+      data: { labels: [], datasets: [] },
+      options: {
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          c: { type: 'linear', position: 'left', title: { display: true, text: '°C' } },
+          mm: { type: 'linear', position: 'right', min: 0, title: { display: true, text: 'mm' },
+                grid: { drawOnChartArea: false } },
+          pct: { type: 'linear', position: 'right', min: 0, max: 100, title: { display: true, text: '%' },
+                 grid: { drawOnChartArea: false } },
+        },
+      },
+    });
+
+    // Fetches the city's forecast and redraws the chart; a failure keeps the last chart and shows the problem.
+    // A reply for a city that is no longer picked (an older, slower request) is dropped.
+    async function draw(city) {
+      try {
+        const response = await fetch(`/api/forecast?city=${encodeURIComponent(city)}&days=3`);
+        const body = await response.json().catch(() => null);
+        if (city !== citySelect.value)
+          return;
+        if (!response.ok || body === null) {
+          status.textContent = body?.detail ?? body?.title ?? `HTTP ${response.status}`;
+          return;
+        }
+        chart.data.labels = body.hours.map(h => h.time.slice(5, 16));
+        chart.data.datasets = [
+          { type: 'line', label: 'Temperature °C', data: body.hours.map(h => h.temperatureC), yAxisID: 'c',
+            borderColor: '#d9480f', backgroundColor: '#d9480f', pointRadius: 0, order: 0 },
+          { type: 'bar', label: 'Rain mm', data: body.hours.map(h => h.rainMm), yAxisID: 'mm',
+            backgroundColor: '#1c7ed6', order: 1 },
+          { type: 'line', label: 'Clouds %', data: body.hours.map(h => h.cloudCoverPercent), yAxisID: 'pct',
+            fill: true, borderColor: '#868e96', backgroundColor: 'rgba(134, 142, 150, 0.3)', pointRadius: 0, order: 2 },
+        ];
+        chart.update();
+        status.textContent = '';
+      } catch (error) {
+        status.textContent = `Could not load the forecast: ${error.message}`;
+      }
+    }
+
+    // Fills the city picker from GET /api/cities, then draws the first city and keeps refreshing.
+    async function start() {
+      try {
+        const cities = await (await fetch('/api/cities')).json();
+        for (const city of cities)
+          citySelect.add(new Option(city, city));
+      } catch (error) {
+        status.textContent = `Could not load the cities: ${error.message}`;
+        return;
+      }
+      citySelect.addEventListener('change', () => draw(citySelect.value));
+      await draw(citySelect.value);
+      setInterval(() => draw(citySelect.value), 5000);
+    }
+
+    start();
+  </script>
+</body>
+</html>

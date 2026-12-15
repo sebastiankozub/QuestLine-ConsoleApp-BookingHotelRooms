@@ -2,8 +2,8 @@ namespace WeatherWeb;
 
 /// <summary>
 /// Counts the HTTP requests the weather endpoints answered: the app's own singleton, incremented by
-/// <c>GET /api/cities</c> and read by <see cref="RequestsHandler"/>, so <c>-r "Requests()"</c> sees what the
-/// endpoints changed. Safe to call from many threads.
+/// <c>GET /api/cities</c> and <c>GET /api/forecast</c> and read by <see cref="RequestsHandler"/>, so
+/// <c>-r "Requests()"</c> sees what the endpoints changed. Safe to call from many threads.
 /// </summary>
 internal sealed class RequestCounter
 {

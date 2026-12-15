@@ -477,7 +477,7 @@ of the first four ends in a sample you can run:
 4. **ASP.NET (M4):** the `Commandeer.Asp` package added to an existing DI stack, questioned with `-r` and `-p`
    (done for any generic host, R4), with the app's authorization policies on the pipe (done, R9); the weather web
    sample, an ordinary minimal API that gains Commandeer in a few lines and shares its singletons with the handlers
-   (done, W1), with a chart page (W2).
+   (done, W1), with a chart page fed by `GET /api/forecast` through the same handler (done, W2).
 5. Then the pipeline behaviours (M5), startup configuration in `Commandeer.App` (M6), richer command parameters
    (M7), NuGet packages and a template (M8), events with `-r --watch` (M9), and a polished booking console
    (M10). Optional: live views that redraw the console (`Watch`, `Tail`, an app's own view, A12).
