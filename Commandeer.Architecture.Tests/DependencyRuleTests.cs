@@ -53,6 +53,28 @@ public class DependencyRuleTests
     }
 
     [Test]
+    public void Asp_references_only_cmd_and_below()
+    {
+        var assembly = System.Reflection.Assembly.Load("Commandeer.Asp");
+
+        Assert.That(assembly.GetName().Name, Is.EqualTo("Commandeer.Asp"));
+        Assert.That(DependencyRule.Check(GraphOf(assembly)), Is.Empty);
+    }
+
+    [Test]
+    public void No_framework_package_needs_the_aspnetcore_shared_framework()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Commandeer.Architecture.Tests.runtimeconfig.json");
+        using var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        var options = config.RootElement.GetProperty("runtimeOptions");
+        var frameworks = options.TryGetProperty("frameworks", out var list)
+            ? list.EnumerateArray().ToArray()
+            : [options.GetProperty("framework")];
+
+        Assert.That(frameworks.Select(f => f.GetProperty("name").GetString()).ToArray(), Is.EqualTo(new[] { "Microsoft.NETCore.App" }));
+    }
+
+    [Test]
     public void Console_has_no_pipe_code()
     {
         var references = typeof(Commandeer.Console.CommandeerApp).Assembly.GetReferencedAssemblies().Select(r => r.Name);
@@ -104,6 +126,23 @@ public class DependencyRuleTests
             ("Commandeer.Console", ["Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions", "Commandeer.Cmd"])));
 
         Assert.That(violations, Is.EqualTo(new[] { "Commandeer.Console must not reference Commandeer.Cmd" }));
+    }
+
+    [Test]
+    public void Asp_may_reference_cmd_and_below()
+    {
+        var violations = DependencyRule.Check(Graph(
+            ("Commandeer.Asp", ["Commandeer.Cmd", "Commandeer.Console", "Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"])));
+
+        Assert.That(violations, Is.Empty);
+    }
+
+    [Test]
+    public void Cmd_must_not_reference_asp()
+    {
+        var violations = DependencyRule.Check(Graph(("Commandeer.Cmd", ["Commandeer.Console", "Commandeer.Asp"])));
+
+        Assert.That(violations, Is.EqualTo(new[] { "Commandeer.Cmd must not reference Commandeer.Asp" }));
     }
 
     [Test]

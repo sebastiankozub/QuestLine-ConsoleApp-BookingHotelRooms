@@ -1256,6 +1256,43 @@ public class AttachSecurityTests
         });
     }
 
+    [Test]
+    [Platform("Linux")]
+    [UnsupportedOSPlatform("windows")]
+    [NonParallelizable]
+    public async Task Socket_of_the_app_account_is_trusted()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>()));
+
+        // the client expects another uid than the socket's peer has, and names the peer's account as the app account
+        var trusted = AttachEndpoint.TrustedUserId;
+        AttachEndpoint.TrustedUserId = () => CurrentUser.UserId + 1;
+        int? named;
+        string namedError;
+        int? alone;
+        try
+        {
+            named = await Client("-r", "Note(a)", "--app-account", CurrentUser.Name);
+            namedError = _error.ToString();
+            _error.GetStringBuilder().Clear();
+            alone = await Client("-r", "Note(b)");
+        }
+        finally
+        {
+            AttachEndpoint.TrustedUserId = trusted;
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(named, Is.EqualTo(0), namedError);
+            Assert.That(_log.Entries, Does.Contain("start a"), "Note(a) ran");
+            Assert.That(alone, Is.EqualTo(70));
+            Assert.That(_error.ToString().Trim(), Is.EqualTo(
+                $"The attach pipe of {_appName} (pid {Environment.ProcessId}) is not owned by that process; nothing was sent."));
+            Assert.That(_log.Entries, Has.None.EqualTo("start b"), "Note(b) never ran");
+        });
+    }
+
     // the gid of a file, as stat reports it
     private static uint GroupOf(string path)
     {
@@ -1284,6 +1321,75 @@ public class AttachSecurityTests
             Assert.That(error.Message, Does.Contain("OperatorsGroup"));
             Assert.That(started, Is.False, "no OnStart action ran");
             Assert.That(AttachEndpoint.Exists(_appName, Environment.ProcessId), Is.False);
+        });
+    }
+
+    [Test]
+    public async Task Async_check_that_faults_refuses()
+    {
+        var asyncCalls = 0;
+        var app = CreateApp(app =>
+        {
+            app.MapAttach<CountQuery>().Require(_ => false).RequireAsync(_ =>
+            {
+                Interlocked.Increment(ref asyncCalls);
+                return Task.FromResult(true);
+            });
+            app.MapAttach<NoteCommand>().Require(_ => true).RequireAsync(async _ =>
+            {
+                await Task.Yield();
+                return true;
+            });
+            app.MapAttach<FailCommand>().RequireAsync(async _ =>
+            {
+                await Task.Yield();
+                throw new InvalidOperationException("The check broke.");
+            });
+            app.MapAttach<BoomCommand>().RequireAsync(_ => throw new InvalidOperationException("The check broke at once."));
+        });
+        AttachExtensions.SetupOf(app).ReadCaller = _ => Principal("alice");
+        await using var session = await BuildAsync(app);
+
+        await using var client = await ConnectAsync();
+        var count = await SendAsync(client, "Count()");
+        var note = await SendAsync(client, "Note(a)");
+        var fail = await SendAsync(client, "Fail()");
+        var boom = await SendAsync(client, "Boom()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Message(count), Is.EqualTo("Count is not allowed for alice."), "the sync check refuses first");
+            Assert.That(asyncCalls, Is.EqualTo(0), "the async check after it is not awaited");
+            Assert.That(note, Does.Not.Contain("\"error\""), "a sync and an async check that pass");
+            Assert.That(Code(fail), Is.EqualTo("Forbidden"), "a faulted async check");
+            Assert.That(Message(fail), Is.EqualTo("Fail is not allowed for alice."));
+            Assert.That(Code(boom), Is.EqualTo("Forbidden"), "an async check that throws before returning a task");
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("a") }), "only the admitted line ran");
+            Assert.That(AuditEvents.Select(e => e.Fields["Outcome"]),
+                Is.EqualTo(new[] { "Refused", "Succeeded", "Refused", "Refused" }));
+        });
+    }
+
+    [Test]
+    public async Task Help_bound_leaves_out_only_unfinished_checks()
+    {
+        var never = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var setup = new AttachSetup(() => null);
+        setup.Mapped.Add((typeof(NoteCommand), new AttachRequestBuilder().RequireAsync(_ => never.Task)));
+        setup.Mapped.Add((typeof(CountQuery), new AttachRequestBuilder().Require(_ => true)));
+        setup.Mapped.Add((typeof(FailCommand), new AttachRequestBuilder().Require(_ => false)));
+        using var services = new ServiceCollection().AddCommandeer(typeof(AttachSecurityTests).Assembly).BuildServiceProvider();
+        var commands = services.GetRequiredService<ConsoleCommands>();
+        var map = AttachMap.Create(commands, setup);
+
+        var listing = map.ForAsync(Principal("alice"), TimeSpan.Zero, CancellationToken.None);
+        var returned = listing.IsCompleted;
+        var listed = (await listing.WaitAsync(Patience)).Help.Select(c => c.Name).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(returned, Is.True, "the call does not wait for the unfinished check");
+            Assert.That(listed, Is.EqualTo(new[] { "Count", "Help", "Exit" }));
         });
     }
 

@@ -13,7 +13,8 @@ The CQRS core underneath is small and standard, and also works on its own with n
 is in what sits on top of it. Today that's structured console apps and the same session hosted inside
 your own app, such as a desktop form, and running the app's handlers from scripts and CI with `-p`
 (this guide). A running app can open a local pipe so another window sends it lines (attach), with `-r` from
-the terminal; every caller is identified, checked and audited.
+the terminal; every caller is identified, checked and audited. A worker or ASP.NET app gets the same `-p` and
+attach in its own container.
 
 ## Pages
 
@@ -27,6 +28,7 @@ the terminal; every caller is identified, checked and audited.
 | [Attaching from another window](attach.md) | let another process of your user send lines to the running app over a local pipe, and choose what it may reach and who may run it |
 | [Security of attach](security.md) | review attach: threat model, trust boundary, defaults, the guarantees and their tests, a production checklist |
 | [Hosting the session in your own app](embedding.md) | type lines into the session from a form, a service or a test, with outputs on your UI thread |
+| [Generic-host and ASP.NET apps](hosting.md) | add `-p` and attach to a worker or ASP.NET app: `AddCommandeer(...).AddAttach()`, `MapAttach` on the host, `RunOrProcessAsync(args)` |
 | [Using the CQRS core without a console](dispatcher-only.md) | send commands and queries from your own code, such as a service, a web endpoint or a test |
 | [Testing](testing.md) | test handlers, validators and the whole app |
 
@@ -39,7 +41,8 @@ There are no NuGet packages yet: reference the projects.
 | `Commandeer.Cqrs.Abstractions` | `Commandeer.Cqrs.Abstractions` | `IQuery<T>`, `ICommand`, `ICommand<T>`, handler interfaces, `IValidator<T>`, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Result<T>`, `Error`, `Unit`, `DateRange` |
 | `Commandeer.Cqrs` | `Commandeer.Cqrs` | `services.AddCommandeerCqrs(assemblies)`: registers the dispatchers, handlers and validators |
 | `Commandeer.Console` | `Commandeer.Console`, `Commandeer.Console.Commands` | `CommandeerApp`, `services.AddCommandeer(assemblies)`, `ICommandSessionFactory`, `IOutputSink`, `IOutputFormatter`, `TextSink`, `EventSink`, `SessionOutcome`, `CommandInfo`, `ConsoleCommands`, `ICommandSession`, `RunMode`, `[ConsoleCommand]` |
-| `Commandeer.Cmd` | `Commandeer.Cmd` | `app.RunOrProcessAsync(assemblies)`: `-p` runs and scripts with exit codes, otherwise the prompt; `app.EnableAttach()`, `AttachOptions`, `app.MapAttach<T>()`, `app.MapAttachQueries()`, `app.MapAttachAll()`, `AttachRequestBuilder.Require(...)`, `AttachChecks.SameUser`, `ICaller`: the attach pipe; `CommandeerAttach.TryRunClientAsync(args)`: the `-r` client |
+| `Commandeer.Cmd` | `Commandeer.Cmd` | `app.RunOrProcessAsync(assemblies)`: `-p` runs and scripts with exit codes, otherwise the prompt; `app.EnableAttach()`, `AttachOptions`, `app.MapAttach<T>()`, `app.MapAttachQueries()`, `app.MapAttachAll()`, `AttachRequestBuilder.Require(...)`, `AttachChecks.SameUser`, `ICaller`: the attach pipe; `CommandeerAttach.TryRunClientAsync(args)`: the `-r` client; `CommandeerAttach.WithoutOwnArguments(args)` for another builder |
+| `Commandeer.Asp` | `Commandeer.Asp` | `services.AddAttach()`, `host.MapAttach<T>()`, `host.MapAttachQueries()`, `host.MapAttachAll()`, `host.RunOrProcessAsync(args)`: `-p` and the attach pipe in a generic-host or ASP.NET app |
 
 A library that only declares requests and handlers needs `Commandeer.Cqrs.Abstractions` alone.
 
@@ -69,7 +72,7 @@ the prompt you set.
 
 This guide covers the framework as of December 2026 (.NET 8). Planned changes are described in the
 [implementation plan](../commandeer-implementation-plan.md), not here:
-- ASP.NET hosting, with ASP.NET authorization policies and signed-in callers for attach
+- ASP.NET authorization policies and signed-in callers for attach
 - watching a running app's events (`-r --watch`)
 
 When those land, this guide changes with them. To see where it is going, the

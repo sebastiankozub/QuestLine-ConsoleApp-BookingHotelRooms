@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Commandeer.Console;
 using Commandeer.Console.Core;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -12,7 +13,8 @@ namespace Commandeer.Cmd.Attach;
 /// and what is mapped with which checks (<see cref="AttachRequestBuilder"/>). Hooked into the app as an
 /// <see cref="ISessionHook"/>, it checks the mapping, the name, the operators group and the limits before the app's
 /// <see cref="CommandeerApp.OnStart"/> actions and starts an <see cref="AttachServer"/> with each prompt or embedded
-/// session (design D26, D30-D32).
+/// session (design D26, D30-D32). <c>Commandeer.Asp</c> registers one in a generic host's container instead
+/// (<c>AddAttach()</c>, mapped through <c>IHost</c>), whose hosted service checks it and starts it (design 6.11).
 /// </summary>
 internal sealed class AttachSetup : ISessionHook
 {
@@ -22,13 +24,21 @@ internal sealed class AttachSetup : ISessionHook
     /// <summary>The largest <see cref="AttachOptions.MaxLineLength"/>: 16 MiB (design D34).</summary>
     internal const int MaxLineLengthLimit = 16 * 1024 * 1024;
 
-    private readonly CommandeerApp _app;
+    private readonly Func<IConfiguration?> _configuration;
+    private readonly object _sealLock = new();
 
-    /// <summary>Creates the setup of <paramref name="app"/>, with nothing mapped and attach off.</summary>
-    /// <param name="app">The app this setup belongs to; its configuration can switch attach off.</param>
-    public AttachSetup(CommandeerApp app)
+    /// <summary>Set by <see cref="Seal"/>: from then on <see cref="AddBeforeSeal"/> throws.</summary>
+    private bool _sealed;
+
+    /// <summary>Creates a setup with nothing mapped and attach off.</summary>
+    /// <param name="configuration">
+    /// The configuration of the app this setup belongs to, read when a session starts, whose <see cref="EnabledKey"/>
+    /// can switch attach off: <see cref="CommandeerApp.Configuration"/>, or a host's <see cref="IConfiguration"/>; null
+    /// when there is none.
+    /// </param>
+    public AttachSetup(Func<IConfiguration?> configuration)
     {
-        _app = app;
+        _configuration = configuration;
         Listen = (name, processId) => AttachEndpoint.Listen(name, processId, Options.OperatorsGroup);
     }
 
@@ -76,6 +86,42 @@ internal sealed class AttachSetup : ISessionHook
     internal AttachServer? Server { get; private set; }
 
     /// <summary>
+    /// Locks the mappings of a generic host before its startup check (F23): <c>Commandeer.Asp</c> calls it where
+    /// <c>RunOrProcessAsync</c> and the host's start check the mapping, so the running map reads mappings and checks
+    /// that no longer change, and a later <c>MapAttach</c> or <c>Require</c> throws at the call
+    /// (<see cref="AddBeforeSeal"/>). A console app never seals: it reads its mapping again for each session it builds.
+    /// </summary>
+    internal void Seal()
+    {
+        lock (_sealLock)
+            _sealed = true;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="add"/>, which adds a mapping or a check, unless <see cref="Seal"/> has been called; under
+    /// the same lock, so nothing is added once <see cref="Seal"/> has returned.
+    /// </summary>
+    /// <param name="method">The call the app made, such as <c>MapAttach</c> or <c>Require</c>, for the message.</param>
+    /// <param name="declaration">The call as the app wrote it, such as <c>MapAttach&lt;CountQuery&gt;().Require</c>.</param>
+    /// <param name="add">What the call adds.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The setup is sealed: "&lt;method&gt; must be called before the host runs: the mappings are checked when
+    /// RunOrProcessAsync or the host's start begins (&lt;declaration&gt;)."; nothing is added.
+    /// </exception>
+    internal void AddBeforeSeal(string method, string declaration, Action add)
+    {
+        lock (_sealLock)
+        {
+            if (_sealed)
+                throw new InvalidOperationException(
+                    $"{method} must be called before the host runs: the mappings are checked when RunOrProcessAsync or "
+                    + $"the host's start begins ({declaration}).");
+
+            add();
+        }
+    }
+
+    /// <summary>
     /// Checks what the app declared, before any <see cref="CommandeerApp.OnStart"/> action: the mapping against the app's
     /// commands, and, once <see cref="AttachExtensions.EnableAttach"/> was called, the app's name, the operators group and
     /// the limits, whatever the configuration says (a bad declaration is bad in code).
@@ -114,11 +160,17 @@ internal sealed class AttachSetup : ISessionHook
             AttachEndpoint.ResolveGroup(group);
     }
 
+    /// <summary>
+    /// True when <see cref="StartAsync"/> would open the pipe: attach is <see cref="Enabled"/> and the configuration does
+    /// not switch it off with <c>false</c> under <see cref="EnabledKey"/>. Read when asked, as a session starts.
+    /// </summary>
+    internal bool IsOn => Enabled && !IsSwitchedOff();
+
     /// <inheritdoc />
     /// <exception cref="IOException">The pipe or socket exists already or cannot be created; on Linux its path is too long.</exception>
     public Task<IAsyncDisposable?> StartAsync(HostedSession hosted)
     {
-        if (!Enabled || IsSwitchedOff())
+        if (!IsOn)
             return Task.FromResult<IAsyncDisposable?>(null);
 
         var name = Options.AppName;
@@ -136,5 +188,5 @@ internal sealed class AttachSetup : ISessionHook
 
     // only "false" counts: configuration can switch attach off, never on (D32)
     private bool IsSwitchedOff() =>
-        bool.TryParse(_app.Configuration[EnabledKey], out var enabled) && !enabled;
+        bool.TryParse(_configuration()?[EnabledKey], out var enabled) && !enabled;
 }

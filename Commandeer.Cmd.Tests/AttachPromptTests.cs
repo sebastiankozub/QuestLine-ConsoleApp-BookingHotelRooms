@@ -56,6 +56,29 @@ public class AttachPromptTests
 
     private static StringReader Input(params string[] lines) => new(string.Join("\n", lines));
 
+    /// <summary>
+    /// Waits for a step of the stub server, such as its close, while the prompt runs; when the prompt ends first, fails
+    /// with its exit code and output, so a lost line says why instead of a bare <see cref="TimeoutException"/>.
+    /// </summary>
+    /// <param name="step">The stub's step.</param>
+    /// <param name="client">The prompt's run (<see cref="Client"/>).</param>
+    /// <param name="what">The step, for the message.</param>
+    /// <returns>A task that completes with the step.</returns>
+    /// <exception cref="TimeoutException">Neither the step nor the prompt ended within <see cref="Patience"/>.</exception>
+    private async Task StubStepAsync(Task step, Task<int?> client, string what)
+    {
+        var first = await Task.WhenAny(step, client, Task.Delay(Patience));
+        if (first == step)
+        {
+            await step;
+            return;
+        }
+
+        var ended = first == client ? $"the prompt ended with {await client}" : $"the prompt still ran after {Patience}";
+        throw new TimeoutException(
+            $"The stub's {what} did not happen: {ended}; stdout: '{_out}'; stderr: '{_error.ToString().Trim()}'.");
+    }
+
     private string Prompt(int? processId = null) => $"{_appName}[{processId ?? Environment.ProcessId}]> ";
 
     // the output without its prompts: the reply lines
@@ -243,13 +266,27 @@ public class AttachPromptTests
         var served = AttachStub.ServeThenCloseIdleAsync(listener, StubReply, closed, serveAgain: false);
         var input = new BlockingInput();
 
+        // the prompt's read after Note(a)'s reply, the one that sees the idle close
+        var idleRead = new TaskCompletionSource<Task<string?>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        AttachPrompt.ReadStarted.Value = read =>
+        {
+            if (Interlocked.Increment(ref reads) == 2)
+                idleRead.TrySetResult(read);
+        };
+
         var client = Client(input, "-r");
         input.Give("Note(a)");
-        await closed.Task.WaitAsync(Patience);
+        await StubStepAsync(closed.Task, client, "close after Note(a)");
         await served.WaitAsync(Patience);
         await listener.DisposeAsync();
         if (closeReachedClient)
-            await Task.Delay(200); // the close reaches the client's pending read; without it the close may be in flight
+        {
+            // the close has reached the client: its pending read ended; without this the close may still be in flight
+            var read = await idleRead.Task.WaitAsync(Patience);
+            Assert.That(await read.WaitAsync(Patience), Is.Null, "the pending read ends with the close");
+        }
+
         input.Give(exit);
         input.Give("Note(b)");
         var code = await client;

@@ -233,6 +233,27 @@ public class AttachTests
     }
 
     [Test]
+    public void Mapping_a_nested_unknown_type_names_it_as_written()
+    {
+        var started = false;
+        var app = CreateAttachedApp(app => app.MapAttach<Outer.NotScanned>());
+        app.OnStart(_ =>
+        {
+            started = true;
+            return Task.CompletedTask;
+        });
+
+        var error = Assert.ThrowsAsync<InvalidOperationException>(() => BuildAsync(app));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(error!.Message, Does.StartWith("MapAttach<Outer.NotScanned>(): "));
+            Assert.That(error.Message, Does.Contain(typeof(Outer.NotScanned).FullName));
+            Assert.That(started, Is.False, "no OnStart action ran");
+        });
+    }
+
+    [Test]
     public async Task Remote_exit_ends_the_client_only_and_help_lists_mapped()
     {
         await using var session = await BuildAsync(CreateAttachedApp(app => app.MapAttach<NoteCommand>()));

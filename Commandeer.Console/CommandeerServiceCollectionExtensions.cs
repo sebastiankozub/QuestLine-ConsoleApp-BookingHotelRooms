@@ -37,7 +37,34 @@ public static class CommandeerServiceCollectionExtensions
         AddCommandeerWithAliases(services, assemblies, aliases: null);
 
     /// <summary>
-    /// <see cref="AddCommandeer"/> with aliases, for <see cref="CommandeerApp.Aliases"/>.
+    /// <see cref="AddCommandeer(IServiceCollection, Assembly[])"/> with aliases, as <see cref="CommandeerApp.Aliases"/>
+    /// gives them to a console app: for a host that builds its own container, such as a generic-host or ASP.NET app.
+    /// The aliases add to the ones declared with <see cref="Commands.ConsoleCommandAttribute.Aliases"/>.
+    /// </summary>
+    /// <param name="services">The container to add to.</param>
+    /// <param name="aliases">
+    /// Command name to alias, such as <c>["Count"] = "c"</c>; <c>Help</c> and <c>Exit</c> can be aliased too.
+    /// </param>
+    /// <param name="assemblies">Where requests, handlers and validators are; at least one.</param>
+    /// <returns><paramref name="services"/>, for chaining.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="services"/>, <paramref name="aliases"/> or <paramref name="assemblies"/> is null.
+    /// </exception>
+    /// <exception cref="ArgumentException"><paramref name="assemblies"/> is empty.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// An alias names an unknown command or is taken twice, a command is declared badly, has no handler, or has two
+    /// handlers; or <c>AddCommandeer</c> was already called on <paramref name="services"/>.
+    /// </exception>
+    public static IServiceCollection AddCommandeer(
+        this IServiceCollection services, IReadOnlyDictionary<string, string> aliases, params Assembly[] assemblies)
+    {
+        ArgumentNullException.ThrowIfNull(aliases);
+        return AddCommandeerWithAliases(services, assemblies, new Dictionary<string, string>(aliases));
+    }
+
+    /// <summary>
+    /// <see cref="AddCommandeer(IServiceCollection, Assembly[])"/> with aliases, for <see cref="CommandeerApp.Aliases"/>
+    /// and the public alias overload.
     /// </summary>
     /// <param name="services">The container to add to.</param>
     /// <param name="assemblies">Where requests, handlers and validators are; at least one.</param>

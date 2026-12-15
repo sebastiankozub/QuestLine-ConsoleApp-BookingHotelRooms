@@ -385,10 +385,12 @@ app.MapHealthChecks("/health");
 app.MapAttachQueries();                                                      // R1: every query, to any identified caller
 app.MapAttach<AddReadingCommand>().RequireAuthorization("Ops");              // R9: the same policy as an endpoint
 app.MapWatch<ReadingAdded>().RequireAuthorization("Ops");                    // R7, R9
-app.UseStaticFiles();                                                        // wwwroot/index.html: the chart page (W2)
+app.UseDefaultFiles(); app.UseStaticFiles();                                 // / is wwwroot/index.html: the chart page (W2)
 
 await app.RunOrProcessAsync(args);                                           // -p: run here and exit, no Kestrel
 ```
+
+Decided before the M4 night run (design D35): until events and watching land (C6, R7, in M9) the app leaves out the `MapWatch<ReadingAdded>()` line, and 4.3 its `--watch` command. The `Ops` policy takes its role from configuration, `RequireRole(WeatherOptions.OpsRole)` with `Weather:OpsRole` (default `ops`), so the tests can name a group their account has. The app listens on `http://localhost:5280` unless `--urls` says otherwise.
 
 An investigation query that lives in the web app itself:
 
@@ -418,6 +420,8 @@ async function draw(city) {
 setInterval(() => draw(citySelect.value), 5000);
 ```
 
+Chart.js 4.x is vendored with `npm pack chart.js@4` (`dist/chart.umd.js` and its licence in `wwwroot/lib/chart.js/`); the Weather README names the exact version (design D35).
+
 ### 4.3 From a shell
 
 ```powershell
@@ -430,17 +434,30 @@ WeatherWeb -r --watch ReadingAdded                                       # R7
 WeatherWeb -p "Cities()"                                                 # runs with the app's DI and config, starts no web server
 ```
 
+When the app runs under another account (an IIS application pool, a service account), an operator in its operators group names that account: `WeatherWeb -r --app-account "IIS AppPool\WeatherWeb" "Requests()"` (R11, design D35). A name that does not resolve gives "Unknown account '<name>' given to --app-account." and 64.
+
 ### 4.4 The integration test
 
 ```csharp
-await using var web = await WeatherWebProcess.StartAsync();               // W3: real Kestrel on a free port
+await using var app = await WeatherWebProcess.StartAsync();               // W3: real Kestrel on a free port
+var noon = DateTime.Today.AddHours(12);                                   // read once for the whole test
+var reading = TestReading.At(noon);                                       // -4 °C, 5 mm, 100 %: never generated
+var before = await NoonInOsloAsync(app, noon);                            // GET /api/forecast?city=Oslo&days=1, its 12:00 hour
+Assert.That(before, Is.Not.EqualTo(reading));
 
-var added = await Cli.RunAsync("WeatherWeb", "-r", "AddReading(Oslo, 2027-01-10T12:00, -4, 0, 100)");
-var forecast = await web.Http.GetFromJsonAsync<WeatherForecast>("/api/forecast?city=Oslo&days=1");
+var added = await Cli.RunAsync("-r", TestReading.Line(noon), "--pid", app.Id.ToString());   // AddReading(Oslo, <today>T12:00, -4, 5, 100)
+var after = await NoonInOsloAsync(app, noon);
 
-Assert.That(added.ExitCode, Is.Zero);
-Assert.That(forecast!.Hours, Has.Some.Matches<HourlyWeather>(h => h.TemperatureC == -4));
+Assert.That(added.Code, Is.EqualTo(0), added.Error);
+Assert.That(after, Is.EqualTo(reading));
 ```
+
+`WeatherWebProcess` runs the built apphost from the test output folder and `Cli.RunAsync(args)` runs it again as a
+second process, returning the exit code, stdout and stderr (`WeatherWebProcessTests`, W3). The test takes a free port,
+starts the built app with `--urls http://127.0.0.1:<port>` and `Weather__OpsRole` set to a group the test account
+has, waits for `GET /health`, and passes `--pid` to every `-r` (design D35). The reading it adds has more rain than
+the generator ever makes (at most 2.6 mm), and the test checks that the hour differs before it adds the reading, so
+it fails whenever the reading is not added (F24). It runs on both CI jobs and in `nightctl gate -Linux`.
 
 ---
 

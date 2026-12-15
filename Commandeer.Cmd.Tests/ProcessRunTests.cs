@@ -374,6 +374,27 @@ public class ProcessRunTests
         });
     }
 
+    [TestCase("--app-account", "alice")]
+    [TestCase("-p", "Note(x)", "--app-account", "alice")]
+    public async Task App_account_without_r_gives_64(params string[] args)
+    {
+        var app = CreateApp(args);
+        app.AddOutput(_sink);
+        var started = false;
+        app.OnStart(_ => { started = true; return Task.CompletedTask; });
+
+        var code = await Run(app);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().TrimEnd(),
+                Is.EqualTo("--app-account works only with -r: -r \"Command(...)\" --app-account <name>."));
+            Assert.That(started, Is.False, "OnStart ran");
+            Assert.That(_sink.Outcomes, Is.Empty);
+        });
+    }
+
     [Test]
     public void Script_removed_after_the_check_still_runs()
     {

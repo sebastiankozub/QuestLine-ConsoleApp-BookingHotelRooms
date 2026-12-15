@@ -3,6 +3,9 @@
     "path": "Commandeer.sln",
     "projects": [
       "Commandeer.Architecture.Tests\\Commandeer.Architecture.Tests.csproj",
+      "Commandeer.Asp.Tests\\Commandeer.Asp.Tests.csproj",
+      "Commandeer.Asp.TestHost\\Commandeer.Asp.TestHost.csproj",
+      "Commandeer.Asp\\Commandeer.Asp.csproj",
       "Commandeer.Cmd.Tests\\Commandeer.Cmd.Tests.csproj",
       "Commandeer.Cmd\\Commandeer.Cmd.csproj",
       "Commandeer.Console.Tests\\Commandeer.Console.Tests.csproj",
@@ -17,7 +20,9 @@
       "samples\\BookingApp\\ConsoleBookingApp\\ConsoleBookingApp.csproj",
       "samples\\BookingApp\\ConsoleBookingAppTest\\ConsoleBookingAppTest.csproj",
       "samples\\Weather\\WeatherSample\\WeatherSample.csproj",
-      "samples\\Weather\\WeatherSampleTest\\WeatherSampleTest.csproj"
+      "samples\\Weather\\WeatherSampleTest\\WeatherSampleTest.csproj",
+      "samples\\Weather\\WeatherWeb\\WeatherWeb.csproj",
+      "samples\\Weather\\WeatherWebTest\\WeatherWebTest.csproj"
     ]
   }
 }

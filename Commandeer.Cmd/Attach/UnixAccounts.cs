@@ -7,8 +7,8 @@ namespace Commandeer.Cmd.Attach;
 
 /// <summary>
 /// Users, groups and socket peers on Linux, through libc (design D32, no package): the peer of a Unix socket
-/// (<c>SO_PEERCRED</c>), a uid's name and groups (<c>getpwuid_r</c>, <c>getgrouplist</c>, <c>getgrgid_r</c>), a group by
-/// name (<c>getgrnam_r</c>) and a file's group (<c>chown</c>).
+/// (<c>SO_PEERCRED</c>), a uid's name and groups (<c>getpwuid_r</c>, <c>getgrouplist</c>, <c>getgrgid_r</c>), a user by
+/// name (<c>getpwnam_r</c>), a group by name (<c>getgrnam_r</c>) and a file's group (<c>chown</c>).
 /// </summary>
 [UnsupportedOSPlatform("windows")]
 internal static class UnixAccounts
@@ -73,6 +73,22 @@ internal static class UnixAccounts
         }
 
         return new ClaimsPrincipal(new ClaimsIdentity(claims, AuthenticationType, ClaimTypes.Name, ClaimTypes.Role));
+    }
+
+    /// <summary>The uid of a user name, for the app account the <c>-r</c> client trusts (R11).</summary>
+    /// <param name="name">The user's name.</param>
+    /// <returns>Its uid; null when the system knows no such user.</returns>
+    public static uint? UserId(string name)
+    {
+        uint? uid = null;
+        WithBuffer((record, buffer, size) =>
+        {
+            var error = getpwnam_r(name, record, buffer, size, out var result);
+            if (error == 0 && result != IntPtr.Zero)
+                uid = (uint)Marshal.ReadInt32(result, 2 * IntPtr.Size);
+            return error;
+        });
+        return uid;
     }
 
     /// <summary>The gid of a group name.</summary>
@@ -185,6 +201,10 @@ internal static class UnixAccounts
 
     [DllImport("libc", EntryPoint = "getpwuid_r")]
     private static extern int getpwuid_r(uint uid, IntPtr pwd, IntPtr buffer, nint size, out IntPtr result);
+
+    [DllImport("libc", EntryPoint = "getpwnam_r")]
+    private static extern int getpwnam_r(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string name, IntPtr pwd, IntPtr buffer, nint size, out IntPtr result);
 
     [DllImport("libc", EntryPoint = "getgrgid_r")]
     private static extern int getgrgid_r(uint gid, IntPtr grp, IntPtr buffer, nint size, out IntPtr result);

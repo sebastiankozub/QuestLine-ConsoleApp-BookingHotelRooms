@@ -460,6 +460,8 @@ public class AttachClientTests
     [TestCase(new[] { "-r", "A()", "--timeout", "-1" }, "--timeout")]
     [TestCase(new[] { "-r", "A()", "--timeout", "1.5" }, "--timeout")]
     [TestCase(new[] { "-r", "A()", "--timeout", "-r" }, "--timeout")]
+    [TestCase(new[] { "-r", "A()", "--app-account" }, "--app-account takes an account name: -r \"Command(...)\" --app-account <name>.")]
+    [TestCase(new[] { "-r", "A()", "--app-account", "--pid", "3" }, "--app-account takes an account name: -r \"Command(...)\" --app-account <name>.")]
     public async Task Misused_switches_give_64(string[] args, string named)
     {
         var script = Script("Note(a)");
@@ -487,6 +489,8 @@ public class AttachClientTests
     [TestCase(new[] { "-r", "A()", "--output=json" },
         "--output takes its value after a space: write '--output json', not '--output=json'.")]
     [TestCase(new[] { "-r", "A()", "--continue=1" }, "--continue takes no value.")]
+    [TestCase(new[] { "-r", "A()", "--app-account=alice" },
+        "--app-account takes its value after a space: write '--app-account alice', not '--app-account=alice'.")]
     public async Task Switch_with_equals_gives_64(string[] args, string message)
     {
         await using var session = await StartAppAsync();
@@ -520,6 +524,258 @@ public class AttachClientTests
             Assert.That(_error.ToString(), Does.StartWith(message), "the first misuse, left to right");
             Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
         });
+    }
+
+    // R11: the own account named as the app account still resolves, and the own pipe is still trusted
+    [TestCase("Win", IncludePlatform = "Win")]
+    [TestCase("Linux", IncludePlatform = "Linux")]
+    public async Task App_account_of_own_user_runs_the_line(string platform)
+    {
+        await using var session = await StartAppAsync();
+
+        var code = await Client("-r", "Note(a)", "--app-account", CurrentUser.Name);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0), _error.ToString());
+            Assert.That(_error.ToString(), Is.Empty);
+            Assert.That(Json(OutLines().Single()).GetProperty("line").GetString(), Is.EqualTo("Note(a)"));
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("a") }));
+        });
+    }
+
+    [Test]
+    public async Task App_account_switch_wins_over_the_option()
+    {
+        await using var session = await StartAppAsync();
+
+        // the option names no account: were it read, the client would stop with 64
+        var code = await Client(o =>
+        {
+            o.AppName = _appName;
+            o.AppAccount = "nobody-r11-option";
+        }, "-r", "Note(a)", "--app-account", CurrentUser.Name);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0), _error.ToString());
+            Assert.That(_error.ToString(), Is.Empty);
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("a") }));
+        });
+    }
+
+    [TestCase("switch", "Unknown account 'nobody-r11-xyz' given to --app-account.")]
+    [TestCase("option", "Unknown account 'nobody-r11-xyz' given to AttachOptions.AppAccount.")]
+    public async Task Unknown_app_account_gives_64(string given, string message)
+    {
+        await using var session = await StartAppAsync();
+
+        var code = given == "switch"
+            ? await Client("-r", "A()", "--app-account", "nobody-r11-xyz")
+            : await Client(o =>
+            {
+                o.AppName = _appName;
+                o.AppAccount = "nobody-r11-xyz";
+            }, "-r", "A()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().TrimEnd(), Is.EqualTo(message));
+            Assert.That(_out.ToString(), Is.Empty);
+            Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
+        });
+    }
+
+    // F21: a group resolves, but it is not one account (D35), so it gets a message of its own and 64
+    [TestCase("switch", "Administrators", IncludePlatform = "Win")]
+    [TestCase("switch", "BUILTIN\\Users", IncludePlatform = "Win")]
+    [TestCase("option", "BUILTIN\\Users", IncludePlatform = "Win")]
+    public async Task Group_app_account_gives_64(string given, string group)
+    {
+        await using var session = await StartAppAsync();
+
+        var code = given == "switch"
+            ? await Client("-r", "Note(a)", "--pid", Environment.ProcessId.ToString(), "--app-account", group)
+            : await Client(o =>
+            {
+                o.AppName = _appName;
+                o.AppAccount = group;
+            }, "-r", "Note(a)");
+
+        var givenTo = given == "switch" ? "--app-account" : "AttachOptions.AppAccount";
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().TrimEnd(), Is.EqualTo($"'{group}' given to {givenTo} is not a user or service account."));
+            Assert.That(_out.ToString(), Is.Empty);
+            Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
+        });
+    }
+
+    // F21: a well-known service account is one account, not a group; the own pipe is still trusted beside it
+    [Test]
+    [Platform("Win")]
+    public async Task Service_app_account_is_accepted()
+    {
+        await using var session = await StartAppAsync();
+
+        var code = await Client("-r", "Note(a)", "--pid", Environment.ProcessId.ToString(),
+            "--app-account", @"NT AUTHORITY\NETWORK SERVICE");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0), _error.ToString());
+            Assert.That(_error.ToString(), Is.Empty);
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("a") }));
+        });
+    }
+
+    [TestCase("")]
+    [TestCase("  ")]
+    public async Task Blank_app_account_switch_gives_64(string blank)
+    {
+        await using var session = await StartAppAsync();
+
+        var code = await Client("-r", "Note(a)", "--app-account", blank);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().TrimEnd(),
+                Is.EqualTo("--app-account takes an account name: -r \"Command(...)\" --app-account <name>."));
+            Assert.That(_out.ToString(), Is.Empty);
+            Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
+        });
+    }
+
+    // F21: an option bound from empty configuration is not set
+    [TestCase("")]
+    [TestCase("  ")]
+    public async Task Blank_app_account_option_is_no_account(string blank)
+    {
+        await using var session = await StartAppAsync();
+
+        var code = await Client(o =>
+        {
+            o.AppName = _appName;
+            o.AppAccount = blank;
+        }, "-r", "Note(a)", "--pid", Environment.ProcessId.ToString());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0), _error.ToString());
+            Assert.That(_error.ToString(), Is.Empty);
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("a") }));
+        });
+    }
+
+    // F21: a stale file in the own folder with the pid of the live app-account instance (pid reuse) does not hide it;
+    // the client connects where the listing found the instance
+    [Test]
+    [Platform("Linux")]
+    [NonParallelizable]
+    public async Task Stale_own_socket_does_not_hide_the_app_account_instance()
+    {
+        // short, for the socket path's limit; the app account's folder is <runtime>/commandeer
+        var runtime = Path.Combine(Path.GetTempPath(), "cmdr-" + Guid.NewGuid().ToString("N")[..8]);
+        var own = AttachEndpoint.Describe(_appName, Environment.ProcessId);
+        var accountFolder = AttachEndpoint.AccountFolder;
+        AttachEndpoint.AccountFolder = _ => Path.Combine(runtime, "commandeer");
+        int? code;
+        try
+        {
+            var app = CommandeerApp.CreateBuilder([]);
+            app.AddOutput(_sink);
+            app.EnableAttach(o => o.AppName = _appName);
+            AttachExtensions.SetupOf(app).Listen = (name, pid) => AttachEndpoint.Listen(name, pid, null, runtime);
+            app.MapAttachAll();
+            await using var session = await app.BuildSessionAsync(typeof(AttachClientTests).Assembly);
+            MakeStaleSocket(own);
+
+            code = await Client("-r", "Note(a)", "--pid", Environment.ProcessId.ToString(), "--app-account", CurrentUser.Name);
+        }
+        finally
+        {
+            AttachEndpoint.AccountFolder = accountFolder;
+            File.Delete(own);
+            if (Directory.Exists(runtime))
+                Directory.Delete(runtime, recursive: true);
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0), _error.ToString());
+            Assert.That(_error.ToString(), Is.Empty);
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("a") }));
+        });
+    }
+
+    /// <summary>
+    /// Makes a socket file nothing listens on, as a killed process leaves it: .NET removes a socket's file when the
+    /// socket that bound it is disposed, so it is bound under another name and moved into place (lessons).
+    /// </summary>
+    private static void MakeStaleSocket(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var bound = path + ".bound";
+        using (var stale = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
+        {
+            stale.Bind(new UnixDomainSocketEndPoint(bound));
+            File.Move(bound, path);
+        }
+
+        Assert.That(File.Exists(path), Is.True, "the stale file was made");
+    }
+
+    [Test]
+    [Platform("Linux")]
+    [UnsupportedOSPlatform("windows")]
+    [NonParallelizable]
+    public async Task Unreadable_app_account_folder_gives_70()
+    {
+        // the app account's socket folder stands in for another account's: it exists, and this user cannot list it
+        var folder = Path.Combine(_folder, "account");
+        Directory.CreateDirectory(folder);
+        File.SetUnixFileMode(folder, UnixFileMode.None);
+        var accountFolder = AttachEndpoint.AccountFolder;
+        AttachEndpoint.AccountFolder = _ => folder;
+        int? code;
+        try
+        {
+            // root (or a capability such as CAP_DAC_READ_SEARCH) lists a 0000 folder: the test has nothing to show there
+            if (CanList(folder))
+                Assert.Inconclusive($"a 0000 folder is readable to this user (uid {CurrentUser.UserId}, root?): {folder}");
+
+            code = await Client("-r", "Note(a)", "--app-account", CurrentUser.Name);
+        }
+        finally
+        {
+            AttachEndpoint.AccountFolder = accountFolder;
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(70));
+            Assert.That(_error.ToString().TrimEnd(), Is.EqualTo(
+                $"No running {_appName} found for this user or for {CurrentUser.Name} (cannot open {folder}: permission denied)."));
+            Assert.That(_out.ToString(), Is.Empty);
+        });
+    }
+
+    /// <summary>Whether this user can list a folder, as the client's listing would.</summary>
+    private static bool CanList(string folder)
+    {
+        try
+        {
+            _ = Directory.EnumerateFiles(folder).ToList();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     [Test]
@@ -636,16 +892,7 @@ public class AttachClientTests
     public async Task Stale_socket_is_not_an_instance()
     {
         var path = AttachEndpoint.Describe(_appName, Environment.ProcessId + 300_000);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        // .NET removes a socket's file when the socket that bound it is disposed, so a closed socket leaves nothing:
-        // bind under another name and move the file into place, as a killed process leaves its file behind
-        var bound = path + ".bound";
-        using (var stale = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
-        {
-            stale.Bind(new UnixDomainSocketEndPoint(bound));
-            File.Move(bound, path);
-        }
-        Assert.That(File.Exists(path), Is.True, "the stale file was made");
+        MakeStaleSocket(path);
 
         try
         {

@@ -45,7 +45,8 @@ segment is in [commandeer-cqrs.md](../docs/commandeer-cqrs.md).
 | `Commandeer.Cqrs.Abstractions` | shared | request and handler contracts, `IValidator<T>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
 | `Commandeer.Cqrs` | cqrs | the dispatcher behind `ICommandDispatcher`, `IQueryDispatcher` and `IDispatcher`, and handler registration; nothing about consoles, usable on its own |
 | `Commandeer.Console` | app, params | `CommandeerApp`, `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IOutputSink`, `IOutputFormatter`, `TextSink`; parser and argument binder (the binder moves into the App package, plan N2); never writes to the console |
-| `Commandeer.Cmd` | app | running from another window, on top of Console: `app.RunOrProcessAsync()` with the `-p` runner, scripts and exit codes (plan A3); the attach pipe, `app.EnableAttach()` and `app.MapAttach<T>()` (R1); the `-r` client, `CommandeerAttach.TryRunClientAsync(args)` (R2), and its prompt with `-r` alone (R3). An app that never runs from another window takes no pipe or runner code |
+| `Commandeer.Cmd` | app | running from another window, on top of Console: `app.RunOrProcessAsync()` with the `-p` runner, scripts and exit codes (plan A3); the attach pipe, `app.EnableAttach()` and `app.MapAttach<T>()` (R1); the `-r` client, `CommandeerAttach.TryRunClientAsync(args)` (R2), and its prompt with `-r` alone (R3); `CommandeerAttach.WithoutOwnArguments(args)` for an app that hands `args` to a host builder (R0). An app that never runs from another window takes no pipe or runner code |
+| `Commandeer.Asp` | app | generic-host and ASP.NET hosting on top of Cmd and `Microsoft.Extensions.Hosting`, with no ASP.NET Core framework reference so workers can use it too (N4); `services.AddAttach()`, `host.MapAttach<T>()` and `host.RunOrProcessAsync(args)` for `-p` and the hosted attach pipe (R4); `host.MapAttach<T>().RequireAuthorization("Ops")` running the app's named policies through `Microsoft.AspNetCore.Authorization` (R9) |
 
 Key design ideas:
 
@@ -235,16 +236,17 @@ app.MapAttach<ReindexCommand>().Require(c => c.IsInRole("ops"));   // a check of
 ```
 
 While the prompt is open or a session from `BuildSessionAsync` lives, a process of the same user sends
-`{"line":"ListOrders(C42)"}` and gets one JSON line back. The line runs through the app's own session (one at a
-time, on the context the session was built on, the app's outputs see it); an unmapped one is refused like an
-unknown command; `Exit()` ends that client only. A `-p` run opens no pipe, and `Commandeer:Attach:Enabled = false`
-in `app.Configuration` switches it off. Every caller is read from the pipe itself (Windows identity, Linux
-uid and groups); an anonymous one, or one failing a mapping's checks (`Require`, `AttachChecks.SameUser`), gets
-`Forbidden`, and handlers see the caller through `ICaller`. Requests are limited in size and time
-(`AttachOptions.MaxLineLength`, `LineTimeout`, `IdleTimeout`), and `AttachOptions.OperatorsGroup` admits a group
-besides the app's account to the pipe (its members need a client of their own: `-r` talks only to its own account's
-pipes). Every attempt, refused ones included, is audited through the app's `ILogger` (category
-`Commandeer.Attach`, with the caller). See [the security page](../docs/user-guide/security.md).
+`{"line":"ListOrders(C42)"}` and gets one JSON line back. The line runs through the app's own session (one at a time, on
+the context the session was built on, the app's outputs see it); an unmapped one is refused like an unknown command;
+`Exit()` ends that client only. A `-p` run opens no pipe, and `Commandeer:Attach:Enabled = false` in `app.Configuration`
+switches it off. Every caller is read from the pipe itself (Windows identity, Linux uid and groups); an anonymous one,
+or one failing a mapping's checks (`Require`, `AttachChecks.SameUser`), gets `Forbidden`, and handlers see the caller
+through `ICaller`. Requests are limited in size and time (`AttachOptions.MaxLineLength`, `LineTimeout`, `IdleTimeout`),
+and `AttachOptions.OperatorsGroup` admits a group besides the app's account to the pipe (`-r` trusts only its own
+account's pipes, so a member names the app's account with `-r "Line()" --app-account <account>` or
+`AttachOptions.AppAccount` when the app runs under another one). Every attempt, refused ones included, is audited
+through the app's `ILogger` (category `Commandeer.Attach`, with the caller). See [the security
+page](../docs/user-guide/security.md).
 
 From a terminal, `app -r "line"` sends lines to the running instance when `Main` starts with the client line:
 
@@ -261,6 +263,28 @@ echo $LASTEXITCODE                        # 0, 1, 2, 70 as for -p; 70 when none 
 
 The app is not built a second time. In a `Main` that returns an `int`, return `Environment.ExitCode` there. See [the user guide](../docs/user-guide/attach.md).
 
+An app that hands `args` to another builder (a generic host's or ASP.NET's `CreateBuilder`) passes
+`CommandeerAttach.WithoutOwnArguments(args)`: that builder's command-line configuration would read `--pid 42` as a
+stray key, let `--continue` swallow the next argument and throw for `-p=A()` (R0).
+
+A generic-host or ASP.NET app (the `Commandeer.Asp` package) registers Commandeer in its own container and ends with
+`RunOrProcessAsync` on the host (R4):
+
+```csharp
+var builder = Host.CreateApplicationBuilder(CommandeerAttach.WithoutOwnArguments(args));
+builder.Services.AddCommandeer(typeof(PendingOrdersQuery).Assembly).AddAttach();   // the pipe as a hosted service
+var host = builder.Build();
+host.MapAttach<PendingOrdersQuery>();
+await host.RunOrProcessAsync(args);   // -p: runs with the host's services, host not started; else host.RunAsync()
+```
+
+`-p` sets `Environment.ExitCode` too, the pipe listens after `ApplicationStarted` and stops with the host, and the
+outputs are the `IOutputSink` services of the container. A host's mapping also takes the app's named authorization
+policies, `host.MapAttach<PendingOrdersQuery>().RequireAuthorization("Support")` (R9): every policy must pass, a
+caller who fails one gets `Forbidden`, a policy name nobody registered stops the app at startup, and a
+`RequireAuthorization`, `MapAttach*()` or `Require(...)` made after that startup check throws at the call (F20,
+F23). See [the user guide](../docs/user-guide/hosting.md).
+
 ---
 
 ## 3. Current status (December 2026)
@@ -276,16 +300,37 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
 | Requests, handlers, dispatcher, validators | ✅ works; a command without a handler stops `RunAsync`, `BuildSessionAsync` and `AddCommandeer` at startup |
 | Command and query dispatch | ✅ `ICommandDispatcher` and `IQueryDispatcher` next to the general `IDispatcher`, one instance |
 | API docs | ✅ XML docs on every public member, generated with the build |
-| Package graph | ✅ projects named after their packages; `Commandeer.Architecture.Tests` checks that each assembly references only those below it (design 2.2), `Commandeer.Cmd` (N3) only Console and below, and that Console has no pipe code |
+| Package graph | ✅ projects named after their packages; `Commandeer.Architecture.Tests` checks that each assembly references only those below it (design 2.2), `Commandeer.Cmd` (N3) only Console and below, `Commandeer.Asp` (N4) only Cmd and below, that no framework package pulls in the ASP.NET Core shared framework, and that Console has no pipe code |
 | Errors | ✅ codes `Parse`, `Validation`, `NotFound`, `Conflict`, `Forbidden`, `Cancelled`, `Unexpected`; optional per-field details; errors, results and `SessionOutcome`s compare by value (a result's value with its own `Equals`) |
 | Pipeline behaviours, logging | ❌ not started |
 | Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; built-in JSON (`JsonFormatter`, `AddJsonOutput`), the default when no output is attached |
-| Embedding | ✅ `app.BuildSessionAsync()` and `app.AddEventOutput()` for a form or service; `services.AddCommandeer(assemblies)` and `ICommandSessionFactory` in any container, the same registration `RunAsync` uses; one line at a time, outputs on the caller's context |
-| Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches (`--pid` without `-r` included); `RunMode` in the services; ✅ `-r "line"` (repeatable), `-r --script file`, `--pid` against the running app (`CommandeerAttach.TryRunClientAsync`, R2); ✅ `--timeout <seconds>` per reply (60 s by default, `0` for none), its own message for a busy instance, scripts read whole while the switches are checked (an unreadable one is 64), `--continue` keeping the first failure's code when the connection closes (F12); ✅ `-r` alone, a prompt `<app>[<pid>]> ` that drives it until `Exit()` or the end of input, reconnecting quietly when the app closed an idle connection (R3); `Exit()` after an idle close ends it with 0 at once, a WinExe app reads the console's input only for the prompt, and misused switches are named left to right (F13); ✅ a switch written with `=` (`--script=f.cmdr`) gives 64 with a hint for `-p` and `-r` (F16) |
-| Attach pipe | ✅ `app.EnableAttach()` with `AttachOptions.AppName`, `MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()` (Cmd, R1): a named pipe with an ACL for the user on Windows, a 0600 socket on Linux, open with the prompt or an embedded session, never for `-p`; remote lines through the session on its captured context, unmapped ones refused, empty ones refused with the connection kept, a leading UTF-8 BOM skipped, a bad `AppName` stopping the app before `OnStart`, audit through `ILogger`; the `-r` client finds the instance by app name (or `--pid`) without building the app; ✅ caller identity and audit (R8): the caller read from the pipe (`WindowsPrincipal`, Linux uid and group names as roles) and given to handlers as `ICaller`, anonymous callers refused, `MapAttach*().Require(...)` and `AttachChecks.SameUser` (`Forbidden` for a failed check), `AttachOptions.OperatorsGroup` (ACL, socket group), limits of 64 KiB, 10 s per request and 10 min idle, a `token` field refused, every attempt audited with its caller, a failing listener backing off, and the `-r` client sending nothing to a pipe its instance does not hold for this user; ✅ a line still running when the app stops keeps its caller until it ends, audited `Failed` (F18); ❌ ASP.NET policies (R9) and tokens (R10) not yet |
+| Embedding | ✅ `app.BuildSessionAsync()` and `app.AddEventOutput()` for a form or service; `services.AddCommandeer(assemblies)` (and `AddCommandeer(aliases, assemblies)`, R4) and `ICommandSessionFactory` in any container, the same registration `RunAsync` uses; one line at a time, outputs on the caller's context |
+| Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches (`--pid` without `-r` included); `RunMode` in the services; ✅ `-r "line"` (repeatable), `-r --script file`, `--pid` against the running app (`CommandeerAttach.TryRunClientAsync`, R2); ✅ `--timeout <seconds>` per reply (60 s by default, `0` for none), its own message for a busy instance, scripts read whole while the switches are checked (an unreadable one is 64), `--continue` keeping the first failure's code when the connection closes (F12); ✅ `-r` alone, a prompt `<app>[<pid>]> ` that drives it until `Exit()` or the end of input, reconnecting quietly when the app closed an idle connection (R3); `Exit()` after an idle close ends it with 0 at once, a WinExe app reads the console's input only for the prompt, and misused switches are named left to right (F13); ✅ a switch written with `=` (`--script=f.cmdr`) gives 64 with a hint for `-p` and `-r` (F16); ✅ `--app-account <name>` (or `AttachOptions.AppAccount`) for an app under another account: its pipe is trusted too, the pid check stays, an unknown name is 64, and on Linux that account's `/tmp/commandeer-<uid>/` is listed (R11); a group or a blank switch is 64, a blank option is none (F21) |
+| Attach pipe | ✅ `app.EnableAttach()` with `AttachOptions.AppName`, `MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()` (Cmd, R1): a named pipe with an ACL for the user on Windows, a 0600 socket on Linux, open with the prompt or an embedded session, never for `-p`; remote lines through the session on its captured context, unmapped ones refused, empty ones refused with the connection kept, a leading UTF-8 BOM skipped, a bad `AppName` stopping the app before `OnStart`, audit through `ILogger`; the `-r` client finds the instance by app name (or `--pid`) without building the app; ✅ caller identity and audit (R8): the caller read from the pipe (`WindowsPrincipal`, Linux uid and group names as roles) and given to handlers as `ICaller`, anonymous callers refused, `MapAttach*().Require(...)` and `AttachChecks.SameUser` (`Forbidden` for a failed check), `AttachOptions.OperatorsGroup` (ACL, socket group), limits of 64 KiB, 10 s per request and 10 min idle, a `token` field refused, every attempt audited with its caller, a failing listener backing off, and the `-r` client sending nothing to a pipe its instance does not hold for this user; ✅ a line still running when the app stops keeps its caller until it ends, audited `Failed` (F18); ✅ `CommandeerAttach.WithoutOwnArguments(args)` keeps Commandeer's switches out of a host builder's configuration (R0); ✅ generic-host and ASP.NET apps (Asp, R4): `AddCommandeer(...).AddAttach()`, `host.MapAttach*()`, `host.RunOrProcessAsync(args)` running `-p` with the host's container without starting it (and setting `Environment.ExitCode`), the pipe as a hosted service listening after `ApplicationStarted` and stopping with the host as F18 says, outputs from the container's `IOutputSink`s; ✅ a pipe that cannot listen stops the host and `RunOrProcessAsync` throws its `IOException`, a line outliving the shutdown timeout is logged and the stop returns, and `ICaller` in a host comes from `AddAttach()` (F19); ✅ the app's named authorization policies on a host's mapping, `RequireAuthorization(...)` (Asp, R9): every policy must pass, a refusal is `Forbidden` and audited `Refused`, an unknown policy name stops `RunOrProcessAsync` and the host's start; ✅ policies awaited without holding a thread, a late `RequireAuthorization` throwing at the call, nested request types named as written (F20); ✅ arrays and pointers of nested types named as written in Asp and Cmd, a remote `Help()` bounded by `LineTimeout` when a policy never completes, and a host's late `MapAttach*()` or `Require(...)` throwing at the call (F23); ❌ tokens (R10) not yet |
 | Cancellation | 🟡 the token reaches the handler and the caller's own cancellation passes through; no Ctrl+C yet |
 
 ### Changed (December 2026)
+
+* A host's mappings come before the run (F23): `host.MapAttach*()` or `.Require(...)` after `RunOrProcessAsync` or
+  the host's start throws `InvalidOperationException` naming the mapping ("MapAttach must be called before the host
+  runs: ...", "Require must be called before the host runs: ...") and nothing is added. A remote `Help()` and an
+  unknown line's "did you mean" wait for the checks of what they list at most `LineTimeout`: a policy still running
+  then leaves its request out. Startup messages name arrays and pointers of nested request types as written in C#.
+
+* `--app-account` names one user or service account (F21): on Windows a group such as `Administrators` gives
+  "'<name>' given to --app-account is not a user or service account." and 64 (a user, LocalSystem, LocalService,
+  NetworkService, a service's virtual account or an IIS pool is accepted); `--app-account ""` is misuse (64) and a
+  blank `AttachOptions.AppAccount` counts as none. On Linux the client connects where it found the instance, so a
+  stale socket of the same pid in the user's own folder no longer hides one in the app account's folder; an app whose
+  socket is under `XDG_RUNTIME_DIR` (a systemd user) is not found by `--app-account`.
+
+* The `-r` client can reach an app that runs under another account (R11): `app -r "Line()" --app-account <account>`
+  (Windows `DOMAIN\user` or `IIS AppPool\<pool>`, Linux the user name), or `AttachOptions.AppAccount` set through
+  `TryRunClientAsync(args, o => o.AppAccount = ...)`, makes it trust a pipe owned by that account besides its own;
+  the switch wins over the option. The pipe's server process must still be the chosen instance, and a third account
+  is refused as before. An unknown name gives "Unknown account '<name>' given to --app-account." and 64;
+  `--app-account` without `-r`, without a name or written with `=` is misuse (64), and `WithoutOwnArguments` and
+  `CreateBuilder` leave it out of the app's arguments.
 
 * Commandeer's switches written with `=` (F16): `app --script=f.cmdr`, `-p "A()" --output=json`, `-r "A()" --timeout=5`
   and the like now give 64 with a hint that shows the form to write (`--continue=...`: "--continue takes no value."),
@@ -435,8 +480,11 @@ of the first four ends in a sample you can run:
    A9), the attach pipe in the running app (done, R1), and `app -r "line"` (done, R2) and the `app -r` prompt (done, R3)
    to drive it from a second terminal; the booking console's smoke script as a `-p` script in CI and the console
    driven from another window (done, S6); the weather desktop window driven from a terminal (done, D4).
-4. **ASP.NET (M4):** the `Commandeer.Asp` package added to an existing DI stack, questioned with `-r` and `-p`;
-   the weather web sample with a chart page.
+4. **ASP.NET (M4):** the `Commandeer.Asp` package added to an existing DI stack, questioned with `-r` and `-p`
+   (done for any generic host, R4), with the app's authorization policies on the pipe (done, R9); the weather web
+   sample, an ordinary minimal API that gains Commandeer in a few lines and shares its singletons with the handlers
+   (done, W1), with a chart page fed by `GET /api/forecast` through the same handler (done, W2), and driven by `-r`
+   and `-p` from real processes in tests (done, W3).
 5. Then the pipeline behaviours (M5), startup configuration in `Commandeer.App` (M6), richer command parameters
    (M7), NuGet packages and a template (M8), events with `-r --watch` (M9), and a polished booking console
    (M10). Optional: live views that redraw the console (`Watch`, `Tail`, an app's own view, A12).

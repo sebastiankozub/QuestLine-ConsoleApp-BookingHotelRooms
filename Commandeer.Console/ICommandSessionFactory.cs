@@ -1,9 +1,13 @@
+using System.Reflection;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Commandeer.Console;
 
 /// <summary>
-/// Creates <see cref="ICommandSession"/>s from the services <see cref="CommandeerServiceCollectionExtensions.AddCommandeer"/>
-/// registered, so any host with an <see cref="IServiceProvider"/> (a form, an ASP.NET app, a test) gets the same
-/// session as the console app.
+/// Creates <see cref="ICommandSession"/>s from the services
+/// <see cref="CommandeerServiceCollectionExtensions.AddCommandeer(IServiceCollection, Assembly[])"/> registered, so
+/// any host with an <see cref="IServiceProvider"/> (a form, an ASP.NET app, a test) gets the same session as the
+/// console app.
 /// </summary>
 /// <remarks>
 /// Resolve it from the provider the app built. Each session has its own outputs and runs one line at a time; the

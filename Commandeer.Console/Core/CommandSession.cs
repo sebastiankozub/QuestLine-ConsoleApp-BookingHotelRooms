@@ -91,6 +91,11 @@ internal sealed class CommandSession(
         SessionOutcome outcome;
         try
         {
+            // SemaphoreSlim removes a cancelled waiter on the thread pool, so a Release() in between can still hand it
+            // the gate: a line whose token was cancelled while it waited goes without running
+            wait.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
+
             // a line that waited may find the session closed by the one before it
             ThrowIfClosed();
 

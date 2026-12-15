@@ -33,6 +33,7 @@ internal static class AttachClient
     /// <summary>Sends the lines to the running instance and returns the exit code.</summary>
     /// <param name="arguments">The client's switches, without misuse.</param>
     /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>) the instance is found by.</param>
+    /// <param name="appAccount">The app account trusted besides the user (R11); none when null.</param>
     /// <param name="output">Where each reply line goes (stdout).</param>
     /// <param name="error">Where the client's own messages go (stderr).</param>
     /// <param name="cancellationToken">Cancels the connection and the wait for a reply.</param>
@@ -44,9 +45,10 @@ internal static class AttachClient
     /// <c>--pid</c> chooses one.
     /// </returns>
     public static async Task<int> RunAsync(
-        ClientArguments arguments, string appName, TextWriter output, TextWriter error, CancellationToken cancellationToken = default)
+        ClientArguments arguments, string appName, AttachAccount? appAccount, TextWriter output, TextWriter error,
+        CancellationToken cancellationToken = default)
     {
-        var (connection, _, code) = await OpenAsync(arguments, appName, error, cancellationToken);
+        var (connection, _, code) = await OpenAsync(arguments, appName, appAccount, error, cancellationToken);
         if (connection is null)
             return code;
 
@@ -56,77 +58,91 @@ internal static class AttachClient
 
     /// <summary>
     /// Picks the running instance and connects to it, for the lines and for the prompt (<see cref="AttachPrompt"/>): the
-    /// one <c>--pid</c> names, else the only one that listens. When that fails the message is written to
+    /// one <c>--pid</c> names, else the only one that listens. With an app account (R11) its instances count too (on
+    /// Linux those in its socket folder), and a pipe it owns is trusted. When that fails the message is written to
     /// <paramref name="error"/> and no connection is returned.
     /// </summary>
     /// <param name="arguments">The client's switches, without misuse.</param>
     /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>) the instance is found by.</param>
+    /// <param name="appAccount">The app account trusted besides the user; none when null.</param>
     /// <param name="error">Where the message goes when no instance is chosen.</param>
     /// <param name="cancellationToken">Cancels the connection.</param>
     /// <returns>
-    /// The open connection and the instance's process id; or no connection and the exit code: 70 when no instance
-    /// listens (or not the one <c>--pid</c> names), its pipe is not that process's for this user, or it is listed but
-    /// did not accept within the connect's five seconds (<see cref="BusyMessage"/>), 64 when several listen and no
+    /// The open connection and the instance it was found at (<see cref="AttachEndpoint.Find"/>), which a reconnect
+    /// uses again; or no connection and the exit code: 70 when no instance
+    /// listens (or not the one <c>--pid</c> names; on Linux with the app account's folder named when it cannot be
+    /// opened, design D35), its pipe is not that process's for this user or the app account, or it is listed but did
+    /// not accept within the connect's five seconds (<see cref="BusyMessage"/>), 64 when several listen and no
     /// <c>--pid</c> chooses one.
     /// </returns>
-    internal static async Task<(AttachConnection? Connection, int ProcessId, int Code)> OpenAsync(
-        ClientArguments arguments, string appName, TextWriter error, CancellationToken cancellationToken)
+    internal static async Task<(AttachConnection? Connection, AttachInstance? Instance, int Code)> OpenAsync(
+        ClientArguments arguments, string appName, AttachAccount? appAccount, TextWriter error,
+        CancellationToken cancellationToken)
     {
-        var instances = AttachEndpoint.Instances(appName);
-        var notListening = arguments.ProcessId is { } chosen
-            ? $"No {appName} with pid {chosen} accepts -r."
-            : $"No running {appName} accepts -r. Start it with attach enabled, or use -p to run the line in a new process.";
+        var instances = AttachEndpoint.Find(appName, appAccount, out var unreadable);
+        var notListening = unreadable is not null
+            ? $"No running {appName} found for this user or for {appAccount!.Name} ({unreadable})."
+            : arguments.ProcessId is { } chosen
+                ? $"No {appName} with pid {chosen} accepts -r."
+                : $"No running {appName} accepts -r. Start it with attach enabled, or use -p to run the line in a new process.";
 
-        int processId;
+        AttachInstance instance;
         if (arguments.ProcessId is { } given)
         {
-            if (!instances.Contains(given))
-                return (null, 0, await FailAsync(error, notListening, ExitCodes.Unexpected));
-            processId = given;
+            // looked up by name when the listing missed it (F22)
+            if (AttachEndpoint.Chosen(instances, appName, given) is not { } chosenInstance)
+                return (null, null, await FailAsync(error, notListening, ExitCodes.Unexpected));
+            instance = chosenInstance;
         }
         else if (instances.Count == 0)
-            return (null, 0, await FailAsync(error, notListening, ExitCodes.Unexpected));
+            return (null, null, await FailAsync(error, notListening, ExitCodes.Unexpected));
         else if (instances.Count > 1)
-            return (null, 0, await FailAsync(error,
-                $"{instances.Count} instances of {appName} are running (pids: {string.Join(", ", instances)}). Choose one with --pid.",
+        {
+            var pids = string.Join(", ", instances.Select(found => found.ProcessId));
+            return (null, null, await FailAsync(error,
+                $"{instances.Count} instances of {appName} are running (pids: {pids}). Choose one with --pid.",
                 ExitCodes.Usage));
+        }
         else
-            processId = instances[0];
+            instance = instances[0];
 
         try
         {
-            var connection = await AttachConnection.ConnectAsync(appName, processId, cancellationToken);
-            return (connection, processId, ExitCodes.Success);
+            // the endpoint the listing found: a stale file of the same pid elsewhere never stands in for it (F21)
+            var connection = await AttachConnection.ConnectAsync(instance, appAccount, cancellationToken);
+            return (connection, instance, ExitCodes.Success);
         }
         catch (UntrustedPipeException untrusted)
         {
             // a pipe by the app's name that its process does not hold for this user: not one line goes to it (R8)
-            return (null, processId, await FailAsync(error, untrusted.Message, ExitCodes.Unexpected));
+            return (null, instance, await FailAsync(error, untrusted.Message, ExitCodes.Unexpected));
         }
-        catch (TimeoutException) when (AttachEndpoint.Exists(appName, processId))
+        catch (TimeoutException) when (AttachEndpoint.Exists(instance))
         {
             // its pipe is still listed, so the instance runs: every server instance of the pipe was taken (D34)
-            return (null, processId, await FailAsync(error, BusyMessage(appName, processId), ExitCodes.Unexpected));
+            return (null, instance,
+                await FailAsync(error, BusyMessage(appName, instance.ProcessId), ExitCodes.Unexpected));
         }
         catch (Exception ex) when (IsNotListening(ex))
         {
-            return (null, processId, await FailAsync(error, notListening, ExitCodes.Unexpected));
+            return (null, instance, await FailAsync(error, notListening, ExitCodes.Unexpected));
         }
     }
 
     /// <summary>
-    /// Connects to an instance's attach pipe; null when it does not accept this user (<see cref="IsNotListening"/>) or is
-    /// not that instance's pipe for this user (<see cref="UntrustedPipeException"/>).
+    /// Connects to an instance's attach pipe at the endpoint it was found at; null when it does not accept this user
+    /// (<see cref="IsNotListening"/>) or is not that instance's pipe for this user (<see cref="UntrustedPipeException"/>).
     /// </summary>
-    /// <param name="appName">The app's name.</param>
-    /// <param name="processId">The instance's process id.</param>
+    /// <param name="instance">The instance and its endpoint (<see cref="OpenAsync"/>).</param>
+    /// <param name="appAccount">The app account trusted besides the user (R11); none when null.</param>
     /// <param name="cancellationToken">Cancels the connection.</param>
     /// <returns>The open connection, or null.</returns>
-    internal static async Task<AttachConnection?> TryConnectAsync(string appName, int processId, CancellationToken cancellationToken)
+    internal static async Task<AttachConnection?> TryConnectAsync(
+        AttachInstance instance, AttachAccount? appAccount, CancellationToken cancellationToken)
     {
         try
         {
-            return await AttachConnection.ConnectAsync(appName, processId, cancellationToken);
+            return await AttachConnection.ConnectAsync(instance, appAccount, cancellationToken);
         }
         catch (Exception ex) when (IsNotListening(ex) || ex is UntrustedPipeException)
         {
@@ -192,7 +208,8 @@ internal static class AttachClient
     /// <see cref="IOException"/>, <see cref="SocketException"/>), or its pipe belongs to another user, whose ACL refuses
     /// this one (<see cref="UnauthorizedAccessException"/>, Windows, where pipe names are machine-wide).
     /// </summary>
-    /// <param name="exception">What <see cref="AttachConnection.ConnectAsync"/> threw.</param>
+    /// <param name="exception">What
+    /// <see cref="AttachConnection.ConnectAsync(AttachInstance, AttachAccount?, CancellationToken)"/> threw.</param>
     /// <returns>True for those exceptions; false for anything else, which goes on as a fault.</returns>
     internal static bool IsNotListening(Exception exception) =>
         exception is TimeoutException or IOException or SocketException or UnauthorizedAccessException;

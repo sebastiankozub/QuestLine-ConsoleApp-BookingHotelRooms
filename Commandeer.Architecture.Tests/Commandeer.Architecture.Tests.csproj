@@ -21,6 +21,7 @@
     <ProjectReference Include="..\Commandeer.Cqrs\Commandeer.Cqrs.csproj" />
     <ProjectReference Include="..\Commandeer.Console\Commandeer.Console.csproj" />
     <ProjectReference Include="..\Commandeer.Cmd\Commandeer.Cmd.csproj" />
+    <ProjectReference Include="..\Commandeer.Asp\Commandeer.Asp.csproj" />
   </ItemGroup>
 
   <ItemGroup>

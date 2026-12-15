@@ -51,6 +51,43 @@ public class AttachEndpointTests
         uint.Parse(File.ReadLines("/proc/self/status").First(line => line.StartsWith("Uid:", StringComparison.Ordinal))
             .Split((char[])['\t', ' '], StringSplitOptions.RemoveEmptyEntries)[1]);
 
+    // R11, design D35: the client's trust in a pipe, given its server process and owner, on every job; owners are SID
+    // values on Windows and uids on Linux, both compared as text
+    [TestCase(42, "own", null, true, TestName = "Trust_decision(own account, no app account)")]
+    [TestCase(42, "own", "app", true, TestName = "Trust_decision(own account, with an app account)")]
+    [TestCase(42, "app", "app", true, TestName = "Trust_decision(app account, given)")]
+    [TestCase(42, "app", null, false, TestName = "Trust_decision(app account, not given)")]
+    [TestCase(42, "third", "app", false, TestName = "Trust_decision(third account, with an app account)")]
+    [TestCase(42, "third", null, false, TestName = "Trust_decision(third account, no app account)")]
+    [TestCase(43, "app", "app", false, TestName = "Trust_decision(app account, squatter's pid)")]
+    [TestCase(43, "own", null, false, TestName = "Trust_decision(own account, squatter's pid)")]
+    public void Trust_decision(int serverProcessId, string owner, string? appAccount, bool trusted)
+    {
+        Assert.That(AttachEndpoint.IsTrusted(serverProcessId, owner, processId: 42, ownAccount: "own", appAccount: appAccount),
+            Is.EqualTo(trusted));
+    }
+
+    // F21, design D35: the app account is one user or well-known service account, never a group; the kinds are Windows'
+    // SID_NAME_USE (1 user, 2 group, 3 domain, 4 alias, 5 well-known group, 8 unknown, 9 computer), on every job
+    [TestCase(1, "S-1-5-21-1-2-3-1001", true, TestName = "App_account_kind(user)")]
+    [TestCase(5, "S-1-5-18", true, TestName = "App_account_kind(LocalSystem)")]
+    [TestCase(5, "S-1-5-19", true, TestName = "App_account_kind(LocalService)")]
+    [TestCase(5, "S-1-5-20", true, TestName = "App_account_kind(NetworkService)")]
+    [TestCase(5, "S-1-5-80-1-2-3-4-5", true, TestName = "App_account_kind(service virtual account)")]
+    [TestCase(5, "S-1-5-82-1-2-3-4-5", true, TestName = "App_account_kind(IIS pool)")]
+    [TestCase(5, "S-1-5-80-0", false, TestName = "App_account_kind(all services group)")]
+    [TestCase(4, "S-1-5-32-544", false, TestName = "App_account_kind(alias Administrators)")]
+    [TestCase(5, "S-1-1-0", false, TestName = "App_account_kind(Everyone)")]
+    [TestCase(5, "S-1-5-11", false, TestName = "App_account_kind(Authenticated Users)")]
+    [TestCase(2, "S-1-5-21-1-2-3-513", false, TestName = "App_account_kind(group)")]
+    [TestCase(3, "S-1-5-21-1-2-3", false, TestName = "App_account_kind(domain)")]
+    [TestCase(9, "S-1-5-21-1-2-3-1105", false, TestName = "App_account_kind(computer)")]
+    [TestCase(8, "S-1-5-18", false, TestName = "App_account_kind(unknown kind)")]
+    public void App_account_kind(int sidNameUse, string sid, bool accepted)
+    {
+        Assert.That(AttachEndpoint.IsAccountKind(sidNameUse, sid), Is.EqualTo(accepted));
+    }
+
     [Test]
     public void Name_follows_app_name_and_pid()
     {
@@ -193,6 +230,61 @@ public class AttachEndpointTests
         {
             Assert.That(broken, Is.Not.Null, "the first wait saw the client that broke off");
             Assert.That(reply, Is.EqualTo("ok"), "the next client is accepted and answered");
+        });
+    }
+
+    // F22: the listing of \\.\pipe\ can skip a pipe while other pipes come and go, so --pid never depends on it
+    [Test]
+    [Platform("Win")]
+    [SupportedOSPlatform("windows")]
+    public async Task Pid_is_found_by_name_when_the_listing_missed_it()
+    {
+        var pid = Environment.ProcessId;
+        AttachInstance? before;
+        AttachInstance? open;
+        await using (AttachEndpoint.Listen(_appName, pid))
+        {
+            // an empty listing stands for one that skipped the pipe
+            before = AttachEndpoint.Chosen([], _appName + "-none", pid);
+            open = AttachEndpoint.Chosen([], _appName, pid);
+        }
+
+        var closed = AttachEndpoint.Chosen([], _appName, pid);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(open, Is.EqualTo(new AttachInstance(_appName, pid, AttachEndpoint.PipeName(_appName, pid))));
+            Assert.That(before, Is.Null, "no pipe by that name");
+            Assert.That(closed, Is.Null, "the pipe is gone");
+        });
+    }
+
+    // F22: looked up by name, a pipe whose only instance is taken still exists, and the lookup takes no instance
+    [Test]
+    [Platform("Win")]
+    [SupportedOSPlatform("windows")]
+    public async Task Pipe_exists_while_its_only_instance_is_busy()
+    {
+        var patience = TimeSpan.FromSeconds(10);
+        var name = AttachEndpoint.PipeName(_appName, Environment.ProcessId);
+        await using var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous);
+
+        var free = AttachEndpoint.PipeExists(name);
+
+        // the lookup took no instance: a client still connects to the only one
+        await using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        var connecting = client.ConnectAsync(5000);
+        await server.WaitForConnectionAsync().WaitAsync(patience);
+        await connecting.WaitAsync(patience);
+
+        var busy = AttachEndpoint.PipeExists(name);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(free, Is.True, "its instance waits");
+            Assert.That(busy, Is.True, "its only instance is connected");
+            Assert.That(AttachEndpoint.PipeExists(name + "0"), Is.False, "no pipe by that name");
         });
     }
 

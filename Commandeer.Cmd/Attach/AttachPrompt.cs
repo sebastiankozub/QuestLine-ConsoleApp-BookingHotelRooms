@@ -21,9 +21,17 @@ internal static class AttachPrompt
     /// <summary>The line an exit line is sent as: the server ends the connection on <c>Exit()</c> (D31).</summary>
     private const string ExitLine = "Exit()";
 
+    /// <summary>
+    /// For tests (F22): called with each read of the next reply as the prompt's link starts it, in the async flow that
+    /// set it (and no other), so a test can wait for an idle close to reach the prompt's pending read instead of
+    /// sleeping. Null, as in every app, calls nothing.
+    /// </summary>
+    internal static readonly AsyncLocal<Action<Task<string?>>?> ReadStarted = new();
+
     /// <summary>Runs the prompt and returns the exit code.</summary>
     /// <param name="arguments">The client's switches, without misuse, with <see cref="ClientArguments.IsPrompt"/>.</param>
     /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>) the instance is found by.</param>
+    /// <param name="appAccount">The app account trusted besides the user (R11); none when null.</param>
     /// <param name="input">Where the lines are read from (stdin, or the parent console's input).</param>
     /// <param name="output">Where the prompt and each reply go (stdout).</param>
     /// <param name="error">Where the client's own messages go (stderr).</param>
@@ -35,14 +43,15 @@ internal static class AttachPrompt
     /// instance, busy and several come before any prompt.
     /// </returns>
     public static async Task<int> RunAsync(
-        ClientArguments arguments, string appName, TextReader input, TextWriter output, TextWriter error,
-        CancellationToken cancellationToken = default)
+        ClientArguments arguments, string appName, AttachAccount? appAccount, TextReader input, TextWriter output,
+        TextWriter error, CancellationToken cancellationToken = default)
     {
-        var (connection, processId, code) = await AttachClient.OpenAsync(arguments, appName, error, cancellationToken);
+        var (connection, instance, code) =
+            await AttachClient.OpenAsync(arguments, appName, appAccount, error, cancellationToken);
         if (connection is null)
             return code;
 
-        var prompt = $"{appName}[{processId}]> ";
+        var prompt = $"{appName}[{instance!.ProcessId}]> ";
         var link = new Link(connection, cancellationToken);
 
         try
@@ -72,7 +81,7 @@ internal static class AttachPrompt
                     if (exit)
                         return ExitCodes.Success;
 
-                    var reopened = await ReconnectAsync(link, appName, processId, cancellationToken);
+                    var reopened = await ReconnectAsync(link, instance, appAccount, cancellationToken);
                     if (reopened is null || !await reopened.Connection.WriteAsync(line, cancellationToken))
                     {
                         if (reopened is not null)
@@ -117,23 +126,24 @@ internal static class AttachPrompt
     }
 
     /// <summary>
-    /// Replaces a link the app closed: disposes <paramref name="old"/> and connects to the same pid again. Writes no
-    /// message; the caller writes <see cref="AttachClient.ClosedMessage"/> when this gives null.
+    /// Replaces a link the app closed: disposes <paramref name="old"/> and connects to the same instance again, at the
+    /// endpoint it was found at. Writes no message; the caller writes <see cref="AttachClient.ClosedMessage"/> when this
+    /// gives null.
     /// </summary>
     /// <param name="old">The closed link.</param>
-    /// <param name="appName">The app's name.</param>
-    /// <param name="processId">The instance's process id.</param>
+    /// <param name="instance">The instance and its endpoint.</param>
+    /// <param name="appAccount">The app account trusted besides the user; none when null.</param>
     /// <param name="cancellationToken">Cancels the connection.</param>
     /// <returns>The new link; null when the app is gone or does not accept the connection.</returns>
     private static async Task<Link?> ReconnectAsync(
-        Link old, string appName, int processId, CancellationToken cancellationToken)
+        Link old, AttachInstance instance, AttachAccount? appAccount, CancellationToken cancellationToken)
     {
         await old.DisposeAsync();
 
-        if (!AttachEndpoint.Exists(appName, processId))
+        if (!AttachEndpoint.Exists(instance))
             return null;
 
-        var connection = await AttachClient.TryConnectAsync(appName, processId, cancellationToken);
+        var connection = await AttachClient.TryConnectAsync(instance, appAccount, cancellationToken);
         return connection is null ? null : new Link(connection, cancellationToken);
     }
 
@@ -159,7 +169,7 @@ internal static class AttachPrompt
         {
             Connection = connection;
             _stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            _pending = connection.ReadReplyAsync(_stop.Token);
+            _pending = Started(connection.ReadReplyAsync(_stop.Token));
         }
 
         /// <summary>The connection lines are written to.</summary>
@@ -180,8 +190,17 @@ internal static class AttachPrompt
         {
             var reply = await _pending.WaitAsync(timeout, _stop.Token);
             if (reply is not null)
-                _pending = Connection.ReadReplyAsync(_stop.Token);
+                _pending = Started(Connection.ReadReplyAsync(_stop.Token));
             return reply;
+        }
+
+        /// <summary>Hands a read that just started to <see cref="ReadStarted"/>, if a test set it.</summary>
+        /// <param name="read">The read of the next reply.</param>
+        /// <returns><paramref name="read"/>.</returns>
+        private static Task<string?> Started(Task<string?> read)
+        {
+            ReadStarted.Value?.Invoke(read);
+            return read;
         }
 
         /// <summary>Stops the pending read and closes the connection; a second call does nothing.</summary>

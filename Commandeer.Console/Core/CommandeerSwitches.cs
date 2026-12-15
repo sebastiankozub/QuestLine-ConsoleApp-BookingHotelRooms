@@ -29,10 +29,17 @@ internal static class CommandeerSwitches
     public const string Timeout = "--timeout";
 
     /// <summary>
-    /// The switches that take their value in the next argument: <c>-p</c> and <c>-r</c> (a line), <c>--script</c>,
-    /// <c>--output</c>, <c>--pid</c> and <c>--timeout</c>, each spelling. <see cref="Continue"/> takes none.
+    /// The account of the app that the <c>-r</c> client also trusts besides its own, such as <c>IIS AppPool\orders</c> on
+    /// Windows or <c>orders</c> on Linux (R11, design D35).
     /// </summary>
-    private static readonly string[] WithValue = [.. Process, .. Running, Script, Output, Pid, Timeout];
+    public const string AppAccount = "--app-account";
+
+    /// <summary>
+    /// The switches that take their value in the next argument: <c>-p</c> and <c>-r</c> (a line), <c>--script</c>,
+    /// <c>--output</c>, <c>--pid</c>, <c>--timeout</c> and <c>--app-account</c>, each spelling. <see cref="Continue"/>
+    /// takes none.
+    /// </summary>
+    private static readonly string[] WithValue = [.. Process, .. Running, Script, Output, Pid, Timeout, AppAccount];
 
     /// <summary>True for <c>-p</c> and <c>--process</c>.</summary>
     /// <param name="argument">One command-line argument.</param>
@@ -76,10 +83,11 @@ internal static class CommandeerSwitches
 
     /// <summary>
     /// The arguments without Commandeer's switches and their values, so the app's <c>--name value</c> pairs read as if
-    /// the switches were not there. <c>--script</c>, <c>--output</c>, <c>--pid</c> and <c>--timeout</c> always take the next
-    /// argument; <c>-p</c> and <c>-r</c> take it when it is a line (does not start with <c>-</c>); <c>--continue</c> takes
-    /// none. A switch written with <c>=</c> (<see cref="EqualsMisuse"/>) is left out too, so it never reaches the app's
-    /// configuration (and <c>-p=A()</c> does not make the configuration throw); the run reports it as misuse.
+    /// the switches were not there. <c>--script</c>, <c>--output</c>, <c>--pid</c>, <c>--timeout</c> and
+    /// <c>--app-account</c> always take the next argument; <c>-p</c> and <c>-r</c> take it when it is a line (does not
+    /// start with <c>-</c>); <c>--continue</c> takes none. A switch written with <c>=</c> (<see cref="EqualsMisuse"/>)
+    /// is left out too, so it never reaches the app's configuration (and <c>-p=A()</c> does not make the configuration
+    /// throw); the run reports it as misuse.
     /// </summary>
     /// <param name="args">The process's command-line arguments.</param>
     /// <returns>The app's own arguments, in order.</returns>
@@ -91,7 +99,7 @@ internal static class CommandeerSwitches
         {
             var argument = args[i];
 
-            if (argument is Script or Output or Pid or Timeout)
+            if (argument is Script or Output or Pid or Timeout or AppAccount)
                 i++;
             else if (IsProcess(argument) || IsRunning(argument))
             {

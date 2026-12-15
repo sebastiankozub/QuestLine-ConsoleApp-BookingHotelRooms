@@ -41,6 +41,19 @@ public class GeneratedWeatherStoreTests
         }
     }
 
+    /// <summary>
+    /// Guards the reading the web tests add (-4 °C, 5 mm, 100 %): no generated hour has more than 2.6 mm of rain, so
+    /// that reading can never be one the generator made (slice F24, row 1).
+    /// </summary>
+    [Test]
+    public void GeneratedRain_IsAtMost_2_6_mm()
+    {
+        var store = new GeneratedWeatherStore(Clock.At());
+
+        foreach (var city in store.Cities)
+            Assert.That(store.Forecast(city, 14).Hours, Has.All.Matches<HourlyWeather>(h => h.RainMm <= 2.6), city);
+    }
+
     [TestCase(0)]
     [TestCase(-1)]
     public void Forecast_LessThanOneDay_Throws(int days) =>

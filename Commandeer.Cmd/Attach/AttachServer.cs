@@ -14,7 +14,7 @@ namespace Commandeer.Cmd.Attach;
 /// caller is read from the pipe once and released when it ends; each request on it is one JSON line
 /// <c>{"line":"..."}</c> within the limits of <see cref="AttachOptions"/> and gets one line of the JSON standard
 /// (<see cref="JsonFormatter"/>) back. A line whose type's checks the caller passes when it arrives
-/// (<see cref="AttachMap.Admits"/>) runs through the host's own session, as that caller
+/// (<see cref="AttachMap.AdmitsAsync"/>) runs through the host's own session, as that caller
 /// (<see cref="ICaller"/>), on the <see cref="SynchronizationContext"/> captured when it was built, so the app's
 /// outputs see it and lines run one at a time; an anonymous caller and a caller failing a check get <c>Forbidden</c>,
 /// anything not mapped is refused like an unknown command, all without reaching the session. <c>Exit()</c> ends that
@@ -314,14 +314,22 @@ internal sealed class AttachServer : IAsyncDisposable
         if (parsed.IsFailure && parsed.Error.Code == ConsoleCommands.UnknownCommandCode)
         {
             // unknown, with "did you mean" only among what this caller passes now
-            var own = _map.For(client.Caller).Commands.Parse(line);
+            var listing = await ListAsync(client.Caller, stopping);
+            if (listing is null)
+            {
+                // the server stopped while the listing waited: no reply, and the line never ran (F18)
+                _audit.Write(client.Name, line, null, AttachOutcome.Refused, Stopwatch.GetElapsedTime(started));
+                return false;
+            }
+
+            var own = listing.Value.Commands.Parse(line);
             return await RefuseAsync(client, line, started, writer, OutcomeKind.ParseError, own.IsFailure ? own.Error : parsed.Error,
                 AttachOutcome.Unmapped, keepOpen: true);
         }
 
         // the checks of this line's type only, run for each line (D34): mapped, but not for this caller, is refused by name
         var type = parsed.IsSuccess ? parsed.Value.GetType() : _map.TypeOf(line);
-        if (type is not null && !_map.Admits(type, client.Caller))
+        if (type is not null && !await _map.AdmitsAsync(type, client.Caller))
             return await RefuseAsync(client, line, started, writer, OutcomeKind.Result,
                 Error.Forbidden($"{_map.NameOf(type)} is not allowed for {client.Name}."), AttachOutcome.Refused, keepOpen: true, type);
 
@@ -406,15 +414,47 @@ internal sealed class AttachServer : IAsyncDisposable
         }
 
         // the app's outputs saw the whole list; the client sees only what it can reach (D31)
-        var reply = outcome.Kind == OutcomeKind.Help
-            ? outcome with { Result = Result.Success<object>(_map.For(client.Caller!).Help) }
-            : outcome;
+        var reply = outcome;
+        if (outcome.Kind == OutcomeKind.Help)
+        {
+            var listing = await ListAsync(client.Caller!, stopping);
+            if (listing is null)
+            {
+                // the server stopped while the listing waited: as for a line the stop ended, no reply (F18)
+                _audit.Write(client.Name, line, outcome.Request?.GetType() ?? type, AttachOutcome.Failed,
+                    Stopwatch.GetElapsedTime(started));
+                return false;
+            }
+
+            reply = outcome with { Result = Result.Success<object>(listing.Value.Help) };
+        }
 
         // audited before the reply, so a client that has its reply finds the event written
         _audit.Write(client.Name, line, outcome.Request?.GetType(),
             outcome.Result.IsSuccess ? AttachOutcome.Succeeded : AttachOutcome.Failed, Stopwatch.GetElapsedTime(started));
         await writer.WriteLineAsync(Format(reply));
         return true;
+    }
+
+    /// <summary>
+    /// What <paramref name="caller"/> may run now, for a remote <c>Help()</c> and an unknown line's "did you mean"
+    /// (<see cref="AttachMap.ForAsync"/>): the checks are waited for at most <see cref="AttachOptions.LineTimeout"/>,
+    /// counted from now, and a check still running then leaves its request out (F23).
+    /// </summary>
+    /// <param name="caller">The connection's caller.</param>
+    /// <param name="stopping">The server's stop.</param>
+    /// <returns>A task that completes with the listing, or null when the server stopped while it waited.</returns>
+    private async Task<(ConsoleCommands Commands, IReadOnlyList<CommandInfo> Help)?> ListAsync(
+        ClaimsPrincipal caller, CancellationToken stopping)
+    {
+        try
+        {
+            return await _map.ForAsync(caller, _options.LineTimeout, stopping);
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     // a refusal: audited first, then answered; false when the connection ends with it
@@ -491,7 +531,7 @@ internal sealed class AttachServer : IAsyncDisposable
 
     /// <summary>
     /// One connection's caller, read once from the pipe with its first request. What it may run is not kept: the checks
-    /// run for each line (<see cref="AttachMap.Admits"/>, design D34).
+    /// run for each line (<see cref="AttachMap.AdmitsAsync"/>, design D34).
     /// </summary>
     private sealed class Client
     {
