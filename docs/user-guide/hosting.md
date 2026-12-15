@@ -3,7 +3,8 @@
 A worker service or an ASP.NET app keeps its own container, configuration, hosted services and endpoints. It adds
 Commandeer to that container, and then `-p` runs lines with the app's services without starting the app, and `-r`
 reaches the running app over its attach pipe. All of this is in the `Commandeer.Asp` package. It adds only
-`Microsoft.Extensions.Hosting`, so a worker can use it without ASP.NET Core.
+`Microsoft.Extensions.Hosting` and `Microsoft.AspNetCore.Authorization` (a plain package, not the ASP.NET Core
+framework), so a worker can use it without ASP.NET Core.
 
 ## Turn it on
 
@@ -39,8 +40,8 @@ await host.RunOrProcessAsync(args);                                      // -p: 
   `AddAttach()` has no `ICaller`, for `-p` too: a handler that takes one cannot be created and its line gives 70. An
   app that wants `ICaller` but no pipe calls `AddAttach()` and sets `Commandeer:Attach:Enabled = false`.
 * **`host.MapAttach<T>()`**, `host.MapAttachQueries()` and `host.MapAttachAll()` choose what the pipe may reach,
-  with `.Require(...)` checks, as in [Attaching from another window](attach.md). Calling them on a host without
-  `AddAttach()` throws.
+  with `.Require(...)` checks, as in [Attaching from another window](attach.md), and the app's authorization
+  policies (`.RequireAuthorization("Ops")`, below). Calling them on a host without `AddAttach()` throws.
 
 ## `RunOrProcessAsync(args)`
 
@@ -59,9 +60,9 @@ What a `-p` run does not start: no hosted service (the attach pipe included), no
 `ApplicationStarted`. Code you put before `RunOrProcessAsync` runs for `-p` too, such as a cache warm-up you
 await there. The host is yours: `RunOrProcessAsync` does not dispose it after a `-p` run.
 
-Bad declarations stop the app at once: a mapped type that is not one of the app's commands throws
-`InvalidOperationException` in `RunOrProcessAsync` before either branch, so `-p` fails as fast as the host would,
-and in the pipe's hosted service when the host starts.
+Bad declarations stop the app at once: a mapped type that is not one of the app's commands, or a policy name no
+policy is registered under, throws `InvalidOperationException` in `RunOrProcessAsync` before either branch, so `-p`
+fails as fast as the host would, and in the pipe's hosted service when the host starts.
 
 ## Outputs come from the container
 
@@ -101,6 +102,38 @@ builder.Services.AddSingleton<IOutputSink>(new TextSink(Console.Out, new MyForma
 * **There is no `HttpContext`** in a handler a line reaches: a line from `-r` or `-p` is not an HTTP request. A
   handler that needs the caller takes `ICaller`, which `AddAttach()` registers.
 
+## Authorization policies
+
+The pipe can be guarded by the same named policies the app's endpoints use. Register them as usual, then name them on
+a mapping:
+
+```csharp
+// a worker without ASP.NET Core calls AddAuthorizationCore(...) instead
+builder.Services.AddAuthorization(o => o.AddPolicy("Ops", p => p.RequireRole("ops")));
+builder.Services.AddCommandeer(typeof(ForecastQuery).Assembly).AddAttach();
+
+var app = builder.Build();
+app.MapAttach<ForecastQuery>();                                  // open to every identified caller
+app.MapAttach<AddReadingCommand>().RequireAuthorization("Ops");  // only callers who pass Ops
+await app.RunOrProcessAsync(args);
+```
+
+* **The policies are the app's own.** They run through the container's `IAuthorizationService` with the caller's
+  `ClaimsPrincipal` (the one `ICaller.Principal` gives a handler). `AddAttach()` calls `AddAuthorizationCore()`, which
+  keeps the policies the app registers before or after it.
+* **Every policy must pass.** `RequireAuthorization("Ops", "Audit")` needs both, and it combines with `.Require(...)`
+  checks on the same mapping and with every other mapping that covers the request. With no name,
+  `RequireAuthorization()` runs the default policy: an authenticated caller passes, as in ASP.NET.
+* **A caller who fails is refused**, before the request reaches a handler: the reply is `Forbidden` ("Count is not
+  allowed for alice."), `-r` exits 1, and the attempt is audited `Refused` with its request type. A policy that throws
+  refuses too. A remote `Help()` lists only what the caller passes.
+* **An unknown policy name stops the app at startup**: `RunOrProcessAsync` (both branches) and the host's start throw
+  `InvalidOperationException` "No authorization policy named 'Nope' is registered
+  (MapAttach<CountQuery>().RequireAuthorization)." before any line runs or the pipe listens.
+* **Only a host's mapping takes it.** A console app's `app.MapAttach<T>()` has no container to hold policies, so
+  `RequireAuthorization` throws there; such an app uses `.Require(...)`.
+* **`-p` is not checked.** Lines run with `-p` are the app's own run, like a console app's; policies guard the pipe.
+
 ## Logging in a `-p` run
 
 The generic host's default console logger writes to stdout. A handler that logs during a `-p` run puts its log lines
@@ -108,8 +141,7 @@ between the JSON lines. If a script parses stdout, send logging elsewhere in you
 
 ## Not yet
 
-* ASP.NET authorization policies on a mapping (`RequireAuthorization("Ops")`) and signed-in callers come later.
-  Until then a mapping takes `.Require(...)` checks.
+* Signed-in callers with tokens come later; a caller is the operating-system user of the pipe.
 * `RunMode` is not registered in a host's container.
 
 Next: [Using the CQRS core without a console](dispatcher-only.md).

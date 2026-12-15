@@ -27,6 +27,20 @@ public sealed class AttachRequestBuilder
     internal IReadOnlyList<Func<ClaimsPrincipal, bool>> Checks => _checks;
 
     /// <summary>
+    /// The root services of the generic host whose <c>MapAttach</c> call made this mapping, set by
+    /// <c>Commandeer.Asp</c>; null for a console app's mapping (<see cref="AttachExtensions"/>). <c>Commandeer.Asp</c>'s
+    /// <c>RequireAuthorization</c> reads the app's authorization policies from them.
+    /// </summary>
+    internal IServiceProvider? Services { get; init; }
+
+    /// <summary>
+    /// The call that made this mapping as the app wrote it, such as <c>MapAttach&lt;CountQuery&gt;()</c>,
+    /// <c>MapAttachQueries()</c> or <c>MapAttachAll()</c>, for the messages of a bad declaration; set with
+    /// <see cref="Services"/> by <c>Commandeer.Asp</c>, null for a console app's mapping.
+    /// </summary>
+    internal string? Declaration { get; init; }
+
+    /// <summary>
     /// Adds a check the caller (<see cref="ICaller.Principal"/>) must pass before each remote line of this mapping runs:
     /// it runs when that line arrives, for that line's request type only, never once per connection; a caller that fails
     /// it gets <c>Forbidden</c> and the attempt is audited as refused. Several calls add several checks, all of which must

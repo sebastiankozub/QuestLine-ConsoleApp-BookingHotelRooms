@@ -35,8 +35,9 @@ public static class CommandeerHostExtensions
     /// <exception cref="InvalidOperationException">The host's services have no <c>AddAttach()</c>.</exception>
     public static AttachRequestBuilder MapAttach<T>(this IHost host)
     {
-        var builder = new AttachRequestBuilder();
-        SetupOf(host).Mapped.Add((typeof(T), builder));
+        var setup = SetupOf(host);
+        var builder = new AttachRequestBuilder { Services = host.Services, Declaration = $"MapAttach<{CSharpName(typeof(T))}>()" };
+        setup.Mapped.Add((typeof(T), builder));
         return builder;
     }
 
@@ -49,8 +50,9 @@ public static class CommandeerHostExtensions
     /// <exception cref="InvalidOperationException">The host's services have no <c>AddAttach()</c>.</exception>
     public static AttachRequestBuilder MapAttachQueries(this IHost host)
     {
-        var builder = new AttachRequestBuilder();
-        SetupOf(host).Queries.Add(builder);
+        var setup = SetupOf(host);
+        var builder = new AttachRequestBuilder { Services = host.Services, Declaration = "MapAttachQueries()" };
+        setup.Queries.Add(builder);
         return builder;
     }
 
@@ -64,8 +66,9 @@ public static class CommandeerHostExtensions
     /// <exception cref="InvalidOperationException">The host's services have no <c>AddAttach()</c>.</exception>
     public static AttachRequestBuilder MapAttachAll(this IHost host)
     {
-        var builder = new AttachRequestBuilder();
-        SetupOf(host).All.Add(builder);
+        var setup = SetupOf(host);
+        var builder = new AttachRequestBuilder { Services = host.Services, Declaration = "MapAttachAll()" };
+        setup.All.Add(builder);
         return builder;
     }
 
@@ -91,8 +94,9 @@ public static class CommandeerHostExtensions
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="host"/> or <paramref name="args"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The host's services have no <c>AddCommandeer</c>, or a mapped type is not one of the app's commands (before any
-    /// line runs or the host starts).
+    /// The host's services have no <c>AddCommandeer</c>, a mapped type is not one of the app's commands, or a mapping
+    /// requires an authorization policy the app did not register
+    /// (<see cref="AttachAuthorizationExtensions.RequireAuthorization"/>), before any line runs or the host starts.
     /// </exception>
     /// <exception cref="IOException">
     /// Without <c>-p</c>: the attach pipe could not listen once the host had started (it exists already, or on Linux its
@@ -138,6 +142,8 @@ public static class CommandeerHostExtensions
 
         // bad declarations stop the app before either branch, so -p fails as fast as the hosted pipe would
         services.GetService<AttachSetup>()?.Check(commands);
+        if (services.GetService<AttachPolicies>() is { } policies)
+            await policies.CheckAsync(services);
 
         if (!arguments.IsProcess)
         {
@@ -159,6 +165,21 @@ public static class CommandeerHostExtensions
         var code = await ProcessRunner.RunAsync(session, lines, arguments.ContinueOnFailure);
         Environment.ExitCode = code;
         return code;
+    }
+
+    /// <summary>
+    /// The C# name of <paramref name="type"/> without its namespace, as the app writes it in <c>MapAttach&lt;T&gt;()</c>:
+    /// <c>CountQuery</c>, or <c>Page&lt;Order&gt;</c> for a generic type.
+    /// </summary>
+    /// <param name="type">A mapped request type.</param>
+    /// <returns>The name.</returns>
+    private static string CSharpName(Type type)
+    {
+        if (!type.IsGenericType)
+            return type.Name;
+
+        var name = type.Name[..type.Name.IndexOf('`')];
+        return $"{name}<{string.Join(", ", type.GetGenericArguments().Select(CSharpName))}>";
     }
 
     /// <summary>The attach setup <c>AddAttach()</c> registered in the host's container.</summary>

@@ -23,12 +23,14 @@ namespace Commandeer.Asp;
 /// <param name="sessions">Creates the pipe's session over the host's container.</param>
 /// <param name="services">The host's root services: the outputs, and the logger factory of its logs.</param>
 /// <param name="lifetime">The host's lifetime, whose <c>ApplicationStarted</c> starts the pipe.</param>
+/// <param name="policies">The policies the mappings require, checked before the pipe listens.</param>
 internal sealed class AttachHostedService(
     AttachSetup setup,
     ConsoleCommands commands,
     CommandSessionFactory sessions,
     IServiceProvider services,
-    IHostApplicationLifetime lifetime) : IHostedService
+    IHostApplicationLifetime lifetime,
+    AttachPolicies policies) : IHostedService
 {
     private readonly object _lock = new();
     private readonly ILogger _logger =
@@ -47,22 +49,23 @@ internal sealed class AttachHostedService(
     public ExceptionDispatchInfo? ListenFailure { get; private set; }
 
     /// <summary>
-    /// Checks the mapping against the app's commands and the options, then registers the start of the pipe on
+    /// Checks the mapping against the app's commands and the options, and that every policy a mapping requires is
+    /// registered (<see cref="AttachPolicies"/>), then registers the start of the pipe on
     /// <see cref="IHostApplicationLifetime.ApplicationStarted"/>.
     /// </summary>
     /// <param name="cancellationToken">Not used: nothing waits here.</param>
-    /// <returns>A completed task.</returns>
+    /// <returns>A task that completes once the checks passed.</returns>
     /// <exception cref="InvalidOperationException">
-    /// A mapped type is not one of the app's commands, or an option is bad.
+    /// A mapped type is not one of the app's commands, an option is bad, or a required policy is not registered.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="Commandeer.Cmd.AttachOptions.MaxLineLength"/> is out of range.
     /// </exception>
-    public Task StartAsync(CancellationToken cancellationToken)
+    public async Task StartAsync(CancellationToken cancellationToken)
     {
         setup.Check(commands);
+        await policies.CheckAsync(services);
         _started = lifetime.ApplicationStarted.Register(Listen);
-        return Task.CompletedTask;
     }
 
     /// <summary>

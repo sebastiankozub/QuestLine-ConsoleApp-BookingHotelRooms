@@ -56,7 +56,7 @@ would expose in a REST API, and validate as you would there.
 |---|---|
 | Attach | off; only code turns it on (`EnableAttach`), configuration can only switch it off |
 | Reachable requests | none until mapped (`MapAttach<T>()`, `MapAttachQueries()`, `MapAttachAll()`); `Help()` and `Exit()` always |
-| Checks | none beyond "an identified caller who could open the pipe": add `Require(...)` |
+| Checks | none beyond "an identified caller who could open the pipe": add `Require(...)`, or in a generic host `RequireAuthorization("Policy")` |
 | Who can open the pipe | the app's own account only; NETWORK denied |
 | Operators group | none |
 | Anonymous callers | refused (`Forbidden`) |
@@ -66,7 +66,8 @@ would expose in a REST API, and validate as you would there.
 
 ## Guarantees and their tests
 
-Each guarantee is a test in `Commandeer.Cmd.Tests` (Windows and Linux tests run in CI on both systems).
+Each guarantee is a test in `Commandeer.Cmd.Tests`, the policy rows in `Commandeer.Asp.Tests` (Windows and Linux
+tests run in CI on both systems).
 
 | Guarantee | Test |
 |---|---|
@@ -75,6 +76,8 @@ Each guarantee is a test in `Commandeer.Cmd.Tests` (Windows and Linux tests run 
 | Nothing is reachable until it is mapped; an unmapped request is refused like an unknown command | `AttachTests.Unmapped_request_is_refused` |
 | Every caller is identified; an anonymous caller is refused | `AttachSecurityTests.Anonymous_caller_is_refused` |
 | A caller failing a mapping's check is refused; every check that applies must pass; checks run for each line, for that line's request only | `AttachSecurityTests.Caller_failing_the_check_is_refused`, `Every_check_that_applies_must_pass`, `Check_runs_for_each_line`, `MapAttachAll_check_runs_only_for_the_lines_type` |
+| A generic host's mapping with `RequireAuthorization(...)` refuses a caller who fails one of the app's named policies, or whose policy throws, with `Forbidden`, audited `Refused`; every policy and `Require(...)` check must pass; the same policy gives the same verdict to the app's own code; `Help()` lists only what the caller passes | `HostAuthorizationTests.Policy_that_passes_lets_the_line_run`, `Policy_that_fails_refuses_with_forbidden`, `Policy_that_throws_refuses`, `Every_policy_and_check_must_pass`, `Same_policy_guards_app_code_and_attach`, `Help_lists_only_what_the_caller_passes` |
+| A policy name nobody registered stops the app before any line runs or the pipe listens | `HostAuthorizationTests.Unknown_policy_fails_p_run_and_start`, `Unknown_policy_names_its_mapping` |
 | `AttachChecks.SameUser` admits only the app's account | `AttachSecurityTests.SameUser_admits_only_the_apps_account` |
 | Handlers see the caller | `AttachSecurityTests.Handler_sees_the_caller`, `Windows_caller_has_its_groups_as_roles`, `Linux_caller_has_its_groups_as_roles` |
 | Every attempt is audited, refused ones included, with caller, line, request type, outcome and duration | `AttachSecurityTests.Refused_attempt_is_audited`, `AttachTests.Every_remote_line_is_audited`, `AttachSecurityTests.Line_ended_by_closing_session_is_audited` |

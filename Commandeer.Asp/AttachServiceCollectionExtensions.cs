@@ -25,8 +25,10 @@ public static class AttachServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the attach pipe as a hosted service, its settings and <see cref="ICaller"/> (the remote caller of the
-    /// line a handler runs, else the process's own user). The pipe, named after <see cref="AttachOptions.AppName"/> and
-    /// the process id as for a console app, starts listening once the host has started, never for a <c>-p</c> run
+    /// line a handler runs, else the process's own user), and authorization (<c>AddAuthorizationCore()</c>, keeping the
+    /// app's own policies) for <see cref="AttachAuthorizationExtensions.RequireAuthorization"/>. The pipe, named after
+    /// <see cref="AttachOptions.AppName"/> and the process id as for a console app, starts listening once the host has
+    /// started, never for a <c>-p</c> run
     /// (<see cref="CommandeerHostExtensions.RunOrProcessAsync(IHost, string[])"/>), and stops with the host: a line
     /// already running keeps its caller until it ends (F18). Its lines run in a session of their own with the
     /// <see cref="Commandeer.Console.IOutputSink"/> services of the container as outputs.
@@ -57,6 +59,9 @@ public static class AttachServiceCollectionExtensions
             return setup;
         });
         Caller.Register(services);
+        // the policies RequireAuthorization names, run by the app's own IAuthorizationService (D35)
+        services.AddAuthorizationCore();
+        services.AddSingleton<AttachPolicies>();
         // one instance, as hosted service and by its type, so RunOrProcessAsync can read its listen failure
         services.AddSingleton<AttachHostedService>();
         services.AddHostedService(provider => provider.GetRequiredService<AttachHostedService>());

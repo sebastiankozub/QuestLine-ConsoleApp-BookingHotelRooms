@@ -359,8 +359,8 @@ not start with `-`, so a line such as `-5` stays in the app's arguments.
 
 * Cancelling the handler: when `-r` gives up (`--timeout`, Ctrl+C), the line still runs to its end in the running
   app.
-* ASP.NET authorization policies (`RequireAuthorization("Ops")`), signed-in callers with tokens and `--watch` come
-  later. Generic-host and ASP.NET apps (`AddCommandeer(...).AddAttach()`) are in
-  [Generic-host and ASP.NET apps](hosting.md).
+* Signed-in callers with tokens and `--watch` come later. Generic-host and ASP.NET apps
+  (`AddCommandeer(...).AddAttach()`), and the app's authorization policies on their mappings
+  (`RequireAuthorization("Ops")`), are in [Generic-host and ASP.NET apps](hosting.md#authorization-policies).
 
 Next: [Hosting the session in your own app](embedding.md).
