@@ -89,7 +89,8 @@ internal static class AttachClient
         AttachInstance instance;
         if (arguments.ProcessId is { } given)
         {
-            if (instances.FirstOrDefault(found => found.ProcessId == given) is not { } chosenInstance)
+            // looked up by name when the listing missed it (F22)
+            if (AttachEndpoint.Chosen(instances, appName, given) is not { } chosenInstance)
                 return (null, null, await FailAsync(error, notListening, ExitCodes.Unexpected));
             instance = chosenInstance;
         }

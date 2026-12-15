@@ -233,6 +233,61 @@ public class AttachEndpointTests
         });
     }
 
+    // F22: the listing of \\.\pipe\ can skip a pipe while other pipes come and go, so --pid never depends on it
+    [Test]
+    [Platform("Win")]
+    [SupportedOSPlatform("windows")]
+    public async Task Pid_is_found_by_name_when_the_listing_missed_it()
+    {
+        var pid = Environment.ProcessId;
+        AttachInstance? before;
+        AttachInstance? open;
+        await using (AttachEndpoint.Listen(_appName, pid))
+        {
+            // an empty listing stands for one that skipped the pipe
+            before = AttachEndpoint.Chosen([], _appName + "-none", pid);
+            open = AttachEndpoint.Chosen([], _appName, pid);
+        }
+
+        var closed = AttachEndpoint.Chosen([], _appName, pid);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(open, Is.EqualTo(new AttachInstance(_appName, pid, AttachEndpoint.PipeName(_appName, pid))));
+            Assert.That(before, Is.Null, "no pipe by that name");
+            Assert.That(closed, Is.Null, "the pipe is gone");
+        });
+    }
+
+    // F22: looked up by name, a pipe whose only instance is taken still exists, and the lookup takes no instance
+    [Test]
+    [Platform("Win")]
+    [SupportedOSPlatform("windows")]
+    public async Task Pipe_exists_while_its_only_instance_is_busy()
+    {
+        var patience = TimeSpan.FromSeconds(10);
+        var name = AttachEndpoint.PipeName(_appName, Environment.ProcessId);
+        await using var server = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous);
+
+        var free = AttachEndpoint.PipeExists(name);
+
+        // the lookup took no instance: a client still connects to the only one
+        await using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        var connecting = client.ConnectAsync(5000);
+        await server.WaitForConnectionAsync().WaitAsync(patience);
+        await connecting.WaitAsync(patience);
+
+        var busy = AttachEndpoint.PipeExists(name);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(free, Is.True, "its instance waits");
+            Assert.That(busy, Is.True, "its only instance is connected");
+            Assert.That(AttachEndpoint.PipeExists(name + "0"), Is.False, "no pipe by that name");
+        });
+    }
+
     [Test]
     public void Too_long_socket_path_names_the_path()
     {

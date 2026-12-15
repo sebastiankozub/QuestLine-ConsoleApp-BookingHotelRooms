@@ -26,6 +26,15 @@ internal static class AttachEndpoint
 
     private const string PipeFolder = @"\\.\pipe\";
 
+    /// <summary>The error <c>WaitNamedPipe</c> gives when the pipe exists but no instance came free in time.</summary>
+    private const int ErrorSemaphoreTimeout = 121;
+
+    /// <summary>
+    /// Lists <c>\\.\pipe\</c> in as few pieces as a buffer of 1 MiB allows, so other pipes have less time to come and
+    /// go during a listing (F22). It skips no attributes, as the listing before F22 did.
+    /// </summary>
+    private static readonly EnumerationOptions PipeListing = new() { BufferSize = 1 << 20, AttributesToSkip = 0 };
+
     /// <summary>The Windows pipe name of an app's instance.</summary>
     /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>).</param>
     /// <param name="processId">The process id of the running app.</param>
@@ -86,7 +95,7 @@ internal static class AttachEndpoint
     /// <param name="appName">The app's name.</param>
     /// <param name="processId">The process id of the running app.</param>
     /// <returns>
-    /// True when the pipe is listed in <c>\\.\pipe\</c>, or the socket file exists in the user's own folder.
+    /// True when the pipe exists (<see cref="PipeExists"/>), or the socket file exists in the user's own folder.
     /// </returns>
     public static bool Exists(string appName, int processId) => Exists(AttachInstance.Of(appName, processId));
 
@@ -95,16 +104,57 @@ internal static class AttachEndpoint
     /// found at: on Linux that may be the app account's folder (R11, F21).
     /// </summary>
     /// <param name="instance">The instance.</param>
-    /// <returns>True when the pipe is listed in <c>\\.\pipe\</c>, or the socket file exists.</returns>
-    internal static bool Exists(AttachInstance instance)
-    {
-        if (!OperatingSystem.IsWindows())
-            return File.Exists(instance.Endpoint);
+    /// <returns>True when the pipe exists (<see cref="PipeExists"/>), or the socket file exists.</returns>
+    internal static bool Exists(AttachInstance instance) =>
+        OperatingSystem.IsWindows() ? PipeExists(instance.Endpoint) : File.Exists(instance.Endpoint);
 
-        // listing the pipes does not take an instance, as opening one would
-        return Directory.EnumerateFiles(PipeFolder)
-            .Any(path => string.Equals(Path.GetFileName(path), instance.Endpoint, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(path, PipeFolder + instance.Endpoint, StringComparison.OrdinalIgnoreCase));
+    /// <summary>
+    /// Whether a Windows pipe exists now, looked up by its name (<c>WaitNamedPipe</c> with a wait of 1 ms), not found in
+    /// the listing of <c>\\.\pipe\</c>: that listing comes in pieces and can skip a pipe while other pipes on the
+    /// machine come and go (F22). The lookup takes no instance, as opening the pipe would; a pipe whose instances are all
+    /// busy exists.
+    /// </summary>
+    /// <param name="pipeName">The pipe's name (<see cref="PipeName"/>).</param>
+    /// <returns>True when the pipe has an instance, free or busy; false when no pipe has that name.</returns>
+    [SupportedOSPlatform("windows")]
+    internal static bool PipeExists(string pipeName)
+    {
+        if (WaitNamedPipe(PipeFolder + pipeName, 1))
+            return true;
+
+        return Marshal.GetLastPInvokeError() == ErrorSemaphoreTimeout;
+    }
+
+    /// <summary>Waits until an instance of a pipe is free; fails at once when no pipe has that name.</summary>
+    /// <param name="name">The pipe's full name, <c>\\.\pipe\&lt;name&gt;</c>.</param>
+    /// <param name="timeout">How long to wait, in milliseconds; 0 means the pipe's default wait.</param>
+    /// <returns>True when an instance is free.</returns>
+    [DllImport("kernel32.dll", EntryPoint = "WaitNamedPipeW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WaitNamedPipe(string name, uint timeout);
+
+    /// <summary>
+    /// The instance of process <paramref name="processId"/> among those <see cref="Find"/> listed; on Windows a pipe the
+    /// listing missed is looked up by its name (<see cref="PipeExists"/>), so <c>--pid</c> never depends on the listing
+    /// of <c>\\.\pipe\</c>, which can skip a pipe while others come and go (F22).
+    /// </summary>
+    /// <param name="listed">The instances <see cref="Find"/> gave.</param>
+    /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>).</param>
+    /// <param name="processId">The pid the client chose.</param>
+    /// <returns>
+    /// The instance; null when that process has no pipe (on Linux: none was listed for it). A pipe found by name has
+    /// not passed <see cref="Find"/>'s check of who may connect: the connect admits or refuses the caller.
+    /// </returns>
+    internal static AttachInstance? Chosen(IReadOnlyList<AttachInstance> listed, string appName, int processId)
+    {
+        if (listed.FirstOrDefault(found => found.ProcessId == processId) is { } instance)
+            return instance;
+
+        if (!OperatingSystem.IsWindows())
+            return null;
+
+        var named = new AttachInstance(appName, processId, PipeName(appName, processId));
+        return PipeExists(named.Endpoint) ? named : null;
     }
 
     /// <summary>
@@ -143,7 +193,9 @@ internal static class AttachEndpoint
 
         if (OperatingSystem.IsWindows())
         {
-            var pipes = Pids(Directory.EnumerateFiles(PipeFolder).Select(Path.GetFileName), PipePrefix(appName), suffix: "",
+            // the listing comes in pieces and can skip a pipe while other pipes come and go (F22): two listings, joined,
+            // each in as few pieces as the buffer allows; a pipe gone in between is refused by the connect
+            var pipes = Pids(PipeNames().Concat(PipeNames()), PipePrefix(appName), suffix: "",
                 StringComparison.OrdinalIgnoreCase);
             var admitted = new List<AttachInstance>(pipes.Count);
             foreach (var pid in pipes)
@@ -175,6 +227,11 @@ internal static class AttachEndpoint
 
         return own;
     }
+
+    /// <summary>The names of the pipes listed in <c>\\.\pipe\</c>, read with a large buffer.</summary>
+    /// <returns>The pipe names, without the folder.</returns>
+    private static IEnumerable<string?> PipeNames() =>
+        Directory.GetFiles(PipeFolder, "*", PipeListing).Select(Path.GetFileName);
 
     /// <summary>An app's sockets in one folder that accept a connection (<see cref="IsListening"/>).</summary>
     /// <param name="appName">The app's name.</param>

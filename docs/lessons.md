@@ -31,11 +31,6 @@ that must stay text (`\uFFFD`, F8) is written by a script and checked with `git 
 
 Add it with `--in-root`, then move it with a `NestedProjects` line; check with `dotnet sln list`.
 
-## Screenshots wash out pale chart colours
-
-In D2 a computer-use screenshot showed a correct chart without its grey area. Before changing plot code,
-capture the window with .NET (`Graphics.CopyFromScreen` after `SetProcessDPIAware`) and look at that.
-
 ## Windows pipes: read before impersonating, read while writing
 
 In R8 `RunAsClient` (`ImpersonateNamedPipeClient`) failed on a fresh connection: the server must read
@@ -59,3 +54,9 @@ file into place. Run `nightctl gate -Linux` (WSL) before trusting a `[Platform("
 `WaitAsync(token)` drops a cancelled waiter only after a hop to the pool, so a `Release()` in between hands it
 the semaphore and its line runs (R9's gate, a WSL-only flake in `CommandSessionTests`). After taking a gate,
 check the tokens again inside the `try` that releases it.
+
+## Listing `\\.\pipe\` can skip a pipe
+
+Windows lists the pipe folder in pieces, so a listing taken while other pipes come and go can miss one that exists
+(F22: `-r` gave 70 "No running ..." under load, behind two flaky tests). Look a known pipe up by name
+(`AttachEndpoint.PipeExists`). Before guessing at a flake, make the test print the client's exit code and stderr.

@@ -23,6 +23,7 @@ public sealed class HostAuthorizationTests
     private StringWriter _out = null!;
     private StringWriter _error = null!;
     private readonly List<IHost> _hosts = [];
+    private int? _code;
 
     [SetUp]
     public void SetUp()
@@ -31,6 +32,7 @@ public sealed class HostAuthorizationTests
         _loggers = new RecordingLoggerFactory();
         _out = new StringWriter();
         _error = new StringWriter();
+        _code = null;
     }
 
     [TearDown]
@@ -95,10 +97,17 @@ public sealed class HostAuthorizationTests
         string[] args = ["-r", line, "--pid", Environment.ProcessId.ToString()];
         var code = await CommandeerAttach.RunClientAsync(args, o => o.AppName = _appName, TextReader.Null, _out, _error)
             .WaitAsync(Wait.Patience);
-        return code!.Value;
+        _code = code!.Value;
+        return _code.Value;
     }
 
-    private JsonElement Reply => JsonDocument.Parse(_out.ToString()).RootElement;
+    /// <summary>
+    /// The last <see cref="RemoteAsync"/>'s reply. A client that wrote none fails the test with its exit code and stderr,
+    /// so a lost reply says why instead of failing as a <see cref="JsonException"/> on empty output.
+    /// </summary>
+    private JsonElement Reply => string.IsNullOrWhiteSpace(_out.ToString())
+        ? throw new AssertionException($"The client wrote no reply (exit code {_code}); stderr: '{_error.ToString().Trim()}'.")
+        : JsonDocument.Parse(_out.ToString()).RootElement;
 
     private string? ErrorCode => Reply.TryGetProperty("error", out var error) ? error.GetProperty("code").GetString() : null;
 
@@ -229,7 +238,8 @@ public sealed class HostAuthorizationTests
         host.MapAttach<CityQuery>().RequireAuthorization("Closed");
         await host.StartAsync();
 
-        await RemoteAsync("Help()");
+        var helpCode = await RemoteAsync("Help()");
+        Assert.That(helpCode, Is.EqualTo(0), () => $"Help() gave {helpCode}; stderr: '{_error.ToString().Trim()}'.");
         var listed = Reply.GetProperty("value").EnumerateArray().Select(c => c.GetProperty("name").GetString()).ToList();
         var code = await RemoteAsync("City()");
 

@@ -21,6 +21,13 @@ internal static class AttachPrompt
     /// <summary>The line an exit line is sent as: the server ends the connection on <c>Exit()</c> (D31).</summary>
     private const string ExitLine = "Exit()";
 
+    /// <summary>
+    /// For tests (F22): called with each read of the next reply as the prompt's link starts it, in the async flow that
+    /// set it (and no other), so a test can wait for an idle close to reach the prompt's pending read instead of
+    /// sleeping. Null, as in every app, calls nothing.
+    /// </summary>
+    internal static readonly AsyncLocal<Action<Task<string?>>?> ReadStarted = new();
+
     /// <summary>Runs the prompt and returns the exit code.</summary>
     /// <param name="arguments">The client's switches, without misuse, with <see cref="ClientArguments.IsPrompt"/>.</param>
     /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>) the instance is found by.</param>
@@ -162,7 +169,7 @@ internal static class AttachPrompt
         {
             Connection = connection;
             _stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            _pending = connection.ReadReplyAsync(_stop.Token);
+            _pending = Started(connection.ReadReplyAsync(_stop.Token));
         }
 
         /// <summary>The connection lines are written to.</summary>
@@ -183,8 +190,17 @@ internal static class AttachPrompt
         {
             var reply = await _pending.WaitAsync(timeout, _stop.Token);
             if (reply is not null)
-                _pending = Connection.ReadReplyAsync(_stop.Token);
+                _pending = Started(Connection.ReadReplyAsync(_stop.Token));
             return reply;
+        }
+
+        /// <summary>Hands a read that just started to <see cref="ReadStarted"/>, if a test set it.</summary>
+        /// <param name="read">The read of the next reply.</param>
+        /// <returns><paramref name="read"/>.</returns>
+        private static Task<string?> Started(Task<string?> read)
+        {
+            ReadStarted.Value?.Invoke(read);
+            return read;
         }
 
         /// <summary>Stops the pending read and closes the connection; a second call does nothing.</summary>
