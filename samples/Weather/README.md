@@ -10,7 +10,8 @@ framework code may depend on their types.
 | `WeatherSampleTest` | its tests |
 | `WeatherDesktop` | a WinForms window that hosts the session and draws a forecast as a chart (Windows only) |
 | `WeatherDesktopTest` | its tests: the chart series, the log lines and auto-complete, and `-r` from a terminal, without a window |
-| `WeatherWeb` | planned (plan W1–W3): an ASP.NET app with a chart page on the same handlers |
+| `WeatherWeb` | an ASP.NET minimal API on the same handlers, questioned with `-r` and `-p` (W1; its chart page is W2) |
+| `WeatherWebTest` | its tests, on `WebApplicationFactory`: the endpoints and handlers share the app's singletons, and the attach pipe's mappings |
 
 ## The library
 
@@ -107,3 +108,52 @@ with 70:
 
 With several windows open, `-r` lists their pids and asks for `--pid <pid>` to pick one (exit code 64), for
 example `.\WeatherDesktop.exe -r "Cities()" --pid 12345 | Out-Host`.
+
+## The web app
+
+```powershell
+dotnet run --project samples/Weather/WeatherWeb
+```
+
+`WeatherWeb` is first an ordinary minimal API with its own services: the weather store (`AddWeatherSample()`), a
+`RequestCounter` singleton, `WeatherOptions` bound from the `Weather` section, a health check and an `Ops`
+authorization policy. It listens on `http://localhost:5280` (the launch profile; `--urls` says otherwise) and answers
+`GET /api/cities` (the store's cities, counted by `RequestCounter`) and `GET /health` (`Healthy`).
+
+Commandeer is added in a few lines of `Program.cs`, and the handlers get the app's own registrations, so the endpoints
+and the commands see the same store and the same counter:
+
+```csharp
+if (await CommandeerAttach.TryRunClientAsync(args)) return;                  // -r: the thin client, nothing built
+var builder = WebApplication.CreateBuilder(CommandeerAttach.WithoutOwnArguments(args));
+// ... the app's own services ...
+builder.Services.AddCommandeer(typeof(ForecastQuery).Assembly, typeof(Program).Assembly).AddAttach();
+var app = builder.Build();
+// ... the app's own endpoints ...
+app.MapAttachQueries();                                                      // every query, openly
+app.MapAttach<AddReadingCommand>().RequireAuthorization("Ops");              // the app's own policy
+await app.RunOrProcessAsync(args);                                           // -p: run here, no web server
+```
+
+The app references Commandeer only through `Commandeer.Asp`. Besides the library's commands it has its own query,
+`Requests()`: how many `/api/cities` requests it answered.
+
+With the app stopped, `-p` runs a line with the app's services and configuration and starts no web server:
+
+```powershell
+dotnet run --project samples/Weather/WeatherWeb --no-launch-profile -- -p "Cities()"
+```
+
+While it runs, a second terminal questions it with `-r` from the build output (`bin/Debug/net8.0`). After two
+`curl http://localhost:5280/api/cities`, `Requests()` answers 2:
+
+```powershell
+.\WeatherWeb.exe -r "Requests()"
+.\WeatherWeb.exe -r "AddReading(Oslo, $(Get-Date -Format yyyy-MM-dd)T12:00, -4, 0, 100)"
+```
+
+Queries are open to any caller the pipe admits (processes of the app's own account). `AddReading` needs the `Ops`
+policy, which requires the role `Weather:OpsRole` names (`ops` by default, in `appsettings.json`): for a `-r` caller
+the roles are the groups of its account, so the default refuses it with `Forbidden` and exit code 1. Name a group the
+account has to let it through, for example `Weather__OpsRole=BUILTIN\Users` on Windows, or the primary group
+(`id -gn`) on Linux.

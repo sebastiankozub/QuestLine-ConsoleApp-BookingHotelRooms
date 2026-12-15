@@ -20,7 +20,9 @@
       "samples\\BookingApp\\ConsoleBookingApp\\ConsoleBookingApp.csproj",
       "samples\\BookingApp\\ConsoleBookingAppTest\\ConsoleBookingAppTest.csproj",
       "samples\\Weather\\WeatherSample\\WeatherSample.csproj",
-      "samples\\Weather\\WeatherSampleTest\\WeatherSampleTest.csproj"
+      "samples\\Weather\\WeatherSampleTest\\WeatherSampleTest.csproj",
+      "samples\\Weather\\WeatherWeb\\WeatherWeb.csproj",
+      "samples\\Weather\\WeatherWebTest\\WeatherWebTest.csproj"
     ]
   }
 }

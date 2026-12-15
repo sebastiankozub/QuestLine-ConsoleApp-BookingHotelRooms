@@ -86,7 +86,9 @@ await app.RunOrProcessAsync(args);                                   // -p: run 
   process, the docs keep saying `-p` only for App Service.
 
 Slice R4 built on these answers and answered points 6 and 7 with its tests (state: `Commandeer.Asp` hosts `-p` and
-the attach pipe in any generic host); the weather web sample (W1-W3) follows them.
+the attach pipe in any generic host); the weather web sample follows them: `samples/Weather/WeatherWeb` (W1, its
+`Program.cs` and the "The web app" section of `samples/Weather/README.md`), with its chart page and process tests to come
+(W2, W3).
 
 ## 5. What it does not do
 
