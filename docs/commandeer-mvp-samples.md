@@ -131,6 +131,8 @@ booking> Serch(H1, 30, SGL)
 Tab completes names, aliases and enum values, arrows recall history, and Ctrl+C cancels a long command
 (A2, A6, S5).
 
+Ctrl+C while a command runs cancels it ("BookRoom was cancelled.") and returns to the prompt; at an idle prompt the first Ctrl+C prints "Press Ctrl+C again to exit." and a second within 2 s leaves. A handler that throws shows "An unexpected error occurred (id 3f2a9c1b).", and the same id marks the full exception in the log, which the sample writes to stderr (design D37).
+
 ### 1.5 From a script, in CI
 
 ```powershell
@@ -148,6 +150,8 @@ Search(H1, 30, SGL)
 Availability(H1, 20270115, SGL)
 Hotels()
 ```
+
+A `-p` run stopped with Ctrl+C exits 130, so a script can tell a cancelled run from a failed one (1); the sample's log lines go to stderr, so stdout stays JSON (design D37).
 
 ### 1.6 From another window
 
