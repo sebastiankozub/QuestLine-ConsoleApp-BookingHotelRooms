@@ -45,11 +45,56 @@ All three are **the same singleton**, so the pipeline below is identical whichev
 
 - Each request runs in its **own DI scope**.
 - Every `IValidator<TRequest>` runs first. The first failure is returned and the handler isn't called.
-- An exception thrown by a handler comes back as an `Unexpected` failure carrying the exception's message.
+- The behaviours you registered run around the handler (see below).
+- An exception thrown by a behaviour or a handler comes back as an `Unexpected` failure carrying the exception's message.
   The only exception that passes through is `OperationCanceledException` from **your own** cancelled
   token.
 - A request with no handler gives an `Unexpected` failure. `AddCommandeerCqrs` throws at registration if a
   request has two handlers.
+
+## Wrapping every request
+
+To run the same code around every request, or every command (auditing, saving after a successful command,
+timing), write a pipeline behaviour instead of repeating it in each handler:
+
+```csharp
+public sealed class AuditCommands<TRequest, TResponse>(IAuditLog audit)
+    : IPipelineBehavior<TRequest, TResponse>
+    where TRequest : ICommand, IRequest<TResponse>              // commands only: queries skip it
+{
+    public async Task<Result<TResponse>> HandleAsync(
+        TRequest request, Func<Task<Result<TResponse>>> next, CancellationToken cancellationToken)
+    {
+        var result = await next();                              // the inner behaviours, then the handler
+        if (result.IsSuccess)
+            audit.Record(request);
+        return result;
+    }
+}
+
+services
+    .AddCommandeerCqrs(typeof(ListOrdersQuery).Assembly)
+    .AddCommandeerBehavior(typeof(AuditCommands<,>));           // open generic: every request it fits
+```
+
+- Register each behaviour yourself, with `AddCommandeerBehavior<MyBehavior>()` for a class that implements
+  `IPipelineBehavior<,>` for given request types, or `AddCommandeerBehavior(typeof(MyBehavior<,>))` for an
+  open generic one. Behaviours are **never scanned**: a class you did not register does not run. A type that
+  is not a behaviour throws `ArgumentException` at registration.
+- `Order` decides where it runs: lower runs further outside. It defaults to 0, which is inside Commandeer's
+  own behaviours (exceptions, logging, validation, events, all below 0), so your behaviour sees only valid
+  requests. Declare `public int Order => -500;` in your class to run outside them; from C4 on, such a
+  behaviour also sees invalid requests (until then Commandeer's validators run before every behaviour).
+  Equal orders run in registration order.
+- A closed behaviour applies to its own request type only: `IPipelineBehavior<IAuditable, Unit>` does not
+  wrap a request that implements `IAuditable`. To wrap a family of requests, write an open generic with a
+  constraint, as above.
+- A behaviour can stop a request by returning a failure, such as `Error.Forbidden("...")`, without calling
+  `next`. The behaviours inside it and the handler don't run.
+- Each request resolves new behaviour instances in its own DI scope, so a behaviour can take the same scoped
+  services (a unit of work, a `DbContext`) as the handler.
+- `AddCommandeerCqrs` replaces an `IDispatcher` you registered yourself: wrapping dispatch is a behaviour's
+  job, not a decorator's.
 
 ## When the type is known only at run time
 
@@ -63,6 +108,7 @@ failure.
 |---|---|
 | `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher` | one singleton behind all three |
 | handlers, validators | transient, resolved in the request's scope |
+| behaviours (`AddCommandeerBehavior`) | scoped: one instance per request |
 
 The dispatcher class itself is internal. Depend on `ICommandDispatcher` or `IQueryDispatcher`, or on `IDispatcher` in generic code.
 

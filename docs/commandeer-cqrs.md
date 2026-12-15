@@ -28,7 +28,7 @@ State as of December 2026.
 | Rules run before the handler | ✅ | `IValidator<T>`, run by the dispatcher |
 | Handlers know nothing about the console | ✅ | the session sends; the app's shell only displays |
 | Handlers depend on ports the app defines | ✅ | any service registered in DI |
-| Cross-cutting behaviour written once | ❌ | validation and exception handling are hard-wired in the dispatcher (C2–C5) |
+| Cross-cutting behaviour written once | 🟡 | an app's `IPipelineBehavior<TRequest, TResponse>`, registered with `AddCommandeerBehavior` (C2); validation and exception handling are still in the dispatcher (C3, C4) |
 | Commands can announce what happened | ❌ | no events (C6) |
 
 ### 1.2 Left to the application
@@ -72,7 +72,11 @@ caller would need a follow-up query just to learn the id.
 * Handlers are registered by scanning the assemblies the app passes in. Two handlers for one request
   fail at startup.
 * Registered `IValidator<TRequest>` instances run first; the first failure is returned.
-* An unexpected exception becomes `Error.Unexpected` with the exception's message; the caller's own
+* The app's registered `IPipelineBehavior<TRequest, TResponse>`s then run around the handler in ascending
+  `Order` (equal orders in registration order), each resolved in the request's scope (C2). A behaviour can
+  return its own result without calling the next step.
+* An unexpected exception, from a behaviour or the handler, becomes `Error.Unexpected` with the exception's
+  message; the caller's own
   cancellation is passed through. A handler's own timeout (an `OperationCanceledException` while the
   caller's token is not cancelled) is a fault like any other.
 
@@ -109,7 +113,9 @@ Behaviours wrap every request, outermost first:
 request → Exception → Logging → Validation → [app's own behaviours] → handler
 ```
 
-* `IPipelineBehavior<TRequest, TResponse>` with an order, composed by the dispatcher (C2).
+* ✅ `IPipelineBehavior<TRequest, TResponse>` with an order, composed by the dispatcher (C2). An app registers
+  each behaviour with `AddCommandeerBehavior<T>()` or `AddCommandeerBehavior(typeof(MyBehavior<,>))`; none is
+  scanned. The built-ins get orders -400 to -100, so an app's behaviour (default 0) runs inside them.
 * The dispatcher's `try/catch` becomes `ExceptionBehavior`; cancellation becomes `Error.Cancelled`, which
   exists since C1 (C3).
 * The validator loop becomes `ValidationBehavior` on FluentValidation: every `AbstractValidator<TRequest>`

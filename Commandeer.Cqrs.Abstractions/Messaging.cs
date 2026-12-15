@@ -43,7 +43,8 @@ public interface IRequestHandler<in TRequest, TResponse> where TRequest : IReque
 {
     /// <summary>
     /// Answers <paramref name="request"/>. Runs only after every <see cref="IValidator{TRequest}"/> registered
-    /// for the request has passed. An exception thrown here becomes an <see cref="Error.UnexpectedCode"/> failure.
+    /// for the request has passed, inside the registered <see cref="IPipelineBehavior{TRequest, TResponse}"/>s.
+    /// An exception thrown here becomes an <see cref="Error.UnexpectedCode"/> failure.
     /// </summary>
     /// <param name="request">The request to answer, already validated.</param>
     /// <param name="cancellationToken">Cancelled when the caller gives up on the request.</param>
@@ -94,8 +95,9 @@ public interface IValidator<in TRequest>
 /// </summary>
 /// <remarks>
 /// Registered by <c>services.AddCommandeerCqrs(assemblies)</c> from <c>Commandeer.Cqrs</c>, as the same instance
-/// as <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; the pipeline (validators, error handling,
-/// DI scope per request) is identical for all three.
+/// as <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; the pipeline (validators, the registered
+/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s around the handler, error handling, DI scope per request)
+/// is identical for all three.
 /// </remarks>
 public interface ICommandDispatcher
 {
@@ -123,7 +125,8 @@ public interface ICommandDispatcher
 /// </summary>
 /// <remarks>
 /// Registered by <c>services.AddCommandeerCqrs(assemblies)</c> as the same instance as
-/// <see cref="ICommandDispatcher"/> and <see cref="IDispatcher"/>.
+/// <see cref="ICommandDispatcher"/> and <see cref="IDispatcher"/>, so the same validators and
+/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s run around a query's handler.
 /// </remarks>
 public interface IQueryDispatcher
 {
@@ -139,7 +142,8 @@ public interface IQueryDispatcher
 
 /// <summary>
 /// Sends any request to its single <see cref="IRequestHandler{TRequest, TResponse}"/> after its
-/// <see cref="IValidator{TRequest}"/>s have passed. For generic callers that handle commands and queries
+/// <see cref="IValidator{TRequest}"/>s have passed, wrapped in the registered
+/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s. For generic callers that handle commands and queries
 /// alike, such as the text layer; application code prefers <see cref="ICommandDispatcher"/> and
 /// <see cref="IQueryDispatcher"/>. Register it with <c>services.AddCommandeerCqrs(assemblies)</c> from
 /// <c>Commandeer.Cqrs</c>.
@@ -147,8 +151,9 @@ public interface IQueryDispatcher
 public interface IDispatcher
 {
     /// <summary>
-    /// Validates and handles <paramref name="request"/> in a DI scope of its own. Handler exceptions come back
-    /// as <see cref="Error.UnexpectedCode"/> failures; only the caller's own cancellation is thrown.
+    /// Validates and handles <paramref name="request"/> in a DI scope of its own, through the registered
+    /// behaviours. Exceptions from a behaviour or the handler come back as <see cref="Error.UnexpectedCode"/>
+    /// failures; only the caller's own cancellation is thrown.
     /// </summary>
     /// <typeparam name="TResponse">The response type declared by the request.</typeparam>
     /// <param name="request">The request to send; not null.</param>

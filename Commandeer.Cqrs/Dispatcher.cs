@@ -5,8 +5,10 @@ using Commandeer.Cqrs.Abstractions;
 namespace Commandeer.Cqrs;
 
 /// <summary>
-/// Sends a request to its handler. Each request gets its own DI scope; registered validators run first,
-/// and an unexpected exception is returned as an <see cref="Error.UnexpectedCode"/> failure.
+/// Sends a request to its handler. Each request gets its own DI scope; registered validators run first, then
+/// the registered <see cref="IPipelineBehavior{TRequest, TResponse}"/>s in ascending
+/// <see cref="IPipelineBehavior{TRequest, TResponse}.Order"/> around the handler. An unexpected exception, from a
+/// behaviour or the handler, is returned as an <see cref="Error.UnexpectedCode"/> failure.
 /// </summary>
 /// <remarks>
 /// Internal: callers depend on <see cref="ICommandDispatcher"/>, <see cref="IQueryDispatcher"/> or
@@ -84,7 +86,10 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatche
 
     private abstract class Invoker<TResponse> : Invoker
     {
-        /// <summary>Runs the validators, then the handler, resolved from <paramref name="services"/>.</summary>
+        /// <summary>
+        /// Runs the validators, then the registered <see cref="IPipelineBehavior{TRequest, TResponse}"/>s in
+        /// ascending order around the handler, all resolved from <paramref name="services"/>.
+        /// </summary>
         public abstract Task<Result<TResponse>> InvokeAsync(IRequest<TResponse> request, IServiceProvider services, CancellationToken cancellationToken);
 
         public override async Task<Result<object>> InvokeUntypedAsync(object request, IServiceProvider services, CancellationToken cancellationToken)
@@ -107,11 +112,27 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatche
                     return Result.Failure<TResponse>(validation.Error);
             }
 
+            Func<Task<Result<TResponse>>> next = () => CallHandlerAsync(typedRequest, services, cancellationToken);
+
+            // OrderBy is stable, so behaviours with the same Order keep their registration order
+            var behaviors = services.GetServices<IPipelineBehavior<TRequest, TResponse>>().OrderBy(b => b.Order);
+            foreach (var behavior in behaviors.Reverse())
+            {
+                var inner = next;
+                next = () => behavior.HandleAsync(typedRequest, inner, cancellationToken);
+            }
+
+            return await next();
+        }
+
+        /// <summary>The innermost step of the pipeline: resolves and calls the request's one handler.</summary>
+        private static async Task<Result<TResponse>> CallHandlerAsync(TRequest request, IServiceProvider services, CancellationToken cancellationToken)
+        {
             var handler = services.GetService<IRequestHandler<TRequest, TResponse>>();
             if (handler is null)
                 return Result.Failure<TResponse>(Error.Unexpected($"No handler is registered for {typeof(TRequest).Name}."));
 
-            return await handler.HandleAsync(typedRequest, cancellationToken);
+            return await handler.HandleAsync(request, cancellationToken);
         }
     }
 }

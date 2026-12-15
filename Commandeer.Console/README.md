@@ -28,7 +28,7 @@ framework.
  Commandeer.Console   startup arguments → services → console host (prompt loop)
      │                 line  "Name(a, b, c)"  →  session  →  request record   (Help/Exit answered here)
      ▼
- Commandeer.Cqrs      new DI scope → IValidator<T> → your handler → Result
+ Commandeer.Cqrs      new DI scope → IValidator<T> → your behaviours → your handler → Result
      │
      ▼
  your outputs         the session passes each SessionOutcome (the C# result) to every attached IOutputSink;
@@ -42,8 +42,8 @@ segment is in [commandeer-cqrs.md](../docs/commandeer-cqrs.md).
 
 | Project | Segment | Contains |
 |---|---|---|
-| `Commandeer.Cqrs.Abstractions` | shared | request and handler contracts, `IValidator<T>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
-| `Commandeer.Cqrs` | cqrs | the dispatcher behind `ICommandDispatcher`, `IQueryDispatcher` and `IDispatcher`, and handler registration; nothing about consoles, usable on its own |
+| `Commandeer.Cqrs.Abstractions` | shared | request and handler contracts, `IValidator<T>`, `IPipelineBehavior<TRequest, TResponse>`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange` |
+| `Commandeer.Cqrs` | cqrs | the dispatcher behind `ICommandDispatcher`, `IQueryDispatcher` and `IDispatcher`, handler registration and `AddCommandeerBehavior`; nothing about consoles, usable on its own |
 | `Commandeer.Console` | app, params | `CommandeerApp`, `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IOutputSink`, `IOutputFormatter`, `TextSink`; parser and argument binder (the binder moves into the App package, plan N2); never writes to the console |
 | `Commandeer.Cmd` | app | running from another window, on top of Console: `app.RunOrProcessAsync()` with the `-p` runner, scripts and exit codes (plan A3); the attach pipe, `app.EnableAttach()` and `app.MapAttach<T>()` (R1); the `-r` client, `CommandeerAttach.TryRunClientAsync(args)` (R2), and its prompt with `-r` alone (R3); `CommandeerAttach.WithoutOwnArguments(args)` for an app that hands `args` to a host builder (R0). An app that never runs from another window takes no pipe or runner code |
 | `Commandeer.Asp` | app | generic-host and ASP.NET hosting on top of Cmd and `Microsoft.Extensions.Hosting`, with no ASP.NET Core framework reference so workers can use it too (N4); `services.AddAttach()`, `host.MapAttach<T>()` and `host.RunOrProcessAsync(args)` for `-p` and the hosted attach pipe (R4); `host.MapAttach<T>().RequireAuthorization("Ops")` running the app's named policies through `Microsoft.AspNetCore.Authorization` (R9) |
@@ -302,7 +302,7 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
 | API docs | ✅ XML docs on every public member, generated with the build |
 | Package graph | ✅ projects named after their packages; `Commandeer.Architecture.Tests` checks that each assembly references only those below it (design 2.2), `Commandeer.Cmd` (N3) only Console and below, `Commandeer.Asp` (N4) only Cmd and below, that no framework package pulls in the ASP.NET Core shared framework, and that Console has no pipe code |
 | Errors | ✅ codes `Parse`, `Validation`, `NotFound`, `Conflict`, `Forbidden`, `Cancelled`, `Unexpected`; optional per-field details; errors, results and `SessionOutcome`s compare by value (a result's value with its own `Equals`) |
-| Pipeline behaviours, logging | ❌ not started |
+| Pipeline behaviours, logging | 🟡 an app's own `IPipelineBehavior<TRequest, TResponse>` around every handler, registered with `AddCommandeerBehavior<T>()` or `AddCommandeerBehavior(typeof(T<,>))` (never scanned), in ascending `Order`, scoped per request (C2); the built-in exception, logging, validation and event behaviours and logging are not there yet (C3–C6) |
 | Outputs | ✅ any number of `IOutputSink`s get every outcome as the C# object, in order; `AddTextOutput` with the app's own `IOutputFormatter`; a throwing output gets `Unexpected` and the others go on; prompt from `app.Console.Prompt`; built-in JSON (`JsonFormatter`, `AddJsonOutput`), the default when no output is attached |
 | Embedding | ✅ `app.BuildSessionAsync()` and `app.AddEventOutput()` for a form or service; `services.AddCommandeer(assemblies)` (and `AddCommandeer(aliases, assemblies)`, R4) and `ICommandSessionFactory` in any container, the same registration `RunAsync` uses; one line at a time, outputs on the caller's context |
 | Runs from the command line | ✅ `app.RunOrProcessAsync()` (Cmd): `-p "line"` (repeatable), `-p --script file`, `--continue`, `--output json` (JSON in place of the console text, A9); exit codes 0, 1, 2, 70 from each outcome, 64 for misused switches (`--pid` without `-r` included); `RunMode` in the services; ✅ `-r "line"` (repeatable), `-r --script file`, `--pid` against the running app (`CommandeerAttach.TryRunClientAsync`, R2); ✅ `--timeout <seconds>` per reply (60 s by default, `0` for none), its own message for a busy instance, scripts read whole while the switches are checked (an unreadable one is 64), `--continue` keeping the first failure's code when the connection closes (F12); ✅ `-r` alone, a prompt `<app>[<pid>]> ` that drives it until `Exit()` or the end of input, reconnecting quietly when the app closed an idle connection (R3); `Exit()` after an idle close ends it with 0 at once, a WinExe app reads the console's input only for the prompt, and misused switches are named left to right (F13); ✅ a switch written with `=` (`--script=f.cmdr`) gives 64 with a hint for `-p` and `-r` (F16); ✅ `--app-account <name>` (or `AttachOptions.AppAccount`) for an app under another account: its pipe is trusted too, the pid check stays, an unknown name is 64, and on Linux that account's `/tmp/commandeer-<uid>/` is listed (R11); a group or a blank switch is 64, a blank option is none (F21) |
@@ -440,8 +440,10 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
 * `Result` and `Result<T>` compare by value (they compared by reference), so two `SessionOutcome`s for
   the same line and outcome are equal, as long as the handler's value compares by value itself (a record,
   a string, a number); a list compares by reference.
-* To wrap every request (logging, auditing, saving), wait for pipeline behaviours (C2): outputs only see
-  outcomes, and `AddCommandeerCqrs` replaces an `IDispatcher` the app registered itself.
+* To wrap every request (logging, auditing, saving), write an `IPipelineBehavior<TRequest, TResponse>` and
+  register it with `services.AddCommandeerBehavior<T>()`, or `AddCommandeerBehavior(typeof(T<,>))` for an
+  open generic one (C2): outputs only see outcomes, and `AddCommandeerCqrs` replaces an `IDispatcher` the app
+  registered itself.
 * **`IConsoleShell` is gone (H2a).** Output goes to the outputs the app attaches: `app.AddTextOutput(writer,
   formatter)` with its own `IOutputFormatter` (one `Format(SessionOutcome)` instead of `ShowResult`,
   `ShowError`, `ShowHelp` and `ShowExit`), or any `IOutputSink` with `app.AddOutput(sink)`; several at once,

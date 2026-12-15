@@ -18,7 +18,10 @@ public static class CqrsServiceCollectionExtensions
     /// One singleton dispatcher is registered behind <see cref="ICommandDispatcher"/>,
     /// <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; each concrete, non-generic implementation of
     /// <see cref="IRequestHandler{TRequest, TResponse}"/> or <see cref="IValidator{TRequest}"/> is registered as
-    /// transient. Handlers registered before this call count against the one-handler rule.
+    /// transient. Handlers registered before this call count against the one-handler rule. An
+    /// <see cref="IDispatcher"/> the app registered before this call is replaced: to wrap every request, register
+    /// an <see cref="IPipelineBehavior{TRequest, TResponse}"/> with
+    /// <see cref="AddCommandeerBehavior(IServiceCollection, Type)"/> instead. Behaviours are not scanned.
     /// </remarks>
     /// <param name="services">The collection to add to.</param>
     /// <param name="assemblies">Where to look for handlers and validators; duplicates are ignored.</param>
@@ -57,6 +60,70 @@ public static class CqrsServiceCollectionExtensions
                 }
             }
         }
+
+        return services;
+    }
+
+    /// <summary>
+    /// Registers <typeparamref name="TBehavior"/> as a scoped <see cref="IPipelineBehavior{TRequest, TResponse}"/>
+    /// for every request type it implements the interface for, so the dispatcher runs it around those handlers.
+    /// Behaviours are never found by scanning; each one is registered with this method or
+    /// <see cref="AddCommandeerBehavior(IServiceCollection, Type)"/>.
+    /// </summary>
+    /// <typeparam name="TBehavior">A class implementing one or more closed
+    /// <see cref="IPipelineBehavior{TRequest, TResponse}"/>.</typeparam>
+    /// <param name="services">The collection to add to.</param>
+    /// <returns><paramref name="services"/>, for chaining.</returns>
+    /// <exception cref="ArgumentException"><typeparamref name="TBehavior"/> is not a behaviour.</exception>
+    public static IServiceCollection AddCommandeerBehavior<TBehavior>(this IServiceCollection services)
+        where TBehavior : class => services.AddCommandeerBehavior(typeof(TBehavior));
+
+    /// <summary>
+    /// Registers <paramref name="behaviorType"/> as a scoped <see cref="IPipelineBehavior{TRequest, TResponse}"/>.
+    /// A closed type wraps the requests it implements the interface for; an open generic with two type
+    /// parameters, such as <c>typeof(AuditBehavior&lt;,&gt;)</c>, wraps every request its constraints allow.
+    /// </summary>
+    /// <remarks>
+    /// Behaviours run in ascending <see cref="IPipelineBehavior{TRequest, TResponse}.Order"/>, and equal orders in
+    /// registration order. Each request resolves a new instance in its own DI scope, so a behaviour can take the
+    /// same scoped services as the handler.
+    /// </remarks>
+    /// <param name="services">The collection to add to.</param>
+    /// <param name="behaviorType">The behaviour class, closed or an open generic.</param>
+    /// <returns><paramref name="services"/>, for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="behaviorType"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="behaviorType"/> is not a concrete class implementing
+    /// <see cref="IPipelineBehavior{TRequest, TResponse}"/>, or is an open generic that cannot be closed over
+    /// <c>&lt;TRequest, TResponse&gt;</c>.</exception>
+    public static IServiceCollection AddCommandeerBehavior(this IServiceCollection services, Type behaviorType)
+    {
+        ArgumentNullException.ThrowIfNull(behaviorType);
+
+        var contracts = behaviorType is { IsClass: true, IsAbstract: false }
+            ? behaviorType.GetInterfaces()
+                .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IPipelineBehavior<,>))
+                .ToList()
+            : [];
+
+        if (behaviorType.IsGenericTypeDefinition)
+        {
+            var parameters = behaviorType.GetGenericArguments();
+            if (parameters.Length != 2 || !contracts.Any(c => c.GetGenericArguments().SequenceEqual(parameters)))
+                throw new ArgumentException(
+                    $"{behaviorType.Name} must implement IPipelineBehavior<TRequest, TResponse> with its own two type parameters, in that order, to be registered as an open generic behaviour.",
+                    nameof(behaviorType));
+
+            services.AddScoped(typeof(IPipelineBehavior<,>), behaviorType);
+            return services;
+        }
+
+        if (contracts.Count == 0 || behaviorType.ContainsGenericParameters)
+            throw new ArgumentException(
+                $"{behaviorType.Name} must be a class implementing IPipelineBehavior<TRequest, TResponse> to be registered as a behaviour.",
+                nameof(behaviorType));
+
+        foreach (var contract in contracts)
+            services.AddScoped(contract, behaviorType);
 
         return services;
     }
