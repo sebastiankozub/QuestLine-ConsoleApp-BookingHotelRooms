@@ -1288,6 +1288,52 @@ public class AttachSecurityTests
     }
 
     [Test]
+    public async Task Async_check_that_faults_refuses()
+    {
+        var asyncCalls = 0;
+        var app = CreateApp(app =>
+        {
+            app.MapAttach<CountQuery>().Require(_ => false).RequireAsync(_ =>
+            {
+                Interlocked.Increment(ref asyncCalls);
+                return Task.FromResult(true);
+            });
+            app.MapAttach<NoteCommand>().Require(_ => true).RequireAsync(async _ =>
+            {
+                await Task.Yield();
+                return true;
+            });
+            app.MapAttach<FailCommand>().RequireAsync(async _ =>
+            {
+                await Task.Yield();
+                throw new InvalidOperationException("The check broke.");
+            });
+            app.MapAttach<BoomCommand>().RequireAsync(_ => throw new InvalidOperationException("The check broke at once."));
+        });
+        AttachExtensions.SetupOf(app).ReadCaller = _ => Principal("alice");
+        await using var session = await BuildAsync(app);
+
+        await using var client = await ConnectAsync();
+        var count = await SendAsync(client, "Count()");
+        var note = await SendAsync(client, "Note(a)");
+        var fail = await SendAsync(client, "Fail()");
+        var boom = await SendAsync(client, "Boom()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Message(count), Is.EqualTo("Count is not allowed for alice."), "the sync check refuses first");
+            Assert.That(asyncCalls, Is.EqualTo(0), "the async check after it is not awaited");
+            Assert.That(note, Does.Not.Contain("\"error\""), "a sync and an async check that pass");
+            Assert.That(Code(fail), Is.EqualTo("Forbidden"), "a faulted async check");
+            Assert.That(Message(fail), Is.EqualTo("Fail is not allowed for alice."));
+            Assert.That(Code(boom), Is.EqualTo("Forbidden"), "an async check that throws before returning a task");
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("a") }), "only the admitted line ran");
+            Assert.That(AuditEvents.Select(e => e.Fields["Outcome"]),
+                Is.EqualTo(new[] { "Refused", "Succeeded", "Refused", "Refused" }));
+        });
+    }
+
+    [Test]
     public void Require_null_fails_at_startup()
     {
         var app = CommandeerApp.CreateBuilder([]);

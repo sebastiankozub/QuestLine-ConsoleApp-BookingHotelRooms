@@ -16,15 +16,12 @@ namespace Commandeer.Cmd;
 /// </example>
 public sealed class AttachRequestBuilder
 {
-    private readonly List<Func<ClaimsPrincipal, bool>> _checks = [];
+    private readonly List<Func<ClaimsPrincipal, Task<bool>>> _checks = [];
 
     /// <summary>Creates a mapping without checks; only the <c>MapAttach</c> calls of <see cref="AttachExtensions"/> do.</summary>
     internal AttachRequestBuilder()
     {
     }
-
-    /// <summary>The checks added with <see cref="Require"/>, in order; all of them must pass.</summary>
-    internal IReadOnlyList<Func<ClaimsPrincipal, bool>> Checks => _checks;
 
     /// <summary>
     /// The root services of the generic host whose <c>MapAttach</c> call made this mapping, set by
@@ -53,20 +50,41 @@ public sealed class AttachRequestBuilder
     public AttachRequestBuilder Require(Func<ClaimsPrincipal, bool> check)
     {
         ArgumentNullException.ThrowIfNull(check);
+        _checks.Add(principal => Task.FromResult(check(principal)));
+        return this;
+    }
+
+    /// <summary>
+    /// Adds an asynchronous check, as <see cref="Require"/> adds a synchronous one: it is awaited when a line of this
+    /// mapping arrives, in the order the checks were added, so a check that waits for I/O (<c>Commandeer.Asp</c>'s
+    /// <c>RequireAuthorization</c>, which awaits the app's policies) holds no thread meanwhile (design D35).
+    /// </summary>
+    /// <param name="check">
+    /// Completes with true when the caller may run the mapped requests; a check that throws, or whose task faults or is
+    /// cancelled, refuses the caller.
+    /// </param>
+    /// <returns>This mapping, for more checks.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="check"/> is null.</exception>
+    internal AttachRequestBuilder RequireAsync(Func<ClaimsPrincipal, Task<bool>> check)
+    {
+        ArgumentNullException.ThrowIfNull(check);
         _checks.Add(check);
         return this;
     }
 
-    /// <summary>Whether <paramref name="principal"/> passes every check of this mapping.</summary>
+    /// <summary>
+    /// Whether <paramref name="principal"/> passes every check of this mapping, awaiting each in the order it was added
+    /// (<see cref="Require"/>, <see cref="RequireAsync"/>) and stopping at the first that fails.
+    /// </summary>
     /// <param name="principal">The caller.</param>
-    /// <returns>False when a check fails or throws.</returns>
-    internal bool Admits(ClaimsPrincipal principal)
+    /// <returns>A task that completes with false when a check fails, throws, or its task faults or is cancelled.</returns>
+    internal async Task<bool> AdmitsAsync(ClaimsPrincipal principal)
     {
         foreach (var check in _checks)
         {
             try
             {
-                if (!check(principal))
+                if (!await check(principal))
                     return false;
             }
             catch (Exception)

@@ -14,7 +14,7 @@ namespace Commandeer.Cmd.Attach;
 /// caller is read from the pipe once and released when it ends; each request on it is one JSON line
 /// <c>{"line":"..."}</c> within the limits of <see cref="AttachOptions"/> and gets one line of the JSON standard
 /// (<see cref="JsonFormatter"/>) back. A line whose type's checks the caller passes when it arrives
-/// (<see cref="AttachMap.Admits"/>) runs through the host's own session, as that caller
+/// (<see cref="AttachMap.AdmitsAsync"/>) runs through the host's own session, as that caller
 /// (<see cref="ICaller"/>), on the <see cref="SynchronizationContext"/> captured when it was built, so the app's
 /// outputs see it and lines run one at a time; an anonymous caller and a caller failing a check get <c>Forbidden</c>,
 /// anything not mapped is refused like an unknown command, all without reaching the session. <c>Exit()</c> ends that
@@ -314,14 +314,14 @@ internal sealed class AttachServer : IAsyncDisposable
         if (parsed.IsFailure && parsed.Error.Code == ConsoleCommands.UnknownCommandCode)
         {
             // unknown, with "did you mean" only among what this caller passes now
-            var own = _map.For(client.Caller).Commands.Parse(line);
+            var own = (await _map.ForAsync(client.Caller)).Commands.Parse(line);
             return await RefuseAsync(client, line, started, writer, OutcomeKind.ParseError, own.IsFailure ? own.Error : parsed.Error,
                 AttachOutcome.Unmapped, keepOpen: true);
         }
 
         // the checks of this line's type only, run for each line (D34): mapped, but not for this caller, is refused by name
         var type = parsed.IsSuccess ? parsed.Value.GetType() : _map.TypeOf(line);
-        if (type is not null && !_map.Admits(type, client.Caller))
+        if (type is not null && !await _map.AdmitsAsync(type, client.Caller))
             return await RefuseAsync(client, line, started, writer, OutcomeKind.Result,
                 Error.Forbidden($"{_map.NameOf(type)} is not allowed for {client.Name}."), AttachOutcome.Refused, keepOpen: true, type);
 
@@ -407,7 +407,7 @@ internal sealed class AttachServer : IAsyncDisposable
 
         // the app's outputs saw the whole list; the client sees only what it can reach (D31)
         var reply = outcome.Kind == OutcomeKind.Help
-            ? outcome with { Result = Result.Success<object>(_map.For(client.Caller!).Help) }
+            ? outcome with { Result = Result.Success<object>((await _map.ForAsync(client.Caller!)).Help) }
             : outcome;
 
         // audited before the reply, so a client that has its reply finds the event written
@@ -491,7 +491,7 @@ internal sealed class AttachServer : IAsyncDisposable
 
     /// <summary>
     /// One connection's caller, read once from the pipe with its first request. What it may run is not kept: the checks
-    /// run for each line (<see cref="AttachMap.Admits"/>, design D34).
+    /// run for each line (<see cref="AttachMap.AdmitsAsync"/>, design D34).
     /// </summary>
     private sealed class Client
     {

@@ -11,27 +11,46 @@ namespace Commandeer.Asp;
 /// <see cref="AttachServiceCollectionExtensions.AddAttach"/>. <see cref="CheckAsync"/> stops the app at startup when one
 /// of them names no policy the app registered (design D35):
 /// <see cref="CommandeerHostExtensions.RunOrProcessAsync(IHost, string[])"/> calls it before either branch, and
-/// <see cref="AttachHostedService"/> before the pipe listens.
+/// <see cref="AttachHostedService"/> before the pipe listens. Once the first check has begun the names are locked: a
+/// later <see cref="Add"/> could no longer be checked, so it throws at the call instead.
 /// </summary>
 internal sealed class AttachPolicies
 {
     private readonly object _lock = new();
     private readonly List<(string Declaration, string PolicyName)> _required = [];
 
+    /// <summary>Set when <see cref="CheckAsync"/> first takes the names: from then on <see cref="Add"/> throws.</summary>
+    private bool _checked;
+
     /// <summary>
-    /// Records that the mapping <paramref name="declaration"/> requires the policy <paramref name="policyName"/>.
+    /// Records that the mapping <paramref name="declaration"/> requires the policies <paramref name="policyNames"/>, or
+    /// the default policy when there is none; refuses once <see cref="CheckAsync"/> has begun, also for no name, since a
+    /// call that late adds a check the running app never declared at startup.
     /// </summary>
     /// <param name="declaration">The call that made the mapping, such as <c>MapAttach&lt;CountQuery&gt;()</c>.</param>
-    /// <param name="policyName">The policy's name, not blank.</param>
-    public void Add(string declaration, string policyName)
+    /// <param name="policyNames">The policies' names, none blank; empty for the default policy.</param>
+    /// <exception cref="InvalidOperationException">
+    /// <see cref="CheckAsync"/> has begun: "RequireAuthorization must be called before the host runs: its policy names
+    /// are checked when RunOrProcessAsync or the host's start begins (&lt;declaration&gt;.RequireAuthorization)."
+    /// </exception>
+    public void Add(string declaration, IReadOnlyCollection<string> policyNames)
     {
         lock (_lock)
-            _required.Add((declaration, policyName));
+        {
+            if (_checked)
+                throw new InvalidOperationException(
+                    "RequireAuthorization must be called before the host runs: its policy names are checked when "
+                    + $"RunOrProcessAsync or the host's start begins ({declaration}.RequireAuthorization).");
+
+            foreach (var policyName in policyNames)
+                _required.Add((declaration, policyName));
+        }
     }
 
     /// <summary>
     /// Asks the app's <see cref="IAuthorizationPolicyProvider"/> for every recorded policy name, in the order they were
-    /// required, and throws for the first one it does not know.
+    /// required, and throws for the first one it does not know. Locks the names first: <see cref="Add"/> throws from
+    /// then on, also when this check throws. Runs again for each caller (the <c>-p</c> run, then the host's start).
     /// </summary>
     /// <param name="services">The host's root services, with <c>AddAuthorizationCore()</c> called on them.</param>
     /// <returns>A task that completes when every name is known.</returns>
@@ -43,7 +62,10 @@ internal sealed class AttachPolicies
     {
         List<(string Declaration, string PolicyName)> required;
         lock (_lock)
+        {
+            _checked = true;
             required = [.. _required];
+        }
 
         if (required.Count == 0)
             return;

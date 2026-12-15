@@ -353,4 +353,184 @@ public sealed class HostAuthorizationTests
             Assert.That(consoleFailure!.Message, Does.Contain("AddAttach()").And.Contain("host.MapAttach<T>()").And.Contain(".Require("));
         });
     }
+
+    [Test]
+    public async Task Late_policy_fails_at_the_call()
+    {
+        var host = Build(o => o.AddPolicy("Ops", Authenticated));
+        var mapping = host.MapAttach<CountQuery>();
+        await host.StartAsync();
+
+        var late = Assert.Throws<InvalidOperationException>(() => mapping.RequireAuthorization("Ops"));
+        var code = await RemoteAsync("Count()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(late!.Message, Is.EqualTo(
+                "RequireAuthorization must be called before the host runs: its policy names are checked when "
+                + "RunOrProcessAsync or the host's start begins (MapAttach<CountQuery>().RequireAuthorization)."));
+            Assert.That(code, Is.EqualTo(0), "the mapping gained no check");
+        });
+    }
+
+    [Test]
+    public async Task Late_policy_after_p_fails_at_the_call()
+    {
+        string[] process = ["-p", "Count()"];
+        var host = Build(args: process);
+        var mapping = host.MapAttachQueries();
+
+        var code = await CommandeerHostExtensions.RunOrProcessAsync(host, process, _out, _error).WaitAsync(Wait.Patience);
+        var late = Assert.Throws<InvalidOperationException>(() => mapping.RequireAuthorization());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0), "the run itself");
+            Assert.That(late!.Message, Is.EqualTo(
+                "RequireAuthorization must be called before the host runs: its policy names are checked when "
+                + "RunOrProcessAsync or the host's start begins (MapAttachQueries().RequireAuthorization)."));
+        });
+    }
+
+    [Test]
+    public async Task Slow_policy_does_not_block_the_caller()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var host = Build(
+            o => o.AddPolicy("Slow", policy => policy.AddRequirements(new SlowRequirement())),
+            configure: builder => builder.Services.AddSingleton<IAuthorizationHandler>(new SlowHandler(() => gate.Task)));
+        host.MapAttach<CountQuery>().RequireAuthorization("Slow");
+        var map = AttachMap.Create(
+            host.Services.GetRequiredService<ConsoleCommands>(), host.Services.GetRequiredService<AttachSetup>());
+        var caller = Principal("alice");
+
+        try
+        {
+            // a call that blocked its thread until the gate opens would never hand its task back: the wait times out
+            var help = await ReturnedAsync(() => map.ForAsync(caller));
+            var admits = await ReturnedAsync(() => map.AdmitsAsync(typeof(CountQuery), caller));
+            var helpWaited = !help.IsCompleted;
+            var admitsWaited = !admits.IsCompleted;
+
+            gate.SetResult();
+            var listed = (await help.WaitAsync(Wait.Patience)).Help.Select(c => c.Name).ToList();
+            var admitted = await admits.WaitAsync(Wait.Patience);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(helpWaited, Is.True, "ForAsync returned while the policy waits");
+                Assert.That(admitsWaited, Is.True, "AdmitsAsync returned while the policy waits");
+                Assert.That(listed, Does.Contain("Count"));
+                Assert.That(admitted, Is.True);
+            });
+        }
+        finally
+        {
+            gate.TrySetResult();
+        }
+    }
+
+    [Test]
+    public async Task Slow_policy_over_the_pipe()
+    {
+        var host = Build(
+            o => o.AddPolicy("Slow", policy => policy.AddRequirements(new SlowRequirement())),
+            configure: builder => builder.Services.AddSingleton<IAuthorizationHandler>(
+                new SlowHandler(() => Task.Delay(TimeSpan.FromMilliseconds(50)))));
+        host.MapAttach<CountQuery>().RequireAuthorization("Slow");
+        host.Services.GetRequiredService<HostCounter>().Value = 3;
+        await host.StartAsync();
+
+        await RemoteAsync("Help()");
+        var listed = Reply.GetProperty("value").EnumerateArray().Select(c => c.GetProperty("name").GetString()).ToList();
+        var code = await RemoteAsync("Count()");
+        var value = Reply.GetProperty("value").GetInt32();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(listed, Is.EqualTo(new[] { "Count", "Help", "Exit" }));
+            Assert.That(code, Is.EqualTo(0));
+            Assert.That(value, Is.EqualTo(3));
+        });
+    }
+
+    [Test]
+    public async Task Real_pipe_caller_passes_the_default_policy()
+    {
+        var host = Build();
+        host.MapAttach<CountQuery>().RequireAuthorization();
+        host.Services.GetRequiredService<HostCounter>().Value = 5;
+        await host.StartAsync();
+
+        var code = await RemoteAsync("Count()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0), "the pipe's own principal is authenticated");
+            Assert.That(Reply.GetProperty("value").GetInt32(), Is.EqualTo(5));
+        });
+    }
+
+    [Test]
+    public void Nested_types_are_named_as_written()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(CommandeerHostExtensions.CSharpName(typeof(Outer.Inner)), Is.EqualTo("Outer.Inner"));
+            Assert.That(CommandeerHostExtensions.CSharpName(typeof(Outer.Inner<Order>)), Is.EqualTo("Outer.Inner<Order>"));
+            Assert.That(CommandeerHostExtensions.CSharpName(typeof(Outer<Order>.Inner)), Is.EqualTo("Outer<Order>.Inner"));
+            Assert.That(CommandeerHostExtensions.CSharpName(typeof(Page<Outer.Inner>)), Is.EqualTo("Page<Outer.Inner>"));
+            Assert.That(CommandeerHostExtensions.CSharpName(typeof(CountQuery)), Is.EqualTo("CountQuery"));
+        });
+    }
+
+    /// <summary>
+    /// Calls <paramref name="call"/> on a pool thread and gives back the task it returned, without waiting for that task;
+    /// fails after <see cref="Wait.Patience"/> when the call itself does not return.
+    /// </summary>
+    private static Task<Task<T>> ReturnedAsync<T>(Func<Task<T>> call) =>
+        Task.Factory.StartNew(call, CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default)
+            .WaitAsync(Wait.Patience);
+
+    /// <summary>A requirement only <see cref="SlowHandler"/> meets.</summary>
+    private sealed class SlowRequirement : IAuthorizationRequirement;
+
+    /// <summary>Meets <see cref="SlowRequirement"/> once the task its <c>wait</c> gives has completed.</summary>
+    private sealed class SlowHandler(Func<Task> wait) : AuthorizationHandler<SlowRequirement>
+    {
+        protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, SlowRequirement requirement)
+        {
+            await wait();
+            context.Succeed(requirement);
+        }
+    }
 }
+
+// Types the startup message names (row 8 of F20): at namespace level, so their C# names start at the outer type. Not
+// requests, so the scan does not make them commands.
+
+/// <summary>An outer type with nested types.</summary>
+internal sealed class Outer
+{
+    /// <summary>A nested type.</summary>
+    internal sealed class Inner;
+
+    /// <summary>A nested generic type.</summary>
+    /// <typeparam name="T">Any type.</typeparam>
+    internal sealed class Inner<T>;
+}
+
+/// <summary>A generic outer type with a nested type.</summary>
+/// <typeparam name="T">Any type.</typeparam>
+internal sealed class Outer<T>
+{
+    /// <summary>A nested type of a generic type.</summary>
+    internal sealed class Inner;
+}
+
+/// <summary>A generic type.</summary>
+/// <typeparam name="T">Any type.</typeparam>
+internal sealed class Page<T>;
+
+/// <summary>A type argument.</summary>
+internal sealed record Order;

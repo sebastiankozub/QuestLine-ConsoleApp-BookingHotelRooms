@@ -31,9 +31,11 @@ public static class AttachAuthorizationExtensions
     /// line of the mapping runs; with no name, the default policy (an authenticated caller), as ASP.NET's
     /// <c>RequireAuthorization()</c>. A caller that fails one, or whose policy throws, gets <c>Forbidden</c> (exit 1) and
     /// is audited as refused, as with <see cref="AttachRequestBuilder.Require"/>, which it combines with; a remote
-    /// <c>Help()</c> lists only what the caller passes. A name the app did not register stops the app at startup:
+    /// <c>Help()</c> lists only what the caller passes. The policies are awaited, so a policy waiting for I/O holds no
+    /// thread. A name the app did not register stops the app at startup:
     /// <see cref="CommandeerHostExtensions.RunOrProcessAsync(IHost, string[])"/> and the host's start throw an
-    /// <see cref="InvalidOperationException"/> before any line runs or the pipe listens.
+    /// <see cref="InvalidOperationException"/> before any line runs or the pipe listens. So call it before either: a later
+    /// call throws.
     /// </summary>
     /// <param name="builder">A mapping made on a host with <c>AddAttach()</c>.</param>
     /// <param name="policyNames">
@@ -46,7 +48,9 @@ public static class AttachAuthorizationExtensions
     /// <exception cref="ArgumentException">A policy name is null, empty or white space.</exception>
     /// <exception cref="InvalidOperationException">
     /// <paramref name="builder"/> is a console app's mapping (<see cref="AttachExtensions.MapAttach{T}"/>), which has no
-    /// container to hold policies: such an app uses <see cref="AttachRequestBuilder.Require"/>.
+    /// container to hold policies: such an app uses <see cref="AttachRequestBuilder.Require"/>. Or the call comes after
+    /// <see cref="CommandeerHostExtensions.RunOrProcessAsync(IHost, string[])"/> or the host's start began checking the
+    /// policy names; the mapping gains no check.
     /// </exception>
     public static AttachRequestBuilder RequireAuthorization(this AttachRequestBuilder builder, params string[] policyNames)
     {
@@ -61,33 +65,23 @@ public static class AttachAuthorizationExtensions
                 "RequireAuthorization needs a host's mapping: call services.AddAttach() and map with host.MapAttach<T>(). "
                 + "A console app's mapping takes .Require(...) instead.");
 
-        var policies = services.GetRequiredService<AttachPolicies>();
-        foreach (var name in policyNames)
-            policies.Add(declaration, name);
-
+        // recorded first: a call too late to be checked throws before the mapping gains a check
         string[] names = [.. policyNames];
-        return builder.Require(caller => Passes(services, caller, names));
+        services.GetRequiredService<AttachPolicies>().Add(declaration, names);
+
+        return builder.RequireAsync(caller => PassesAsync(services, caller, names));
     }
 
     /// <summary>
-    /// Whether <paramref name="caller"/> passes every policy in <paramref name="names"/>, or the default policy when
-    /// there is none. Waits on <see cref="IAuthorizationService.AuthorizeAsync(ClaimsPrincipal, object?, string)"/>:
-    /// <see cref="AttachRequestBuilder.Require"/> takes a synchronous check, and a host's lines run on the pool with no
-    /// synchronization context, so the wait cannot deadlock.
+    /// Whether <paramref name="caller"/> passes every policy in <paramref name="names"/>, in order, or the default policy
+    /// when there is none, awaiting <see cref="IAuthorizationService.AuthorizeAsync(ClaimsPrincipal, object?, string)"/>
+    /// (design D35): the check <see cref="AttachRequestBuilder.RequireAsync"/> adds.
     /// </summary>
     /// <param name="services">The host's root services.</param>
     /// <param name="caller">The caller of the line.</param>
     /// <param name="names">The policy names; empty for the default policy.</param>
-    /// <returns>True when every policy succeeds.</returns>
+    /// <returns>A task that completes with true when every policy succeeds.</returns>
     /// <exception cref="InvalidOperationException">A policy is not registered (startup checks this first).</exception>
-    private static bool Passes(IServiceProvider services, ClaimsPrincipal caller, string[] names) =>
-        PassesAsync(services, caller, names).GetAwaiter().GetResult();
-
-    /// <summary>The asynchronous body of <see cref="Passes"/>.</summary>
-    /// <param name="services">The host's root services.</param>
-    /// <param name="caller">The caller of the line.</param>
-    /// <param name="names">The policy names; empty for the default policy.</param>
-    /// <returns>True when every policy succeeds.</returns>
     private static async Task<bool> PassesAsync(IServiceProvider services, ClaimsPrincipal caller, string[] names)
     {
         var authorization = services.GetRequiredService<IAuthorizationService>();

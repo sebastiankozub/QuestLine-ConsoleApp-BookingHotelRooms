@@ -126,10 +126,15 @@ await app.RunOrProcessAsync(args);
   `RequireAuthorization()` runs the default policy: an authenticated caller passes, as in ASP.NET.
 * **A caller who fails is refused**, before the request reaches a handler: the reply is `Forbidden` ("Count is not
   allowed for alice."), `-r` exits 1, and the attempt is audited `Refused` with its request type. A policy that throws
-  refuses too. A remote `Help()` lists only what the caller passes.
+  refuses too. A remote `Help()` lists only what the caller passes. The policies are awaited, so a policy handler that
+  waits for I/O holds no thread meanwhile.
 * **An unknown policy name stops the app at startup**: `RunOrProcessAsync` (both branches) and the host's start throw
   `InvalidOperationException` "No authorization policy named 'Nope' is registered
   (MapAttach<CountQuery>().RequireAuthorization)." before any line runs or the pipe listens.
+* **Mappings and their `RequireAuthorization` come first**, before `RunOrProcessAsync` (or the host's start), since
+  that is when the policy names are checked. A later `RequireAuthorization` throws `InvalidOperationException`
+  "RequireAuthorization must be called before the host runs: its policy names are checked when RunOrProcessAsync or
+  the host's start begins (MapAttach<CountQuery>().RequireAuthorization)." and the mapping gains no check.
 * **Only a host's mapping takes it.** A console app's `app.MapAttach<T>()` has no container to hold policies, so
   `RequireAuthorization` throws there; such an app uses `.Require(...)`.
 * **`-p` is not checked.** Lines run with `-p` are the app's own run, like a console app's; policies guard the pipe.

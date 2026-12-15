@@ -10,8 +10,9 @@ namespace Commandeer.Cmd.Attach;
 /// The requests the attach pipe may reach, checked against the app's commands at startup: the mapped ones, each with
 /// the mappings (<see cref="AttachRequestBuilder"/>) that cover it, plus <c>Help</c> and <c>Exit</c>, which are always
 /// reachable and need no check (design D31, D32). Parsing with <see cref="Commands"/> refuses everything else as an
-/// unknown command, with "did you mean" only among the mapped ones; <see cref="Admits"/> runs the checks of one line's
-/// request type, and <see cref="For"/> gives what one caller may run now. Checks run for each line, never cached (D34).
+/// unknown command, with "did you mean" only among the mapped ones; <see cref="AdmitsAsync"/> runs the checks of one
+/// line's request type, and <see cref="ForAsync"/> gives what one caller may run now. Checks run for each line, never
+/// cached (D34), and are awaited, so a check waiting for I/O holds no thread (D35).
 /// </summary>
 internal sealed class AttachMap
 {
@@ -78,12 +79,15 @@ internal sealed class AttachMap
     /// among them (design D31). It runs the checks of every mapped type, so the server calls it only for those lines.
     /// </summary>
     /// <param name="caller">The connection's caller.</param>
-    /// <returns>The commands, for parsing, and the list <c>Help()</c> answers with.</returns>
-    public (ConsoleCommands Commands, IReadOnlyList<CommandInfo> Help) For(ClaimsPrincipal caller)
+    /// <returns>A task that completes with the commands, for parsing, and the list <c>Help()</c> answers with.</returns>
+    public async Task<(ConsoleCommands Commands, IReadOnlyList<CommandInfo> Help)> ForAsync(ClaimsPrincipal caller)
     {
-        var allowed = _mappings
-            .Where(mapping => mapping.Value.All(builder => builder.Admits(caller)))
-            .Select(mapping => mapping.Key);
+        var allowed = new List<Type>();
+        foreach (var (type, covering) in _mappings)
+        {
+            if (await AdmitsAllAsync(covering, caller))
+                allowed.Add(type);
+        }
 
         var commands = Commands.Restrict(allowed);
         var help = commands.All.OrderBy(c => c.Name is "Help" ? 1 : c.Name is "Exit" ? 2 : 0).ToList().AsReadOnly();
@@ -96,9 +100,9 @@ internal sealed class AttachMap
     /// </summary>
     /// <param name="type">The line's request type, one of the mapped ones.</param>
     /// <param name="caller">The connection's caller.</param>
-    /// <returns>False when the type is not mapped, or a check fails or throws.</returns>
-    public bool Admits(Type type, ClaimsPrincipal caller) =>
-        _mappings.TryGetValue(type, out var covering) && covering.All(builder => builder.Admits(caller));
+    /// <returns>A task that completes with false when the type is not mapped, or a check fails or throws.</returns>
+    public async Task<bool> AdmitsAsync(Type type, ClaimsPrincipal caller) =>
+        _mappings.TryGetValue(type, out var covering) && await AdmitsAllAsync(covering, caller);
 
     /// <summary>
     /// The mapped request type a line names, also when its arguments do not parse, so a caller who may not run it is
@@ -123,6 +127,23 @@ internal sealed class AttachMap
     /// <param name="type">A request type of the app.</param>
     /// <returns>The name, or the type's name when it is not a command.</returns>
     public string NameOf(Type type) => _names.TryGetValue(type, out var name) ? name : type.Name;
+
+    /// <summary>
+    /// Whether <paramref name="caller"/> passes every mapping in <paramref name="covering"/>, one after another.
+    /// </summary>
+    /// <param name="covering">The mappings that cover one request type.</param>
+    /// <param name="caller">The connection's caller.</param>
+    /// <returns>A task that completes with false at the first mapping that refuses.</returns>
+    private static async Task<bool> AdmitsAllAsync(IReadOnlyList<AttachRequestBuilder> covering, ClaimsPrincipal caller)
+    {
+        foreach (var builder in covering)
+        {
+            if (!await builder.AdmitsAsync(caller))
+                return false;
+        }
+
+        return true;
+    }
 
     private static bool IsQuery(Type type) =>
         type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IQuery<>));
