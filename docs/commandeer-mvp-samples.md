@@ -439,16 +439,20 @@ When the app runs under another account (an IIS application pool, a service acco
 ### 4.4 The integration test
 
 ```csharp
-await using var web = await WeatherWebProcess.StartAsync();               // W3: real Kestrel on a free port
+await using var app = await WeatherWebProcess.StartAsync();               // W3: real Kestrel on a free port
 
-var added = await Cli.RunAsync("WeatherWeb", "-r", "AddReading(Oslo, 2027-01-10T12:00, -4, 0, 100)");
-var forecast = await web.Http.GetFromJsonAsync<WeatherForecast>("/api/forecast?city=Oslo&days=1");
+var added = await Cli.RunAsync("-r", AddReadingLine, "--pid", app.Id.ToString());   // AddReading(Oslo, <today>T12:00, -4, 0, 100)
+var noon = await NoonInOsloAsync(app);                                    // GET /api/forecast?city=Oslo&days=1, its 12:00 hour
 
-Assert.That(added.ExitCode, Is.Zero);
-Assert.That(forecast!.Hours, Has.Some.Matches<HourlyWeather>(h => h.TemperatureC == -4));
+Assert.That(added.Code, Is.EqualTo(0), added.Error);
+Assert.That(noon, Is.EqualTo(new HourlyWeather(Noon, -4, 0, 100)));
 ```
 
-The test takes a free port, starts the built app with `--urls http://127.0.0.1:<port>` and `Weather__OpsRole` set to a group the test account has, waits for `GET /health`, and passes `--pid` to every `-r` (design D35). It runs on both CI jobs and in `nightctl gate -Linux`.
+`WeatherWebProcess` runs the built apphost from the test output folder and `Cli.RunAsync(args)` runs it again as a
+second process, returning the exit code, stdout and stderr (`WeatherWebProcessTests`, W3). The test takes a free port,
+starts the built app with `--urls http://127.0.0.1:<port>` and `Weather__OpsRole` set to a group the test account has,
+waits for `GET /health`, and passes `--pid` to every `-r` (design D35). It runs on both CI jobs and in
+`nightctl gate -Linux`.
 
 ---
 

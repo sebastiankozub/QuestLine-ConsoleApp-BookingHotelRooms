@@ -11,7 +11,7 @@ framework code may depend on their types.
 | `WeatherDesktop` | a WinForms window that hosts the session and draws a forecast as a chart (Windows only) |
 | `WeatherDesktopTest` | its tests: the chart series, the log lines and auto-complete, and `-r` from a terminal, without a window |
 | `WeatherWeb` | an ASP.NET minimal API on the same handlers with a chart page, questioned with `-r` and `-p` |
-| `WeatherWebTest` | its tests, on `WebApplicationFactory`: the endpoints and their problem responses, the chart page and its vendored Chart.js, the shared singletons and the attach pipe's mappings |
+| `WeatherWebTest` | its tests, on `WebApplicationFactory`: the endpoints and their problem responses, the chart page and its vendored Chart.js, the shared singletons and the attach pipe's mappings; and the process tests (`WeatherWebProcessTests`), which run the built app and drive it with `-r` and `-p` from a second process |
 
 ## The library
 
@@ -160,24 +160,51 @@ await app.RunOrProcessAsync(args);                                           // 
 The app references Commandeer only through `Commandeer.Asp`. Besides the library's commands it has its own query,
 `Requests()`: how many `/api/cities` and `/api/forecast` requests it answered.
 
-With the app stopped, `-p` runs a line with the app's services and configuration and starts no web server:
+### From another window
+
+While the app runs, a second window questions it with `-r` from the build output, and once it is stopped, runs lines
+with `-p`. Queries are open to any caller the pipe admits (processes of the app's own account). `AddReading` needs the
+`Ops` policy, which requires the role `Weather:OpsRole` names (`ops` by default, in `appsettings.json`): for a `-r`
+caller the roles are the groups of its account, so the default refuses it with `Forbidden` and exit code 1. Window 1
+therefore starts the app with a group the account has:
 
 ```powershell
-dotnet run --project samples/Weather/WeatherWeb --no-launch-profile -- -p "Cities()"
+$env:Weather__OpsRole = 'BUILTIN\Users'
+dotnet run --project samples/Weather/WeatherWeb
 ```
 
-While it runs, a second terminal questions it with `-r` from the build output (`bin/Debug/net8.0`). After two
-`curl http://localhost:5280/api/cities` on a fresh app with no page open, `Requests()` answers 2 (an open chart page
-adds one every five seconds). With the chart page open on Oslo, the reading below shows at 12:00 within five seconds,
-once the `Ops` policy lets it through (see below):
+```bash
+Weather__OpsRole=$(id -gn) dotnet run --project samples/Weather/WeatherWeb
+```
+
+Window 2 goes to the build output and sends lines (in bash `./WeatherWeb`, `$?`, `curl` and `$(date +%F)` in place of
+`.\WeatherWeb.exe`, `$LASTEXITCODE`, `curl.exe` and `$(Get-Date -Format yyyy-MM-dd)`). Each `-r` prints the JSON reply
+and sets the exit code (A3, design D27): 0 success, 1 a failed result, 2 a line that does not parse, 70 no running app.
 
 ```powershell
-.\WeatherWeb.exe -r "Requests()"
-.\WeatherWeb.exe -r "AddReading(Oslo, $(Get-Date -Format yyyy-MM-dd)T12:00, -4, 0, 100)"
+cd samples/Weather/WeatherWeb/bin/Debug/net8.0
+curl.exe http://localhost:5280/api/cities
+curl.exe http://localhost:5280/api/cities
+.\WeatherWeb.exe -r "Requests()"; $LASTEXITCODE                  # "value":2, then 0
+.\WeatherWeb.exe -r "AddReading(Oslo, $(Get-Date -Format yyyy-MM-dd)T12:00, -4, 0, 100)"; $LASTEXITCODE    # 0
+curl.exe "http://localhost:5280/api/forecast?city=Oslo&days=1"   # 12:00 is -4 °C, 0 mm, 100 %
+.\WeatherWeb.exe -r "Forecast(Atlantis, 1)"; $LASTEXITCODE       # "code":"NotFound", then 1
+.\WeatherWeb.exe -r "Forecast(Oslo"; $LASTEXITCODE               # "kind":"parseError", then 2
 ```
 
-Queries are open to any caller the pipe admits (processes of the app's own account). `AddReading` needs the `Ops`
-policy, which requires the role `Weather:OpsRole` names (`ops` by default, in `appsettings.json`): for a `-r` caller
-the roles are the groups of its account, so the default refuses it with `Forbidden` and exit code 1. Name a group the
-account has to let it through, for example `Weather__OpsRole=BUILTIN\Users` on Windows, or the primary group
-(`id -gn`) on Linux.
+`Requests()` answers 2 on a fresh app with no page open: the counter the two HTTP calls changed, in the running
+process (an open chart page adds one every five seconds). With the chart page open on Oslo, the reading shows at 12:00
+within five seconds. Started without `Weather__OpsRole`, the same `AddReading` gives `"code":"Forbidden"` and 1, and
+the forecast keeps its 12:00 hour.
+
+Then stop the app in window 1 (Ctrl+C). `-p` runs a line in a new process with the app's services and configuration
+and starts no web server, so nothing listens on the port; `-r` now finds no app:
+
+```powershell
+.\WeatherWeb.exe -p "Cities()"; $LASTEXITCODE                    # the cities, then 0
+.\WeatherWeb.exe -r "Cities()"; $LASTEXITCODE                    # No running WeatherWeb accepts -r. ..., then 70
+```
+
+`WeatherWebProcessTests` does the same with real processes on both CI jobs: it starts the built `WeatherWeb` on a free
+port (`WeatherWebProcess`), waits for `GET /health`, and runs `-r` (always with `--pid`) and `-p` as a second process
+(`Cli`).

@@ -87,8 +87,9 @@ await app.RunOrProcessAsync(args);                                   // -p: run 
 
 Slice R4 built on these answers and answered points 6 and 7 with its tests (state: `Commandeer.Asp` hosts `-p` and
 the attach pipe in any generic host); the weather web sample follows them: `samples/Weather/WeatherWeb` (W1, its
-`Program.cs` and the "The web app" section of `samples/Weather/README.md`), with its chart page and process tests to come
-(W2, W3).
+`Program.cs` and the "The web app" section of `samples/Weather/README.md`), with its chart page (done, W2) and its process
+tests (done, W3): `WeatherWebProcessTests` starts the built app on a free port and drives it with `-r` (always with
+`--pid`) and `-p` from a second process, on both CI jobs.
 
 ## 5. What it does not do
 
