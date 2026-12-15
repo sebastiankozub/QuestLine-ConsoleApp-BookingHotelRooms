@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Pipes;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -11,11 +12,12 @@ namespace Commandeer.Cmd.Attach;
 /// Where the attach pipe of an app is, per operating system (design D30): on Windows the named pipe
 /// <c>commandeer.&lt;app&gt;.&lt;pid&gt;</c>, owned by the current user, with an ACL that admits that user (and the
 /// operators group, if set) and denies NETWORK; elsewhere a Unix domain socket <c>&lt;app&gt;.&lt;pid&gt;.sock</c> in
-/// <c>$XDG_RUNTIME_DIR/commandeer/</c> (or <c>/tmp/commandeer-&lt;uid&gt;/</c>), folder 0700 and socket 0600, or 0750 and
-/// 0660 with the operators group as their group; a folder that exists already is never tightened (D34). Only Windows and
-/// Linux are targets: elsewhere every caller is anonymous and the client trusts no socket. Opens the server side
-/// (<see cref="Listen(string, int, string?)"/>) and the client side (<see cref="ConnectAsync"/>), which only talks to a
-/// pipe its app's process holds for this user (R8).
+/// <c>$XDG_RUNTIME_DIR/commandeer/</c> (or <c>/tmp/commandeer-&lt;uid&gt;/</c>), folder 0700 and socket 0600, or 0750
+/// and 0660 with the operators group as their group; a folder that exists already is never tightened (D34). Only
+/// Windows and Linux are targets: elsewhere every caller is anonymous and the client trusts no socket. Opens the server
+/// side (<see cref="Listen(string, int, string?)"/>) and the client side
+/// (<see cref="ConnectAsync(string, int, AttachAccount?, TimeSpan, CancellationToken)"/>), which only talks to a pipe
+/// its app's process holds for this user (R8).
 /// </summary>
 internal static class AttachEndpoint
 {
@@ -32,7 +34,7 @@ internal static class AttachEndpoint
 
     /// <summary>
     /// The start of the Windows pipe names of an app's instances, before the pid (<see cref="PipeName"/>), for listing
-    /// them (<see cref="Instances"/>).
+    /// them (<see cref="Instances(string)"/>).
     /// </summary>
     /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>).</param>
     /// <returns><c>commandeer.&lt;app&gt;.</c>.</returns>
@@ -83,13 +85,16 @@ internal static class AttachEndpoint
     /// <summary>Whether an app's instance has its attach pipe open now.</summary>
     /// <param name="appName">The app's name.</param>
     /// <param name="processId">The process id of the running app.</param>
+    /// <param name="appAccount">
+    /// On Linux an app account whose socket folder is looked in too (<see cref="SocketPathOf"/>); none when null.
+    /// </param>
     /// <returns>True when the pipe is listed in <c>\\.\pipe\</c>, or the socket file exists.</returns>
-    public static bool Exists(string appName, int processId)
+    public static bool Exists(string appName, int processId, AttachAccount? appAccount = null)
     {
-        var endpoint = Describe(appName, processId);
-
         if (!OperatingSystem.IsWindows())
-            return File.Exists(endpoint);
+            return File.Exists(SocketPathOf(appName, processId, appAccount));
+
+        var endpoint = Describe(appName, processId);
 
         // listing the pipes does not take an instance, as opening one would
         return Directory.EnumerateFiles(PipeFolder)
@@ -107,8 +112,26 @@ internal static class AttachEndpoint
     /// </summary>
     /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>).</param>
     /// <returns>The process ids, in ascending order; empty when none listens.</returns>
-    public static IReadOnlyList<int> Instances(string appName)
+    public static IReadOnlyList<int> Instances(string appName) => Instances(appName, appAccount: null, out _);
+
+    /// <summary>
+    /// The process ids of an app's instances as <see cref="Instances(string)"/> lists them, and on Linux also those in the
+    /// socket folder of <paramref name="appAccount"/> (<see cref="AttachAccount.SocketFolder"/>, R11): an app under
+    /// another account keeps its socket there. A folder of that account that does not exist holds nothing; one that
+    /// exists but cannot be listed is reported in <paramref name="unreadable"/>, and the own folder's instances are still
+    /// returned. On Windows the app account changes nothing here: the pipes listed are those that admit this user.
+    /// </summary>
+    /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>).</param>
+    /// <param name="appAccount">The app account the client also trusts; none when null.</param>
+    /// <param name="unreadable">
+    /// <c>cannot open &lt;folder&gt;: &lt;reason&gt;</c> when the app account's folder exists but cannot be listed
+    /// (<c>permission denied</c>, or the system's message); otherwise null.
+    /// </param>
+    /// <returns>The process ids, in ascending order; empty when none listens.</returns>
+    internal static IReadOnlyList<int> Instances(string appName, AttachAccount? appAccount, out string? unreadable)
     {
+        unreadable = null;
+
         if (OperatingSystem.IsWindows())
         {
             var pipes = Pids(Directory.EnumerateFiles(PipeFolder).Select(Path.GetFileName), PipePrefix(appName), suffix: "",
@@ -123,13 +146,60 @@ internal static class AttachEndpoint
             return admitted;
         }
 
-        var folder = Path.GetDirectoryName(Describe(appName, 0))!;
+        var own = Listening(appName, Path.GetDirectoryName(Describe(appName, 0))!);
+        if (appAccount?.SocketFolder is not { } folder)
+            return own;
+
+        try
+        {
+            return own.Concat(Listening(appName, folder)).Distinct().Order().ToList();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            unreadable = $"cannot open {folder}: permission denied";
+        }
+        catch (IOException ex)
+        {
+            unreadable = $"cannot open {folder}: {ex.Message}";
+        }
+
+        return own;
+    }
+
+    /// <summary>The pids of an app's sockets in one folder that accept a connection (<see cref="IsListening"/>).</summary>
+    /// <param name="appName">The app's name.</param>
+    /// <param name="folder">The socket folder.</param>
+    /// <returns>The pids, in ascending order; empty when the folder does not exist.</returns>
+    /// <exception cref="UnauthorizedAccessException">The folder exists but cannot be listed.</exception>
+    /// <exception cref="IOException">The folder cannot be read for another reason.</exception>
+    private static List<int> Listening(string appName, string folder)
+    {
         if (!Directory.Exists(folder))
             return [];
 
         var candidates = Pids(Directory.EnumerateFiles(folder).Select(Path.GetFileName), appName + ".", ".sock",
             StringComparison.Ordinal);
-        return candidates.Where(pid => IsListening(Describe(appName, pid))).ToList();
+        return candidates.Where(pid => IsListening(Path.Combine(folder, $"{appName}.{pid}.sock"))).ToList();
+    }
+
+    /// <summary>
+    /// The socket path of an app's instance on Linux, for a client that may also trust an app account: the path in the
+    /// user's own folder (<see cref="Describe"/>) when that file exists or no app account is given, else the path in
+    /// the app account's folder when that file exists, so the client connects where
+    /// <see cref="Instances(string, AttachAccount?, out string?)"/> found the instance.
+    /// </summary>
+    /// <param name="appName">The app's name.</param>
+    /// <param name="processId">The process id of the running app.</param>
+    /// <param name="appAccount">The app account the client also trusts; none when null.</param>
+    /// <returns>The socket path to connect to.</returns>
+    internal static string SocketPathOf(string appName, int processId, AttachAccount? appAccount)
+    {
+        var own = Describe(appName, processId);
+        if (appAccount?.SocketFolder is not { } folder || File.Exists(own))
+            return own;
+
+        var theirs = Path.Combine(folder, $"{appName}.{processId}.sock");
+        return File.Exists(theirs) ? theirs : own;
     }
 
     // the pids of the names that are prefix, digits, suffix
@@ -168,8 +238,9 @@ internal static class AttachEndpoint
     /// <summary>
     /// Whether a Windows pipe lets this user in: a probe connects and leaves at once, as <see cref="IsListening"/> does
     /// on Linux (the server reads no request and closes that connection). A pipe of another user refuses with
-    /// <see cref="UnauthorizedAccessException"/>; a pipe whose instances are all busy, or that is gone by now, counts, and
-    /// the client's own connect (<see cref="ConnectAsync"/>) decides.
+    /// <see cref="UnauthorizedAccessException"/>; a pipe whose instances are all busy, or that is gone by now, counts,
+    /// and the client's own connect
+    /// (<see cref="ConnectAsync(string, int, AttachAccount?, TimeSpan, CancellationToken)"/>) decides.
     /// </summary>
     /// <param name="pipeName">The pipe's name (<see cref="PipeName"/>).</param>
     /// <returns>False only when the pipe refused this user.</returns>
@@ -264,6 +335,43 @@ internal static class AttachEndpoint
     }
 
     /// <summary>
+    /// Finds the app account the <c>-r</c> client also trusts (<see cref="AttachOptions.AppAccount"/>, <c>--app-account</c>,
+    /// R11): on Windows its SID through <see cref="NTAccount.Translate"/> (a name such as <c>CONTOSO\svc-orders</c> or
+    /// <c>IIS AppPool\orders</c>), on Linux its uid through <c>getpwnam_r</c> (<see cref="UnixAccounts.UserId(string)"/>)
+    /// and its socket folder (<see cref="AccountFolder"/>).
+    /// </summary>
+    /// <param name="name">The account's name, as given.</param>
+    /// <returns>The account; null when the system knows no such account (the client's 64, design D35).</returns>
+    internal static AttachAccount? ResolveAccount(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                var sid = (SecurityIdentifier)new NTAccount(name).Translate(typeof(SecurityIdentifier));
+                return new AttachAccount(name, sid.Value, SocketFolder: null);
+            }
+            catch (Exception ex) when (ex is IdentityNotMappedException or ArgumentException or SystemException)
+            {
+                return null;
+            }
+        }
+
+        return UnixAccounts.UserId(name) is { } uid
+            ? new AttachAccount(name, uid.ToString(CultureInfo.InvariantCulture), AccountFolder(uid))
+            : null;
+    }
+
+    /// <summary>
+    /// The socket folder of another account on Linux, which the client lists beside its own when it trusts that account:
+    /// <c>/tmp/commandeer-&lt;uid&gt;</c> (design D35). Replaced by tests that need a folder they cannot open.
+    /// </summary>
+    internal static Func<uint, string> AccountFolder { get; set; } = uid => $"/tmp/commandeer-{uid}";
+
+    /// <summary>
     /// The security of a Windows pipe: owned by the current user, full control for that user, read and write for the
     /// operators group if given, a deny for NETWORK (S-1-5-2), and nobody else.
     /// </summary>
@@ -290,8 +398,8 @@ internal static class AttachEndpoint
 
     /// <summary>
     /// Connects to an app's attach pipe as a client, and checks that the pipe is the app's before anything is sent
-    /// (<see cref="IsTrusted"/>): Windows pipe names are visible machine-wide, so another user could create one by the
-    /// app's name first.
+    /// (<see cref="IsTrusted(Stream, int, uint, AttachAccount?)"/>): Windows pipe names are visible machine-wide, so
+    /// another user could create one by the app's name first.
     /// </summary>
     /// <param name="appName">The app's name.</param>
     /// <param name="processId">The process id of the running app.</param>
@@ -302,7 +410,28 @@ internal static class AttachEndpoint
     /// <exception cref="UnauthorizedAccessException">The pipe belongs to another user, whose ACL refuses this one (Windows).</exception>
     /// <exception cref="SocketException">The socket does not exist or refused the connection (Linux).</exception>
     /// <exception cref="UntrustedPipeException">The pipe is not held by that process, or not for this user.</exception>
-    public static async Task<Stream> ConnectAsync(string appName, int processId, TimeSpan timeout, CancellationToken cancellationToken)
+    public static Task<Stream> ConnectAsync(string appName, int processId, TimeSpan timeout, CancellationToken cancellationToken) =>
+        ConnectAsync(appName, processId, appAccount: null, timeout, cancellationToken);
+
+    /// <summary>
+    /// Connects to an app's attach pipe as <see cref="ConnectAsync(string, int, TimeSpan, CancellationToken)"/> does, and
+    /// also trusts a pipe owned by <paramref name="appAccount"/> (R11); on Linux the socket may then be in that account's
+    /// folder (<see cref="SocketPathOf"/>).
+    /// </summary>
+    /// <param name="appName">The app's name.</param>
+    /// <param name="processId">The process id of the running app.</param>
+    /// <param name="appAccount">The app account the client also trusts; none when null.</param>
+    /// <param name="timeout">How long to wait for the pipe to accept.</param>
+    /// <param name="cancellationToken">Cancels the wait.</param>
+    /// <returns>The connected stream.</returns>
+    /// <exception cref="TimeoutException">The pipe did not accept in time (Windows).</exception>
+    /// <exception cref="UnauthorizedAccessException">The pipe's ACL refuses this user (Windows).</exception>
+    /// <exception cref="SocketException">The socket does not exist or refused the connection (Linux).</exception>
+    /// <exception cref="UntrustedPipeException">
+    /// The pipe is not held by that process, or its owner is neither this user nor <paramref name="appAccount"/>.
+    /// </exception>
+    public static async Task<Stream> ConnectAsync(
+        string appName, int processId, AttachAccount? appAccount, TimeSpan timeout, CancellationToken cancellationToken)
     {
         Stream stream;
         if (OperatingSystem.IsWindows())
@@ -325,7 +454,8 @@ internal static class AttachEndpoint
             var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             try
             {
-                await socket.ConnectAsync(new UnixDomainSocketEndPoint(Describe(appName, processId)), cancellationToken);
+                await socket.ConnectAsync(
+                    new UnixDomainSocketEndPoint(SocketPathOf(appName, processId, appAccount)), cancellationToken);
             }
             catch
             {
@@ -336,7 +466,7 @@ internal static class AttachEndpoint
             stream = new NetworkStream(socket, ownsSocket: true);
         }
 
-        if (!IsTrusted(stream, processId, TrustedUserId()))
+        if (!IsTrusted(stream, processId, TrustedUserId(), appAccount))
         {
             await stream.DisposeAsync();
             throw new UntrustedPipeException(appName, processId);
@@ -346,35 +476,26 @@ internal static class AttachEndpoint
     }
 
     /// <summary>
-    /// Whether a connected client stream is the attach pipe of process <paramref name="processId"/> for this user: on
-    /// Windows the pipe's server process (<c>GetNamedPipeServerProcessId</c>) is that process and the pipe's owner is the
-    /// current user; on Linux the socket's peer (<c>SO_PEERCRED</c>) is that process and runs as
-    /// <paramref name="userId"/>.
+    /// Whether a connected client stream is the attach pipe of process <paramref name="processId"/> for this user or the
+    /// app account: on Windows the pipe's server process (<c>GetNamedPipeServerProcessId</c>) is that process and the
+    /// pipe's owner is the current user or <paramref name="appAccount"/>; on Linux the socket's peer
+    /// (<c>SO_PEERCRED</c>) is that process and runs as <paramref name="userId"/> or as <paramref name="appAccount"/>. The
+    /// decision itself is <see cref="IsTrusted(int, string, int, string, string?)"/>.
     /// </summary>
     /// <param name="stream">The client side of the connection.</param>
     /// <param name="processId">The pid the client chose.</param>
     /// <param name="userId">The uid the peer must have on Linux (the current user's; another in tests); unused on Windows.</param>
+    /// <param name="appAccount">The app account trusted besides the user (R11); none when null.</param>
     /// <returns>True when the pipe can be trusted with the user's lines.</returns>
-    internal static bool IsTrusted(Stream stream, int processId, uint userId)
+    internal static bool IsTrusted(Stream stream, int processId, uint userId, AttachAccount? appAccount = null)
     {
         try
         {
-            if (OperatingSystem.IsWindows())
-            {
-                if (stream is not NamedPipeClientStream pipe
-                    || !GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var serverProcessId)
-                    || serverProcessId != (uint)processId)
-                    return false;
+            if (ServerOf(stream) is not { } server)
+                return false;
 
-                using var identity = WindowsIdentity.GetCurrent();
-                return pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner
-                    && owner == identity.User;
-            }
-
-            return stream is NetworkStream network
-                && UnixAccounts.PeerCredentials(network.Socket) is { } peer
-                && peer.Pid == processId
-                && peer.Uid == userId;
+            var own = OperatingSystem.IsWindows() ? CurrentUserSid() : userId.ToString(CultureInfo.InvariantCulture);
+            return IsTrusted(server.ProcessId, server.Owner, processId, own, appAccount?.Owner);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SocketException or SystemException)
         {
@@ -382,13 +503,63 @@ internal static class AttachEndpoint
         }
     }
 
+    /// <summary>
+    /// The client's trust decision (R8, R11, design D30, D35): a pipe is trusted only when its server process is the pid
+    /// the client chose and its owner is the client's own account or, when one is given, the app account. A squatter's
+    /// pipe fails the first test, a third account's the second, whatever the app account.
+    /// </summary>
+    /// <param name="serverProcessId">The pipe's server process, as the system reports it.</param>
+    /// <param name="owner">The pipe's owner: a SID value on Windows, a uid in decimal on Linux.</param>
+    /// <param name="processId">The pid the client chose.</param>
+    /// <param name="ownAccount">The client's own account, in the form of <paramref name="owner"/>.</param>
+    /// <param name="appAccount">The app account (<see cref="AttachAccount.Owner"/>); none when null.</param>
+    /// <returns>True when the pipe can be trusted with the user's lines.</returns>
+    internal static bool IsTrusted(int serverProcessId, string owner, int processId, string ownAccount, string? appAccount) =>
+        serverProcessId == processId
+        && (string.Equals(owner, ownAccount, StringComparison.Ordinal)
+            || (appAccount is not null && string.Equals(owner, appAccount, StringComparison.Ordinal)));
+
+    /// <summary>
+    /// The server process and owner of a connected client stream: on Windows from <c>GetNamedPipeServerProcessId</c> and
+    /// the pipe's owner SID, on Linux from the socket's peer credentials (<c>SO_PEERCRED</c>).
+    /// </summary>
+    /// <param name="stream">The client side of the connection.</param>
+    /// <returns>The pid and the owner (SID value or uid); null when the system gives none.</returns>
+    private static (int ProcessId, string Owner)? ServerOf(Stream stream)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            if (stream is not NamedPipeClientStream pipe
+                || !GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var serverProcessId))
+                return null;
+
+            return pipe.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) is SecurityIdentifier owner
+                ? ((int)serverProcessId, owner.Value)
+                : null;
+        }
+
+        return stream is NetworkStream network && UnixAccounts.PeerCredentials(network.Socket) is { } peer
+            ? (peer.Pid, peer.Uid.ToString(CultureInfo.InvariantCulture))
+            : null;
+    }
+
+    /// <summary>The current user's SID value on Windows, as a pipe's owner reads.</summary>
+    /// <returns>The SID, such as <c>S-1-5-21-...</c>.</returns>
+    [SupportedOSPlatform("windows")]
+    private static string CurrentUserSid()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return identity.User!.Value;
+    }
+
     /// <summary>The current user's uid on Linux and other Unix systems.</summary>
     /// <returns>The uid.</returns>
     public static uint UserId() => OperatingSystem.IsWindows() ? 0 : UnixAccounts.UserId();
 
     /// <summary>
-    /// The uid whose socket <see cref="ConnectAsync"/> trusts on Linux: <see cref="UserId"/>, replaced by tests that make
-    /// the client see a socket of another user (design D34).
+    /// The uid whose socket <see cref="ConnectAsync(string, int, AttachAccount?, TimeSpan, CancellationToken)"/> trusts
+    /// on Linux: <see cref="UserId"/>, replaced by tests that make the client see a socket of another user (design
+    /// D34).
     /// </summary>
     internal static Func<uint> TrustedUserId { get; set; } = UserId;
 
@@ -576,8 +747,8 @@ internal abstract class AttachListener : IAsyncDisposable
 }
 
 /// <summary>
-/// The attach pipe a client connected to is not held by the app's process for this user (<see cref="AttachEndpoint.IsTrusted"/>):
-/// nothing was sent to it.
+/// The attach pipe a client connected to is not held by the app's process for this user
+/// (<see cref="AttachEndpoint.IsTrusted(Stream, int, uint, AttachAccount?)"/>): nothing was sent to it.
 /// </summary>
 /// <param name="appName">The app's name.</param>
 /// <param name="processId">The pid the client chose.</param>

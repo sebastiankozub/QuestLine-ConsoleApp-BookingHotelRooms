@@ -24,6 +24,7 @@ internal static class AttachPrompt
     /// <summary>Runs the prompt and returns the exit code.</summary>
     /// <param name="arguments">The client's switches, without misuse, with <see cref="ClientArguments.IsPrompt"/>.</param>
     /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>) the instance is found by.</param>
+    /// <param name="appAccount">The app account trusted besides the user (R11); none when null.</param>
     /// <param name="input">Where the lines are read from (stdin, or the parent console's input).</param>
     /// <param name="output">Where the prompt and each reply go (stdout).</param>
     /// <param name="error">Where the client's own messages go (stderr).</param>
@@ -35,10 +36,11 @@ internal static class AttachPrompt
     /// instance, busy and several come before any prompt.
     /// </returns>
     public static async Task<int> RunAsync(
-        ClientArguments arguments, string appName, TextReader input, TextWriter output, TextWriter error,
-        CancellationToken cancellationToken = default)
+        ClientArguments arguments, string appName, AttachAccount? appAccount, TextReader input, TextWriter output,
+        TextWriter error, CancellationToken cancellationToken = default)
     {
-        var (connection, processId, code) = await AttachClient.OpenAsync(arguments, appName, error, cancellationToken);
+        var (connection, processId, code) =
+            await AttachClient.OpenAsync(arguments, appName, appAccount, error, cancellationToken);
         if (connection is null)
             return code;
 
@@ -72,7 +74,7 @@ internal static class AttachPrompt
                     if (exit)
                         return ExitCodes.Success;
 
-                    var reopened = await ReconnectAsync(link, appName, processId, cancellationToken);
+                    var reopened = await ReconnectAsync(link, appName, processId, appAccount, cancellationToken);
                     if (reopened is null || !await reopened.Connection.WriteAsync(line, cancellationToken))
                     {
                         if (reopened is not null)
@@ -123,17 +125,18 @@ internal static class AttachPrompt
     /// <param name="old">The closed link.</param>
     /// <param name="appName">The app's name.</param>
     /// <param name="processId">The instance's process id.</param>
+    /// <param name="appAccount">The app account trusted besides the user; none when null.</param>
     /// <param name="cancellationToken">Cancels the connection.</param>
     /// <returns>The new link; null when the app is gone or does not accept the connection.</returns>
     private static async Task<Link?> ReconnectAsync(
-        Link old, string appName, int processId, CancellationToken cancellationToken)
+        Link old, string appName, int processId, AttachAccount? appAccount, CancellationToken cancellationToken)
     {
         await old.DisposeAsync();
 
-        if (!AttachEndpoint.Exists(appName, processId))
+        if (!AttachEndpoint.Exists(appName, processId, appAccount))
             return null;
 
-        var connection = await AttachClient.TryConnectAsync(appName, processId, cancellationToken);
+        var connection = await AttachClient.TryConnectAsync(appName, processId, appAccount, cancellationToken);
         return connection is null ? null : new Link(connection, cancellationToken);
     }
 

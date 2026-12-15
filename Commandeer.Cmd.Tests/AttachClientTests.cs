@@ -460,6 +460,8 @@ public class AttachClientTests
     [TestCase(new[] { "-r", "A()", "--timeout", "-1" }, "--timeout")]
     [TestCase(new[] { "-r", "A()", "--timeout", "1.5" }, "--timeout")]
     [TestCase(new[] { "-r", "A()", "--timeout", "-r" }, "--timeout")]
+    [TestCase(new[] { "-r", "A()", "--app-account" }, "--app-account takes an account name: -r \"Command(...)\" --app-account <name>.")]
+    [TestCase(new[] { "-r", "A()", "--app-account", "--pid", "3" }, "--app-account takes an account name: -r \"Command(...)\" --app-account <name>.")]
     public async Task Misused_switches_give_64(string[] args, string named)
     {
         var script = Script("Note(a)");
@@ -487,6 +489,8 @@ public class AttachClientTests
     [TestCase(new[] { "-r", "A()", "--output=json" },
         "--output takes its value after a space: write '--output json', not '--output=json'.")]
     [TestCase(new[] { "-r", "A()", "--continue=1" }, "--continue takes no value.")]
+    [TestCase(new[] { "-r", "A()", "--app-account=alice" },
+        "--app-account takes its value after a space: write '--app-account alice', not '--app-account=alice'.")]
     public async Task Switch_with_equals_gives_64(string[] args, string message)
     {
         await using var session = await StartAppAsync();
@@ -519,6 +523,99 @@ public class AttachClientTests
             Assert.That(_error.ToString().Trim().Split(Environment.NewLine), Has.Length.EqualTo(1), "one message");
             Assert.That(_error.ToString(), Does.StartWith(message), "the first misuse, left to right");
             Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
+        });
+    }
+
+    // R11: the own account named as the app account still resolves, and the own pipe is still trusted
+    [TestCase("Win", IncludePlatform = "Win")]
+    [TestCase("Linux", IncludePlatform = "Linux")]
+    public async Task App_account_of_own_user_runs_the_line(string platform)
+    {
+        await using var session = await StartAppAsync();
+
+        var code = await Client("-r", "Note(a)", "--app-account", CurrentUser.Name);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0), _error.ToString());
+            Assert.That(_error.ToString(), Is.Empty);
+            Assert.That(Json(OutLines().Single()).GetProperty("line").GetString(), Is.EqualTo("Note(a)"));
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("a") }));
+        });
+    }
+
+    [Test]
+    public async Task App_account_switch_wins_over_the_option()
+    {
+        await using var session = await StartAppAsync();
+
+        // the option names no account: were it read, the client would stop with 64
+        var code = await Client(o =>
+        {
+            o.AppName = _appName;
+            o.AppAccount = "nobody-r11-option";
+        }, "-r", "Note(a)", "--app-account", CurrentUser.Name);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0), _error.ToString());
+            Assert.That(_error.ToString(), Is.Empty);
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("a") }));
+        });
+    }
+
+    [TestCase("switch", "Unknown account 'nobody-r11-xyz' given to --app-account.")]
+    [TestCase("option", "Unknown account 'nobody-r11-xyz' given to AttachOptions.AppAccount.")]
+    public async Task Unknown_app_account_gives_64(string given, string message)
+    {
+        await using var session = await StartAppAsync();
+
+        var code = given == "switch"
+            ? await Client("-r", "A()", "--app-account", "nobody-r11-xyz")
+            : await Client(o =>
+            {
+                o.AppName = _appName;
+                o.AppAccount = "nobody-r11-xyz";
+            }, "-r", "A()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString().TrimEnd(), Is.EqualTo(message));
+            Assert.That(_out.ToString(), Is.Empty);
+            Assert.That(_sink.Outcomes, Is.Empty, "nothing was sent");
+        });
+    }
+
+    [Test]
+    [Platform("Linux")]
+    [UnsupportedOSPlatform("windows")]
+    [NonParallelizable]
+    public async Task Unreadable_app_account_folder_gives_70()
+    {
+        // the app account's socket folder stands in for another account's: it exists, and this user cannot list it
+        var folder = Path.Combine(_folder, "account");
+        Directory.CreateDirectory(folder);
+        File.SetUnixFileMode(folder, UnixFileMode.None);
+        var accountFolder = AttachEndpoint.AccountFolder;
+        AttachEndpoint.AccountFolder = _ => folder;
+        int? code;
+        try
+        {
+            code = await Client("-r", "Note(a)", "--app-account", CurrentUser.Name);
+        }
+        finally
+        {
+            AttachEndpoint.AccountFolder = accountFolder;
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(70));
+            Assert.That(_error.ToString().TrimEnd(), Is.EqualTo(
+                $"No running {_appName} found for this user or for {CurrentUser.Name} (cannot open {folder}: permission denied)."));
+            Assert.That(_out.ToString(), Is.Empty);
         });
     }
 

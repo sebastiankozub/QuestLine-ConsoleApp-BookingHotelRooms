@@ -51,6 +51,22 @@ public class AttachEndpointTests
         uint.Parse(File.ReadLines("/proc/self/status").First(line => line.StartsWith("Uid:", StringComparison.Ordinal))
             .Split((char[])['\t', ' '], StringSplitOptions.RemoveEmptyEntries)[1]);
 
+    // R11, design D35: the client's trust in a pipe, given its server process and owner, on every job; owners are SID
+    // values on Windows and uids on Linux, both compared as text
+    [TestCase(42, "own", null, true, TestName = "Trust_decision(own account, no app account)")]
+    [TestCase(42, "own", "app", true, TestName = "Trust_decision(own account, with an app account)")]
+    [TestCase(42, "app", "app", true, TestName = "Trust_decision(app account, given)")]
+    [TestCase(42, "app", null, false, TestName = "Trust_decision(app account, not given)")]
+    [TestCase(42, "third", "app", false, TestName = "Trust_decision(third account, with an app account)")]
+    [TestCase(42, "third", null, false, TestName = "Trust_decision(third account, no app account)")]
+    [TestCase(43, "app", "app", false, TestName = "Trust_decision(app account, squatter's pid)")]
+    [TestCase(43, "own", null, false, TestName = "Trust_decision(own account, squatter's pid)")]
+    public void Trust_decision(int serverProcessId, string owner, string? appAccount, bool trusted)
+    {
+        Assert.That(AttachEndpoint.IsTrusted(serverProcessId, owner, processId: 42, ownAccount: "own", appAccount: appAccount),
+            Is.EqualTo(trusted));
+    }
+
     [Test]
     public void Name_follows_app_name_and_pid()
     {

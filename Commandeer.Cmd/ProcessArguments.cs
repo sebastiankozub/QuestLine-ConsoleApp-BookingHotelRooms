@@ -40,20 +40,21 @@ internal sealed class ProcessArguments
     public bool IsProcess => Items.Count > 0;
 
     /// <summary>
-    /// Reads Commandeer's switches from <paramref name="args"/>. Each <c>-p</c> takes a line (an argument that does
-    /// not start with <c>-</c>) or <c>--script</c> with a file that exists, read whole here
+    /// Reads Commandeer's switches from <paramref name="args"/>. Each <c>-p</c> takes a line (an argument that does not
+    /// start with <c>-</c>) or <c>--script</c> with a file that exists, read whole here
     /// (<see cref="ProcessItem.TryReadScript"/>). Misuse: one of Commandeer's switches written with <c>=</c>
-    /// (<see cref="CommandeerSwitches.EqualsMisuse"/>, design D34), <c>-p</c> without either, a missing script, one that
-    /// cannot be read, a <c>--script</c> that does not come straight after a <c>-p</c> (with or without other <c>-p</c>
-    /// items), <c>--continue</c> without <c>-p</c>, <c>--output</c> not followed by exactly <c>json</c> (another value,
-    /// a switch or nothing) or given without <c>-p</c>, <c>-r</c> at all, and <c>--pid</c> or <c>--timeout</c> without
-    /// <c>-r</c>. An app with <c>if (await CommandeerAttach.TryRunClientAsync(args)) return;</c> first in <c>Main</c>
-    /// never gets here with <c>-r</c>: the client reads those arguments first (<see cref="ClientArguments"/>) and
-    /// reports their misuse, so the <c>-r</c> message here is for apps without that line. The checks below run in this
-    /// order: a switch misused where it is read (a switch written with <c>=</c>, also right after <c>-p</c>; <c>-p</c>,
-    /// <c>--script</c> after <c>-p</c>, <c>--output</c>), then <c>-r</c>, a stray <c>--script</c>, <c>--continue</c>,
-    /// <c>--output</c>, <c>--pid</c> and <c>--timeout</c> without their partner switch. The values read for a switch
-    /// (the line after <c>-p</c>, the file after <c>--script</c>) are not checked as switches.
+    /// (<see cref="CommandeerSwitches.EqualsMisuse"/>, design D34), <c>-p</c> without either, a missing script, one
+    /// that cannot be read, a <c>--script</c> that does not come straight after a <c>-p</c> (with or without other
+    /// <c>-p</c> items), <c>--continue</c> without <c>-p</c>, <c>--output</c> not followed by exactly <c>json</c>
+    /// (another value, a switch or nothing) or given without <c>-p</c>, <c>-r</c> at all, and <c>--pid</c>,
+    /// <c>--timeout</c> or <c>--app-account</c> without <c>-r</c>. An app with <c>if (await
+    /// CommandeerAttach.TryRunClientAsync(args)) return;</c> first in <c>Main</c> never gets here with <c>-r</c>: the
+    /// client reads those arguments first (<see cref="ClientArguments"/>) and reports their misuse, so the <c>-r</c>
+    /// message here is for apps without that line. The checks below run in this order: a switch misused where it is
+    /// read (a switch written with <c>=</c>, also right after <c>-p</c>; <c>-p</c>, <c>--script</c> after <c>-p</c>,
+    /// <c>--output</c>), then <c>-r</c>, a stray <c>--script</c>, <c>--continue</c>, <c>--output</c>, <c>--pid</c>,
+    /// <c>--timeout</c> and <c>--app-account</c> without their partner switch. The values read for a switch (the line
+    /// after <c>-p</c>, the file after <c>--script</c>) are not checked as switches.
     /// </summary>
     /// <param name="args">The raw command-line arguments.</param>
     /// <returns>The run to make, or its <see cref="Misuse"/>.</returns>
@@ -66,6 +67,7 @@ internal sealed class ProcessArguments
         string? strayScript = null;
         var pid = false;
         var timeout = false;
+        var appAccount = false;
 
         for (var i = 0; i < args.Count; i++)
         {
@@ -129,6 +131,11 @@ internal sealed class ProcessArguments
                 timeout = true;
                 i++;
             }
+            else if (argument == CommandeerSwitches.AppAccount)
+            {
+                appAccount = true;
+                i++;
+            }
         }
 
         if (running is not null)
@@ -145,6 +152,8 @@ internal sealed class ProcessArguments
             return Misused($"{CommandeerSwitches.Pid} works only with -r: -r \"Command(...)\" {CommandeerSwitches.Pid} <pid>.");
         if (timeout)
             return Misused($"{CommandeerSwitches.Timeout} works only with -r: -r \"Command(...)\" {CommandeerSwitches.Timeout} <seconds>.");
+        if (appAccount)
+            return Misused($"{CommandeerSwitches.AppAccount} works only with -r: -r \"Command(...)\" {CommandeerSwitches.AppAccount} <name>.");
 
         return new ProcessArguments(items, continueOnFailure, outputJson, misuse: null);
     }

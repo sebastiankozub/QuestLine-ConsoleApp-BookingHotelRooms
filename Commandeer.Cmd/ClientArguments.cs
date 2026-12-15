@@ -5,11 +5,11 @@ namespace Commandeer.Cmd;
 /// <summary>
 /// Commandeer's switches read from the raw command line for the <c>-r</c> client (design D26, D27): the lines and
 /// scripts of <c>-r</c> in order, or a bare <c>-r</c> for the prompt (<see cref="IsPrompt"/>, R3), <c>--continue</c>,
-/// <c>--pid</c>, <c>--timeout</c> (<see cref="ReplyTimeout"/>, D34), and <c>--output json</c> (accepted, the replies
-/// are JSON anyway, D29), or the message for exit code 64 (<see cref="Misuse"/>), the first misuse left to right. Read
-/// only when an <c>-r</c> (<c>--running</c>) is present (<see cref="IsRequested"/>); otherwise
-/// <see cref="ProcessArguments"/> reads the command line when the app is built. The app's own <c>--name value</c>
-/// arguments are passed over.
+/// <c>--pid</c>, <c>--timeout</c> (<see cref="ReplyTimeout"/>, D34), <c>--app-account</c> (<see cref="AppAccount"/>,
+/// D35) and <c>--output json</c> (accepted, the replies are JSON anyway, D29), or the message for exit code 64
+/// (<see cref="Misuse"/>), the first misuse left to right. Read only when an <c>-r</c> (<c>--running</c>) is present
+/// (<see cref="IsRequested"/>); otherwise <see cref="ProcessArguments"/> reads the command line when the app is built.
+/// The app's own <c>--name value</c> arguments are passed over.
 /// </summary>
 internal sealed class ClientArguments
 {
@@ -27,13 +27,14 @@ internal sealed class ClientArguments
 
     private ClientArguments(
         IReadOnlyList<ProcessItem> items, bool isPrompt, bool continueOnFailure, int? processId, TimeSpan replyTimeout,
-        string? misuse)
+        string? appAccount, string? misuse)
     {
         Items = items;
         IsPrompt = isPrompt;
         ContinueOnFailure = continueOnFailure;
         ProcessId = processId;
         ReplyTimeout = replyTimeout;
+        AppAccount = appAccount;
         Misuse = misuse;
     }
 
@@ -62,6 +63,12 @@ internal sealed class ClientArguments
     /// </summary>
     public TimeSpan ReplyTimeout { get; }
 
+    /// <summary>
+    /// The app account given with <c>--app-account &lt;name&gt;</c>, which the client trusts besides its own account and
+    /// which wins over <see cref="AttachOptions.AppAccount"/> (design D35); null without the switch.
+    /// </summary>
+    public string? AppAccount { get; }
+
     /// <summary>Why the switches are misused, for stderr with exit code 64; null when they are fine.</summary>
     public string? Misuse { get; }
 
@@ -83,8 +90,9 @@ internal sealed class ClientArguments
     /// <c>-r</c> (found at the second of the two),
     /// <c>--continue</c> with the prompt (found at the later of the two), a missing script or one that cannot be read,
     /// <c>--script</c> without a file or not straight after an <c>-r</c>, <c>-p</c> anywhere, <c>--output</c> not
-    /// followed by exactly <c>json</c>, <c>--pid</c> not followed by a process id, and <c>--timeout</c> not followed by a
-    /// whole number of seconds, 0 or more.
+    /// followed by exactly <c>json</c>, <c>--pid</c> not followed by a process id, <c>--timeout</c> not followed by a
+    /// whole number of seconds, 0 or more, and <c>--app-account</c> not followed by a name (an argument that does not
+    /// start with <c>-</c>).
     /// </summary>
     /// <param name="args">The raw command-line arguments, with at least one <c>-r</c>.</param>
     /// <returns>The lines to send or the prompt, or the <see cref="Misuse"/>.</returns>
@@ -96,6 +104,7 @@ internal sealed class ClientArguments
         var continueOnFailure = false;
         int? processId = null;
         var replyTimeout = DefaultReplyTimeout;
+        string? appAccount = null;
 
         for (var i = 0; i < args.Count; i++)
         {
@@ -172,9 +181,17 @@ internal sealed class ClientArguments
                 replyTimeout = seconds is 0 or > MaxTimeoutSeconds ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(seconds);
                 i++;
             }
+            else if (argument == CommandeerSwitches.AppAccount)
+            {
+                if (next is null || next.StartsWith('-'))
+                    return Misused($"{CommandeerSwitches.AppAccount} takes an account name: {running} \"Command(...)\" {CommandeerSwitches.AppAccount} <name>.");
+
+                appAccount = next;
+                i++;
+            }
         }
 
-        return new ClientArguments(items, isPrompt: bare, continueOnFailure, processId, replyTimeout, misuse: null);
+        return new ClientArguments(items, isPrompt: bare, continueOnFailure, processId, replyTimeout, appAccount, misuse: null);
     }
 
     /// <summary>The misuse of a bare <c>-r</c> next to another <c>-r</c>, with or without a line.</summary>
@@ -197,5 +214,5 @@ internal sealed class ClientArguments
     /// <param name="message">The message that names the misuse.</param>
     /// <returns>Arguments whose misuse is <paramref name="message"/>.</returns>
     private static ClientArguments Misused(string message) =>
-        new([], isPrompt: false, continueOnFailure: false, processId: null, DefaultReplyTimeout, message);
+        new([], isPrompt: false, continueOnFailure: false, processId: null, DefaultReplyTimeout, appAccount: null, message);
 }

@@ -76,8 +76,8 @@ public sealed class CommandLineConfigurationTests
     public void Without_own_arguments_strips_running_switches()
     {
         var lines = CommandeerAttach.WithoutOwnArguments(
-            ["-r", "A()", "--pid", "42", "--timeout", "5", "--urls", "http://127.0.0.1:5280"]);
-        var prompt = CommandeerAttach.WithoutOwnArguments(["-r", "--urls", "http://127.0.0.1:5280"]);
+            ["-r", "A()", "--pid", "42", "--timeout", "5", "--app-account", "alice", "--urls", "http://127.0.0.1:5280"]);
+        var prompt = CommandeerAttach.WithoutOwnArguments(["-r", "--app-account", "alice", "--urls", "http://127.0.0.1:5280"]);
 
         var expected = new Dictionary<string, string?> { ["urls"] = "http://127.0.0.1:5280" };
         Assert.Multiple(() =>
@@ -93,7 +93,7 @@ public sealed class CommandLineConfigurationTests
     public void Without_own_arguments_drops_equals_forms_of_own_switches_only()
     {
         var kept = CommandeerAttach.WithoutOwnArguments(
-            ["-p=A()", "--pid=3", "--continue=yes", "--city=Oslo", "/region", "North"]);
+            ["-p=A()", "--pid=3", "--continue=yes", "--app-account=alice", "--city=Oslo", "/region", "North"]);
 
         Assert.Multiple(() =>
         {

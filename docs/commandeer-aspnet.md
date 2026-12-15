@@ -67,7 +67,7 @@ await app.RunOrProcessAsync(args);                                   // -p: run 
 | # | Question | Why it matters | Answer |
 |---|---|---|---|
 | 1 | Does ASP.NET's command-line configuration accept `-r "line"` and `-p "line"`? | a parse error or a stray key would break startup | **Answered (R0), not safely.** The provider `CreateBuilder(args)` adds (no switch mappings) skips `-r`, `-p` and a line without `=`, but a line with `=` becomes a stray key (`AddReading(city` = `Oslo)`), `--pid`, `--timeout`, `--script` and `--output` become stray keys, `--continue` takes the next argument as its value (so `--continue --city Oslo` loses the app's `city`), and `-p=A()` throws `FormatException` at startup. So the app passes `CommandeerAttach.WithoutOwnArguments(args)` to `CreateBuilder` (section 3): it leaves out Commandeer's switches, their values and their forms with `=`, keeps the app's own (`--city=Oslo`, `/region North`) and returns a new array. Tests: `CommandLineConfigurationTests` in `Commandeer.Cmd.Tests`. |
-| 2 | IIS in-process hosting: the app runs as the application pool identity | a `CurrentUserOnly` pipe then rejects an administrator's shell | **Open manual check (owner).** Expected: the server admits `AttachOptions.OperatorsGroup` (R1, D30), and the client, which trusts only a pipe of its own account (R8), trusts the pool's with R11's `--app-account "IIS AppPool\<pool>"`. |
+| 2 | IIS in-process hosting: the app runs as the application pool identity | a `CurrentUserOnly` pipe then rejects an administrator's shell | **Open manual check (owner).** Expected: the server admits `AttachOptions.OperatorsGroup` (R1, D30), and the client, which trusts only a pipe of its own account (R8), trusts the pool's with `--app-account "IIS AppPool\<pool>"` (R11, in; tested on Linux with a real second account). |
 | 3 | Linux and containers | the pipe is a Unix domain socket file | **Open manual check (owner).** Expected: the client runs inside the container (`docker exec`, `kubectl exec`) as the app's user and finds the socket under `$XDG_RUNTIME_DIR/commandeer/` or `/tmp/commandeer-<uid>/` (D30). |
 | 4 | Azure App Service and similar sandboxes | pipes may be blocked between the console and the site process | **Open manual check (owner).** Expected: unknown; until it is checked, the docs say `-p` only for App Service. |
 | 5 | Several instances on one machine (several sites, or a web farm node with workers) | the client must pick one | **Answered (R2, F17).** Names carry the app name and process id; without `--pid` several instances give 64, `--pid` of an instance that is not listening gives 70, and `--pid` picks one of two running consoles; no cluster-wide fan-out. Tests: `AttachClientTests.Several_instances_need_pid`, `AttachClientTests.Pid_not_listening_gives_70`, `TwoProcessTests.Pid_chooses_between_two_running_consoles`. |
@@ -77,8 +77,9 @@ await app.RunOrProcessAsync(args);                                   // -p: run 
 ### Open manual checks (owner)
 
 * **Point 2, IIS:** run the app in-process under an application pool identity with `AttachOptions.OperatorsGroup`
-  set; once R11 is in, run `app -r --app-account "IIS AppPool\<pool>" "Cities()"` from a shell whose user is in that
-  group. Expected: the reply, and exit code 0.
+  set; with R11 in, run `app -r "Cities()" --app-account "IIS AppPool\<pool>"` from a shell whose user is in that
+  group. Expected: the reply, and exit code 0; without `--app-account`, "... is not owned by that process; nothing
+  was sent." and 70.
 * **Point 3, containers:** `docker exec <container> <app> -r "Cities()"` as the app's user. Expected: it reaches the
   running instance; the socket is under `$XDG_RUNTIME_DIR/commandeer/` or `/tmp/commandeer-<uid>/`.
 * **Point 4, Azure App Service:** run `<app> -r "Cities()"` from the Kudu console. If it does not reach the site

@@ -20,28 +20,30 @@ public static class CommandeerAttach
     /// <summary>
     /// Runs the client when <paramref name="args"/> holds <c>-r</c> (<c>--running</c>): <c>-r "line"</c> (repeated, in
     /// order, on one connection) or <c>-r --script file</c>, with <c>--continue</c> to send every line, or <c>-r</c>
-    /// alone for a prompt <c>&lt;app&gt;[&lt;pid&gt;]&gt; </c> that sends each line typed until <c>Exit()</c> or the end
-    /// of input; <c>--pid &lt;pid&gt;</c> chooses an instance when several run, and <c>--timeout &lt;seconds&gt;</c>
-    /// bounds the wait for each reply (60 s by default, <c>0</c> for no limit). A script is read whole before anything is
-    /// sent. Each reply, one line of the JSON standard, goes to <see cref="System.Console.Out"/>; the client's own
-    /// messages go to <see cref="System.Console.Error"/>; the prompt reads <see cref="System.Console.In"/>. On Windows a
-    /// process without a console (a WinExe app run from a terminal) attaches to its parent's console first for what it
-    /// is missing, so the reply appears there and the prompt (only the prompt) reads its input there. Nothing of the app
+    /// alone for a prompt <c>&lt;app&gt;[&lt;pid&gt;]&gt; </c> that sends each line typed until <c>Exit()</c> or the
+    /// end of input; <c>--pid &lt;pid&gt;</c> chooses an instance when several run, <c>--timeout &lt;seconds&gt;</c>
+    /// bounds the wait for each reply (60 s by default, <c>0</c> for no limit), and <c>--app-account &lt;name&gt;</c>
+    /// (or <see cref="AttachOptions.AppAccount"/>, which the switch overrides) names the account of an app that runs
+    /// under another account, whose pipe the client then trusts too. A script is read whole before anything is sent.
+    /// Each reply, one line of the JSON standard, goes to <see cref="System.Console.Out"/>; the client's own messages
+    /// go to <see cref="System.Console.Error"/>; the prompt reads <see cref="System.Console.In"/>. On Windows a process
+    /// without a console (a WinExe app run from a terminal) attaches to its parent's console first for what it is
+    /// missing, so the reply appears there and the prompt (only the prompt) reads its input there. Nothing of the app
     /// is built: no <see cref="Commandeer.Console.CommandeerApp"/>, no services.
     /// </summary>
     /// <param name="args">The process's command-line arguments, as <c>Main</c> got them.</param>
     /// <param name="configure">
     /// Changes the <see cref="AttachOptions"/>, such as <see cref="AttachOptions.AppName"/>, which must match the
-    /// running app's; none when null.
+    /// running app's, or <see cref="AttachOptions.AppAccount"/>; none when null.
     /// </param>
     /// <returns>
     /// True when the client ran (<c>Main</c> returns at once): <see cref="Environment.ExitCode"/> is set to A3's code,
     /// 0, 1, 2 or 70 from the replies (0 when the prompt ends, whatever its lines did), 70 when no instance accepts
     /// <c>-r</c>, the instance is busy (it did not accept within 5 s), a reply does not come within <c>--timeout</c> or
     /// the connection closes (with <c>--continue</c> after a failed line, that line's code), 64 when the switches are
-    /// misused (a script that cannot be read included) or several instances run without <c>--pid</c>; a <c>Main</c>
-    /// that returns an <c>int</c> returns <see cref="Environment.ExitCode"/> then. False, with nothing done, without
-    /// <c>-r</c>.
+    /// misused (a script that cannot be read included), the app account names no account the system knows, or several
+    /// instances run without <c>--pid</c>; a <c>Main</c> that returns an <c>int</c> returns
+    /// <see cref="Environment.ExitCode"/> then. False, with nothing done, without <c>-r</c>.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
     public static async Task<bool> TryRunClientAsync(string[] args, Action<AttachOptions>? configure = null)
@@ -60,12 +62,12 @@ public static class CommandeerAttach
 
     /// <summary>
     /// The arguments without Commandeer's own switches (<c>-p</c>/<c>--process</c>, <c>-r</c>/<c>--running</c>,
-    /// <c>--script</c>, <c>--continue</c>, <c>--output</c>, <c>--pid</c>, <c>--timeout</c>), their values and their
-    /// forms written with <c>=</c>, for an app that hands <c>args</c> to another builder, such as a generic host's or
-    /// ASP.NET's <c>CreateBuilder</c>. That builder's command-line configuration would otherwise read <c>--pid 42</c>
-    /// as a stray key, let <c>--continue</c> swallow the next argument and throw a <see cref="FormatException"/> for
-    /// <c>-p=A()</c> (R0); <see cref="Commandeer.Console.CommandeerApp"/> leaves out the same switches, and the app's
-    /// own arguments are kept.
+    /// <c>--script</c>, <c>--continue</c>, <c>--output</c>, <c>--pid</c>, <c>--timeout</c>, <c>--app-account</c>), their
+    /// values and their forms written with <c>=</c>, for an app that hands <c>args</c> to another builder, such as a
+    /// generic host's or ASP.NET's <c>CreateBuilder</c>. That builder's command-line configuration would otherwise read
+    /// <c>--pid 42</c> as a stray key, let <c>--continue</c> swallow the next argument and throw a
+    /// <see cref="FormatException"/> for <c>-p=A()</c> (R0); <see cref="Commandeer.Console.CommandeerApp"/> leaves out
+    /// the same switches, and the app's own arguments are kept.
     /// </summary>
     /// <param name="args">The process's command-line arguments, as <c>Main</c> got them; not changed.</param>
     /// <returns>A new array with the app's own arguments, in order.</returns>
@@ -115,7 +117,9 @@ public static class CommandeerAttach
     /// <summary>
     /// Runs the client with switches <see cref="ClientArguments.Parse"/> has read, so <see cref="TryRunClientAsync"/>
     /// reads them once and chooses the console streams (<see cref="ParentConsole.Streams"/>) by
-    /// <see cref="ClientArguments.IsPrompt"/> first. Misused switches give 64 before anything is connected.
+    /// <see cref="ClientArguments.IsPrompt"/> first. Misused switches give 64 before anything is connected, and so does
+    /// an app account (<c>--app-account</c>, else <see cref="AttachOptions.AppAccount"/>) the system does not know
+    /// (design D35).
     /// </summary>
     /// <param name="arguments">The client's switches, possibly with their <see cref="ClientArguments.Misuse"/>.</param>
     /// <param name="configure">Changes the <see cref="AttachOptions"/>; none when null.</param>
@@ -138,8 +142,21 @@ public static class CommandeerAttach
         var options = new AttachOptions();
         configure?.Invoke(options);
 
+        // the switch wins over the option; a name the system does not know is a usage error, before anything is listed
+        AttachAccount? appAccount = null;
+        if ((arguments.AppAccount ?? options.AppAccount) is { } accountName)
+        {
+            appAccount = AttachEndpoint.ResolveAccount(accountName);
+            if (appAccount is null)
+            {
+                var givenTo = arguments.AppAccount is not null ? CommandeerSwitches.AppAccount : "AttachOptions.AppAccount";
+                return await AttachClient.FailAsync(
+                    error, $"Unknown account '{accountName}' given to {givenTo}.", ExitCodes.Usage);
+            }
+        }
+
         return arguments.IsPrompt
-            ? await AttachPrompt.RunAsync(arguments, options.AppName, input, output, error, cancellationToken)
-            : await AttachClient.RunAsync(arguments, options.AppName, output, error, cancellationToken);
+            ? await AttachPrompt.RunAsync(arguments, options.AppName, appAccount, input, output, error, cancellationToken)
+            : await AttachClient.RunAsync(arguments, options.AppName, appAccount, output, error, cancellationToken);
     }
 }

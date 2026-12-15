@@ -108,16 +108,28 @@ it exists already, an app with an operators group gives it that group and widens
 leaves its mode alone, so starting a second app never locks operators out of the first app's socket. Two apps with
 different operators groups share that folder, which keeps the group of the last one started with one.
 
-What the group gets is the right to open the pipe, not a client: **the `-r` client talks only to a pipe that
-your own account owns** (the check that keeps another user's pipe from receiving your lines, see
-[Security](security.md)). A member of the group who runs `app -r ...` against an app under another account is
-refused with "The attach pipe of <app> (pid <pid>) is not owned by that process; nothing was sent." (exit 70).
-Operators therefore need a client of their own for now: one that connects to the pipe, checks for itself that
-the pipe belongs to the app's account, and speaks the one-JSON-line protocol above. A `-r` that trusts a named
-app account is not in the framework yet. On Linux the socket must also live where the group can reach it: the
-default `$XDG_RUNTIME_DIR` (`/run/user/<uid>`, mode 0700) cannot be traversed by anyone else, so an app that
-admits a group runs without `XDG_RUNTIME_DIR` (the socket goes to `/tmp/commandeer-<uid>/`) or with it pointing to
-a folder the group can traverse.
+What the group gets is the right to open the pipe. **The `-r` client trusts only a pipe that your own account
+owns** (the check that keeps another user's pipe from receiving your lines, see [Security](security.md)), so a
+member of the group who runs `app -r ...` against an app under another account names that account with
+`--app-account`:
+
+```powershell
+app -r "Cities()" --app-account "IIS AppPool\weather"    # Windows: an IIS pool, or CONTOSO\svc-weather
+app -r "Cities()" --app-account weather                  # Linux: the account the app runs as
+```
+
+The client then also trusts a pipe owned by that account (on Linux: a socket whose peer runs as it). The pipe's
+server process must still be the instance chosen, and a pipe of any third account is still refused. On Linux the
+client also looks for instances in `/tmp/commandeer-<uid of that account>/`. An app can set the account in code
+instead, `TryRunClientAsync(args, o => o.AppAccount = @"IIS AppPool\weather")`; the switch wins over it. A name
+the system does not know gives `Unknown account '<name>' given to --app-account.` (or `... given to
+AttachOptions.AppAccount.`) and exit 64, before anything is connected. Without `--app-account` a member is refused
+as before: on Windows with "The attach pipe of <app> (pid <pid>) is not owned by that process; nothing was sent."
+(exit 70), on Linux the app's socket is not even found (exit 70).
+
+On Linux the socket must also live where the group can reach it: the default `$XDG_RUNTIME_DIR`
+(`/run/user/<uid>`, mode 0700) cannot be traversed by anyone else, so an app that admits a group runs without
+`XDG_RUNTIME_DIR` (the socket goes to `/tmp/commandeer-<uid>/`, where `--app-account` looks).
 
 ## Limits
 
@@ -244,6 +256,7 @@ app -r "Reload()" -r "ListOrders(C42)"            # in order, on one connection
 app -r --script checks.cmdr --continue            # a script, every line
 app -r "ListOrders(C42)" --pid 4711               # one of several instances
 app -r "Rebuild()" --timeout 300                  # wait up to 5 minutes for each reply (0: no limit)
+app -r "Cities()" --app-account weather           # an app under another account (operators group, above)
 app -r                                            # a prompt in this window (below)
 ```
 
@@ -271,7 +284,9 @@ app -r                                            # a prompt in this window (bel
 | 70 | `The running app closed the connection.` (before a line's reply; with `--continue` after a failed line, the run keeps that line's code) |
 | 70 | `The running app did not reply within <n> s.` (`--timeout`) |
 | 70 | `The attach pipe of <app> (pid <pid>) is not owned by that process; nothing was sent.` |
-| 64 | misused switches, nothing connected: one of Commandeer's switches written with `=` (`--timeout=5` gives `--timeout takes its value after a space: write '--timeout 5', not '--timeout=5'.`, `--continue=1` gives `--continue takes no value.`), a bare `-r` next to `-r "line"` or another `-r`, `--continue` with `-r` alone, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number, `--timeout` without a whole number of seconds (0 or more) |
+| 70 | `No running <app> found for this user or for <account> (cannot open /tmp/commandeer-<uid>: <reason>).` (Linux, `--app-account`: that account's folder exists but cannot be listed, and no instance was found) |
+| 64 | `Unknown account '<name>' given to --app-account.` (or `given to AttachOptions.AppAccount.`) Nothing is connected. |
+| 64 | misused switches, nothing connected: one of Commandeer's switches written with `=` (`--timeout=5` gives `--timeout takes its value after a space: write '--timeout 5', not '--timeout=5'.`, `--continue=1` gives `--continue takes no value.`), a bare `-r` next to `-r "line"` or another `-r`, `--continue` with `-r` alone, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number, `--timeout` without a whole number of seconds (0 or more), `--app-account` without a name |
 
 An empty line (`-r ""`) is sent, and the running app refuses it as a parse error (2).
 
@@ -322,6 +337,8 @@ orders[4711]> Exit()
 * **`--timeout <seconds>`** bounds the wait for each line's reply as with `-r "line"` (60 s by default, `0` for no
   limit); the wait for your next line is not bounded. When a reply does not come in time the prompt writes
   `The running app did not reply within <n> s.`, closes the connection and exits 70.
+* **`--app-account <name>`** works as with `-r "line"`: `app -r --app-account weather` opens the prompt on an app
+  under that account, and its reconnects trust that account too.
 * **When the running app closes the connection** while the prompt waits for a line, the next line opens a new
   connection to the same instance without a message. An exit line then ends the prompt at once with exit code 0:
   no new connection, no message, whether the app is still there or not. When the app is gone by then, or the
@@ -347,8 +364,8 @@ That builder reads its command line into configuration, and it misreads Commande
 (`-p "AddReading(city=Oslo)"`) and `--pid 42`, `--timeout`, `--script` or `--output` become stray keys,
 `--continue` takes the next argument as its value (so `--continue --city Oslo` loses `city`), and `-p=A()` stops
 the app at startup with a `FormatException`. `WithoutOwnArguments` returns a new array without `-p` (`--process`), `-r`
-(`--running`), `--script`, `--continue`, `--output`, `--pid`, `--timeout`, their values and their forms written with
-`=`, and keeps the app's own arguments (`--city=Oslo`, `/region North`, `--urls ...`) in order.
+(`--running`), `--script`, `--continue`, `--output`, `--pid`, `--timeout`, `--app-account`, their values and their
+forms written with `=`, and keeps the app's own arguments (`--city=Oslo`, `/region North`, `--urls ...`) in order.
 `CommandeerApp.CreateBuilder` already leaves out the same switches, so a console app needs nothing.
 
 These names are reserved for Commandeer: an app's own `--timeout 30` or `--output file` is left out with its value

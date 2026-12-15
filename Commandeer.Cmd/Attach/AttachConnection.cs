@@ -31,9 +31,30 @@ internal sealed class AttachConnection : IAsyncDisposable
     /// <exception cref="TimeoutException">The pipe did not accept within five seconds (Windows).</exception>
     /// <exception cref="UnauthorizedAccessException">The pipe belongs to another user, whose ACL refuses this one (Windows).</exception>
     /// <exception cref="System.Net.Sockets.SocketException">The socket does not exist or refused the connection (Linux).</exception>
-    public static async Task<AttachConnection> ConnectAsync(string appName, int processId, CancellationToken cancellationToken = default)
+    public static Task<AttachConnection> ConnectAsync(string appName, int processId, CancellationToken cancellationToken = default) =>
+        ConnectAsync(appName, processId, appAccount: null, cancellationToken);
+
+    /// <summary>
+    /// Connects to the attach pipe of an app's running instance, also trusting a pipe owned by
+    /// <paramref name="appAccount"/> (R11,
+    /// <see cref="AttachEndpoint.ConnectAsync(string, int, AttachAccount?, TimeSpan, CancellationToken)"/>).
+    /// </summary>
+    /// <param name="appName">The app's name (<see cref="AttachOptions.AppName"/>).</param>
+    /// <param name="processId">The running app's process id.</param>
+    /// <param name="appAccount">The app account the client also trusts; none when null.</param>
+    /// <param name="cancellationToken">Cancels the wait.</param>
+    /// <returns>The open connection.</returns>
+    /// <exception cref="TimeoutException">The pipe did not accept within five seconds (Windows).</exception>
+    /// <exception cref="UnauthorizedAccessException">The pipe's ACL refuses this user (Windows).</exception>
+    /// <exception cref="System.Net.Sockets.SocketException">The socket does not exist or refused the connection
+    /// (Linux).</exception>
+    /// <exception cref="UntrustedPipeException">The pipe is not held by that process for this user or the app
+    /// account.</exception>
+    public static async Task<AttachConnection> ConnectAsync(
+        string appName, int processId, AttachAccount? appAccount, CancellationToken cancellationToken = default)
     {
-        var stream = await AttachEndpoint.ConnectAsync(appName, processId, TimeSpan.FromSeconds(5), cancellationToken);
+        var stream = await AttachEndpoint.ConnectAsync(
+            appName, processId, appAccount, TimeSpan.FromSeconds(5), cancellationToken);
         return new AttachConnection(stream);
     }
 

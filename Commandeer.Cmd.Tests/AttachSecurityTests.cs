@@ -1256,6 +1256,43 @@ public class AttachSecurityTests
         });
     }
 
+    [Test]
+    [Platform("Linux")]
+    [UnsupportedOSPlatform("windows")]
+    [NonParallelizable]
+    public async Task Socket_of_the_app_account_is_trusted()
+    {
+        await using var session = await BuildAsync(CreateApp(app => app.MapAttach<NoteCommand>()));
+
+        // the client expects another uid than the socket's peer has, and names the peer's account as the app account
+        var trusted = AttachEndpoint.TrustedUserId;
+        AttachEndpoint.TrustedUserId = () => CurrentUser.UserId + 1;
+        int? named;
+        string namedError;
+        int? alone;
+        try
+        {
+            named = await Client("-r", "Note(a)", "--app-account", CurrentUser.Name);
+            namedError = _error.ToString();
+            _error.GetStringBuilder().Clear();
+            alone = await Client("-r", "Note(b)");
+        }
+        finally
+        {
+            AttachEndpoint.TrustedUserId = trusted;
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(named, Is.EqualTo(0), namedError);
+            Assert.That(_log.Entries, Does.Contain("start a"), "Note(a) ran");
+            Assert.That(alone, Is.EqualTo(70));
+            Assert.That(_error.ToString().Trim(), Is.EqualTo(
+                $"The attach pipe of {_appName} (pid {Environment.ProcessId}) is not owned by that process; nothing was sent."));
+            Assert.That(_log.Entries, Has.None.EqualTo("start b"), "Note(b) never ran");
+        });
+    }
+
     // the gid of a file, as stat reports it
     private static uint GroupOf(string path)
     {
