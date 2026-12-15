@@ -85,7 +85,7 @@ public sealed class TestHostProcessTests
 
         var uid = UnixAccounts.UserId(AppAccount)!.Value;
         var folder = $"/tmp/commandeer-{uid}";
-        var before = Sockets(folder);
+        var before = ListedSockets(folder);
 
         // the host as commandeer-app; sudo's PATH has no dotnet, so the muxer goes by its full path
         var testFolder = TestContext.CurrentContext.TestDirectory;
@@ -102,7 +102,7 @@ public sealed class TestHostProcessTests
                 if (DateTime.UtcNow > deadline)
                     throw new AssertionException($"The test host did not listen in {folder} within {Timeout}.");
 
-                pid = Sockets(folder).Except(before).FirstOrDefault();
+                pid = ListedSockets(folder).Except(before).FirstOrDefault();
                 if (pid == 0)
                     await Task.Delay(100);
             }
@@ -123,9 +123,10 @@ public sealed class TestHostProcessTests
         }
         finally
         {
-            // SIGKILL on sudo would not reach the host: the host's account stops it
-            if (pid != 0)
-                Sudo("kill", pid.ToString()).WaitForExit(Timeout);
+            // SIGKILL on sudo would not reach the host: the host's account stops it, also when it never listened and
+            // its pid is only known as one of sudo's descendants
+            foreach (var host in pid != 0 ? [pid] : Descendants(app.Id))
+                Sudo("kill", host.ToString()).WaitForExit(Timeout);
             if (!app.WaitForExit(Timeout))
                 app.Kill(entireProcessTree: true);
         }
@@ -139,6 +140,64 @@ public sealed class TestHostProcessTests
         var code = await CommandeerAttach.RunClientAsync(args, o => o.AppName = TestHostName, TextReader.Null, output, error)
             .WaitAsync(Timeout);
         return (code, output.ToString(), error.ToString());
+    }
+
+    /// <summary>
+    /// The pids of the test host's sockets in <see cref="AppAccount"/>'s folder (<see cref="Sockets"/>); the test is
+    /// inconclusive when that folder cannot be listed, as one left 0700 by an earlier run without the operators group.
+    /// </summary>
+    private static int[] ListedSockets(string folder)
+    {
+        try
+        {
+            return Sockets(folder);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            Assert.Inconclusive($"{folder} cannot be listed by this user: an earlier run left it 0700, without the "
+                + $"operators group {OperatorsGroup}. Remove it with: sudo -n -u {AppAccount} rm -r {folder}");
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// The pids of a process's descendants, from the parent pid in each <c>/proc/&lt;pid&gt;/stat</c>; a process that
+    /// ends while they are read is left out.
+    /// </summary>
+    private static List<int> Descendants(int root)
+    {
+        var parents = new Dictionary<int, int>();
+        foreach (var folder in Directory.EnumerateDirectories("/proc"))
+        {
+            if (!int.TryParse(Path.GetFileName(folder), out var pid))
+                continue;
+            try
+            {
+                // "pid (comm) state ppid ...": comm may hold spaces and parentheses, so the fields start after the last ')'
+                var stat = File.ReadAllText(Path.Combine(folder, "stat"));
+                var fields = stat[(stat.LastIndexOf(')') + 2)..].Split(' ');
+                parents[pid] = int.Parse(fields[1]);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // the process ended in the meantime
+            }
+        }
+
+        var found = new List<int>();
+        var pending = new Queue<int>([root]);
+        while (pending.TryDequeue(out var parent))
+        {
+            foreach (var (child, ppid) in parents)
+            {
+                if (ppid != parent)
+                    continue;
+                found.Add(child);
+                pending.Enqueue(child);
+            }
+        }
+
+        return found;
     }
 
     /// <summary>The pids of the test host's sockets in a folder; empty when it does not exist yet.</summary>

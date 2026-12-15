@@ -91,8 +91,8 @@ internal sealed class ClientArguments
     /// <c>--continue</c> with the prompt (found at the later of the two), a missing script or one that cannot be read,
     /// <c>--script</c> without a file or not straight after an <c>-r</c>, <c>-p</c> anywhere, <c>--output</c> not
     /// followed by exactly <c>json</c>, <c>--pid</c> not followed by a process id, <c>--timeout</c> not followed by a
-    /// whole number of seconds, 0 or more, and <c>--app-account</c> not followed by a name (an argument that does not
-    /// start with <c>-</c>).
+    /// whole number of seconds, 0 or more, and <c>--app-account</c> not followed by a name (an argument that is not
+    /// blank and does not start with <c>-</c>).
     /// </summary>
     /// <param name="args">The raw command-line arguments, with at least one <c>-r</c>.</param>
     /// <returns>The lines to send or the prompt, or the <see cref="Misuse"/>.</returns>
@@ -183,7 +183,7 @@ internal sealed class ClientArguments
             }
             else if (argument == CommandeerSwitches.AppAccount)
             {
-                if (next is null || next.StartsWith('-'))
+                if (string.IsNullOrWhiteSpace(next) || next.StartsWith('-'))
                     return Misused($"{CommandeerSwitches.AppAccount} takes an account name: {running} \"Command(...)\" {CommandeerSwitches.AppAccount} <name>.");
 
                 appAccount = next;

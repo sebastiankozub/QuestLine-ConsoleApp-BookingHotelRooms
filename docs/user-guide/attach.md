@@ -121,15 +121,23 @@ app -r "Cities()" --app-account weather                  # Linux: the account th
 The client then also trusts a pipe owned by that account (on Linux: a socket whose peer runs as it). The pipe's
 server process must still be the instance chosen, and a pipe of any third account is still refused. On Linux the
 client also looks for instances in `/tmp/commandeer-<uid of that account>/`. An app can set the account in code
-instead, `TryRunClientAsync(args, o => o.AppAccount = @"IIS AppPool\weather")`; the switch wins over it. A name
-the system does not know gives `Unknown account '<name>' given to --app-account.` (or `... given to
-AttachOptions.AppAccount.`) and exit 64, before anything is connected. Without `--app-account` a member is refused
-as before: on Windows with "The attach pipe of <app> (pid <pid>) is not owned by that process; nothing was sent."
-(exit 70), on Linux the app's socket is not even found (exit 70).
+instead, `TryRunClientAsync(args, o => o.AppAccount = @"IIS AppPool\weather")`; the switch wins over it, and a
+blank option (an empty value bound from configuration) counts as none. The account is one user or service account,
+never a group: on Windows a user, LocalSystem, LocalService, NetworkService, a service's virtual account
+(`NT SERVICE\<name>`) or an IIS pool. A name the system does not know gives `Unknown account '<name>' given to
+--app-account.` (or `... given to AttachOptions.AppAccount.`), a group such as `Administrators` gives `'<name>' given
+to --app-account is not a user or service account.`, and `--app-account ""` is a misused switch; each exits with 64
+before anything is connected. Without `--app-account` a member is refused as before: on Windows with "The attach pipe
+of <app> (pid <pid>) is not owned by that process; nothing was sent." (exit 70), on Linux the app's socket is not even
+found (exit 70).
 
 On Linux the socket must also live where the group can reach it: the default `$XDG_RUNTIME_DIR`
 (`/run/user/<uid>`, mode 0700) cannot be traversed by anyone else, so an app that admits a group runs without
-`XDG_RUNTIME_DIR` (the socket goes to `/tmp/commandeer-<uid>/`, where `--app-account` looks).
+`XDG_RUNTIME_DIR` (the socket goes to `/tmp/commandeer-<uid>/`, where `--app-account` looks). `--app-account` lists
+only `/tmp/commandeer-<uid of that account>/`, never `XDG_RUNTIME_DIR`: an app whose socket is under
+`/run/user/<uid>/commandeer/` (a systemd user service gets `XDG_RUNTIME_DIR` set) is never found by
+`-r --app-account`, so such an app must run without `XDG_RUNTIME_DIR` (in a systemd unit,
+`UnsetEnvironment=XDG_RUNTIME_DIR`).
 
 ## Limits
 
@@ -286,7 +294,8 @@ app -r                                            # a prompt in this window (bel
 | 70 | `The attach pipe of <app> (pid <pid>) is not owned by that process; nothing was sent.` |
 | 70 | `No running <app> found for this user or for <account> (cannot open /tmp/commandeer-<uid>: <reason>).` (Linux, `--app-account`: that account's folder exists but cannot be listed, and no instance was found) |
 | 64 | `Unknown account '<name>' given to --app-account.` (or `given to AttachOptions.AppAccount.`) Nothing is connected. |
-| 64 | misused switches, nothing connected: one of Commandeer's switches written with `=` (`--timeout=5` gives `--timeout takes its value after a space: write '--timeout 5', not '--timeout=5'.`, `--continue=1` gives `--continue takes no value.`), a bare `-r` next to `-r "line"` or another `-r`, `--continue` with `-r` alone, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number, `--timeout` without a whole number of seconds (0 or more), `--app-account` without a name |
+| 64 | `'<name>' given to --app-account is not a user or service account.` (or `given to AttachOptions.AppAccount.`; Windows, a group such as `Administrators` or `BUILTIN\Users`) Nothing is listed or connected. |
+| 64 | misused switches, nothing connected: one of Commandeer's switches written with `=` (`--timeout=5` gives `--timeout takes its value after a space: write '--timeout 5', not '--timeout=5'.`, `--continue=1` gives `--continue takes no value.`), a bare `-r` next to `-r "line"` or another `-r`, `--continue` with `-r` alone, a missing script, `--script` not straight after `-r`, `-p` with `-r`, `--output` other than `json`, `--pid` without a number, `--timeout` without a whole number of seconds (0 or more), `--app-account` without a name (or with an empty or blank one, `--app-account ""`: `--app-account takes an account name: -r "Command(...)" --app-account <name>.`) |
 
 An empty line (`-r ""`) is sent, and the running app refuses it as a parse error (2).
 

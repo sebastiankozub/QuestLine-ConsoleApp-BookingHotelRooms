@@ -39,12 +39,12 @@ internal static class AttachPrompt
         ClientArguments arguments, string appName, AttachAccount? appAccount, TextReader input, TextWriter output,
         TextWriter error, CancellationToken cancellationToken = default)
     {
-        var (connection, processId, code) =
+        var (connection, instance, code) =
             await AttachClient.OpenAsync(arguments, appName, appAccount, error, cancellationToken);
         if (connection is null)
             return code;
 
-        var prompt = $"{appName}[{processId}]> ";
+        var prompt = $"{appName}[{instance!.ProcessId}]> ";
         var link = new Link(connection, cancellationToken);
 
         try
@@ -74,7 +74,7 @@ internal static class AttachPrompt
                     if (exit)
                         return ExitCodes.Success;
 
-                    var reopened = await ReconnectAsync(link, appName, processId, appAccount, cancellationToken);
+                    var reopened = await ReconnectAsync(link, instance, appAccount, cancellationToken);
                     if (reopened is null || !await reopened.Connection.WriteAsync(line, cancellationToken))
                     {
                         if (reopened is not null)
@@ -119,24 +119,24 @@ internal static class AttachPrompt
     }
 
     /// <summary>
-    /// Replaces a link the app closed: disposes <paramref name="old"/> and connects to the same pid again. Writes no
-    /// message; the caller writes <see cref="AttachClient.ClosedMessage"/> when this gives null.
+    /// Replaces a link the app closed: disposes <paramref name="old"/> and connects to the same instance again, at the
+    /// endpoint it was found at. Writes no message; the caller writes <see cref="AttachClient.ClosedMessage"/> when this
+    /// gives null.
     /// </summary>
     /// <param name="old">The closed link.</param>
-    /// <param name="appName">The app's name.</param>
-    /// <param name="processId">The instance's process id.</param>
+    /// <param name="instance">The instance and its endpoint.</param>
     /// <param name="appAccount">The app account trusted besides the user; none when null.</param>
     /// <param name="cancellationToken">Cancels the connection.</param>
     /// <returns>The new link; null when the app is gone or does not accept the connection.</returns>
     private static async Task<Link?> ReconnectAsync(
-        Link old, string appName, int processId, AttachAccount? appAccount, CancellationToken cancellationToken)
+        Link old, AttachInstance instance, AttachAccount? appAccount, CancellationToken cancellationToken)
     {
         await old.DisposeAsync();
 
-        if (!AttachEndpoint.Exists(appName, processId, appAccount))
+        if (!AttachEndpoint.Exists(instance))
             return null;
 
-        var connection = await AttachClient.TryConnectAsync(appName, processId, appAccount, cancellationToken);
+        var connection = await AttachClient.TryConnectAsync(instance, appAccount, cancellationToken);
         return connection is null ? null : new Link(connection, cancellationToken);
     }
 

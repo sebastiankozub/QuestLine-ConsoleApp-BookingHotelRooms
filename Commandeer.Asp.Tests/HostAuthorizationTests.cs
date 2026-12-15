@@ -266,7 +266,7 @@ public sealed class HostAuthorizationTests
     }
 
     [Test]
-    public async Task Unknown_policy_fails_p_run_and_start()
+    public void Unknown_policy_fails_p_run_and_start()
     {
         const string message =
             "No authorization policy named 'Nope' is registered (MapAttach<CountQuery>().RequireAuthorization).";

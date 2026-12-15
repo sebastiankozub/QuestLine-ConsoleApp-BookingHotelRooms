@@ -34,8 +34,10 @@ public sealed class AttachOptions
     /// account (R11, design D35). Set in code through
     /// <c>CommandeerAttach.TryRunClientAsync(args, o =&gt; o.AppAccount = "...")</c>; the switch
     /// <c>--app-account &lt;name&gt;</c> wins over it. The pipe's server process must still be the instance chosen, and
-    /// a pipe of any third account is refused. Null, the default, trusts only the client's own account. A name the
-    /// system does not know gives exit code 64 before anything is connected. The running app ignores it.
+    /// a pipe of any third account is refused. It names one user or service account (on Windows a user, LocalSystem,
+    /// LocalService, NetworkService, a service's virtual account or an IIS pool), never a group. Null, the default, or a
+    /// blank value (bound from empty configuration) trusts only the client's own account. A name the system does not
+    /// know, or a group, gives exit code 64 before anything is connected. The running app ignores it.
     /// </summary>
     public string? AppAccount { get; set; }
 

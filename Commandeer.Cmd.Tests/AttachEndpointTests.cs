@@ -67,6 +67,27 @@ public class AttachEndpointTests
             Is.EqualTo(trusted));
     }
 
+    // F21, design D35: the app account is one user or well-known service account, never a group; the kinds are Windows'
+    // SID_NAME_USE (1 user, 2 group, 3 domain, 4 alias, 5 well-known group, 8 unknown, 9 computer), on every job
+    [TestCase(1, "S-1-5-21-1-2-3-1001", true, TestName = "App_account_kind(user)")]
+    [TestCase(5, "S-1-5-18", true, TestName = "App_account_kind(LocalSystem)")]
+    [TestCase(5, "S-1-5-19", true, TestName = "App_account_kind(LocalService)")]
+    [TestCase(5, "S-1-5-20", true, TestName = "App_account_kind(NetworkService)")]
+    [TestCase(5, "S-1-5-80-1-2-3-4-5", true, TestName = "App_account_kind(service virtual account)")]
+    [TestCase(5, "S-1-5-82-1-2-3-4-5", true, TestName = "App_account_kind(IIS pool)")]
+    [TestCase(5, "S-1-5-80-0", false, TestName = "App_account_kind(all services group)")]
+    [TestCase(4, "S-1-5-32-544", false, TestName = "App_account_kind(alias Administrators)")]
+    [TestCase(5, "S-1-1-0", false, TestName = "App_account_kind(Everyone)")]
+    [TestCase(5, "S-1-5-11", false, TestName = "App_account_kind(Authenticated Users)")]
+    [TestCase(2, "S-1-5-21-1-2-3-513", false, TestName = "App_account_kind(group)")]
+    [TestCase(3, "S-1-5-21-1-2-3", false, TestName = "App_account_kind(domain)")]
+    [TestCase(9, "S-1-5-21-1-2-3-1105", false, TestName = "App_account_kind(computer)")]
+    [TestCase(8, "S-1-5-18", false, TestName = "App_account_kind(unknown kind)")]
+    public void App_account_kind(int sidNameUse, string sid, bool accepted)
+    {
+        Assert.That(AttachEndpoint.IsAccountKind(sidNameUse, sid), Is.EqualTo(accepted));
+    }
+
     [Test]
     public void Name_follows_app_name_and_pid()
     {

@@ -41,9 +41,9 @@ public static class CommandeerAttach
     /// 0, 1, 2 or 70 from the replies (0 when the prompt ends, whatever its lines did), 70 when no instance accepts
     /// <c>-r</c>, the instance is busy (it did not accept within 5 s), a reply does not come within <c>--timeout</c> or
     /// the connection closes (with <c>--continue</c> after a failed line, that line's code), 64 when the switches are
-    /// misused (a script that cannot be read included), the app account names no account the system knows, or several
-    /// instances run without <c>--pid</c>; a <c>Main</c> that returns an <c>int</c> returns
-    /// <see cref="Environment.ExitCode"/> then. False, with nothing done, without <c>-r</c>.
+    /// misused (a script that cannot be read included), the app account names no account the system knows or one that
+    /// is not a user or service account (a group), or several instances run without <c>--pid</c>; a <c>Main</c> that
+    /// returns an <c>int</c> returns <see cref="Environment.ExitCode"/> then. False, with nothing done, without <c>-r</c>.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
     public static async Task<bool> TryRunClientAsync(string[] args, Action<AttachOptions>? configure = null)
@@ -118,8 +118,8 @@ public static class CommandeerAttach
     /// Runs the client with switches <see cref="ClientArguments.Parse"/> has read, so <see cref="TryRunClientAsync"/>
     /// reads them once and chooses the console streams (<see cref="ParentConsole.Streams"/>) by
     /// <see cref="ClientArguments.IsPrompt"/> first. Misused switches give 64 before anything is connected, and so does
-    /// an app account (<c>--app-account</c>, else <see cref="AttachOptions.AppAccount"/>) the system does not know
-    /// (design D35).
+    /// an app account (<c>--app-account</c>, else <see cref="AttachOptions.AppAccount"/> when it is not blank) the
+    /// system does not know or that is not a user or service account (design D35, F21).
     /// </summary>
     /// <param name="arguments">The client's switches, possibly with their <see cref="ClientArguments.Misuse"/>.</param>
     /// <param name="configure">Changes the <see cref="AttachOptions"/>; none when null.</param>
@@ -142,16 +142,20 @@ public static class CommandeerAttach
         var options = new AttachOptions();
         configure?.Invoke(options);
 
-        // the switch wins over the option; a name the system does not know is a usage error, before anything is listed
+        // the switch wins over the option, and a blank option (bound from empty configuration) is none; a name the
+        // system does not know, or a group, is a usage error, before anything is listed (D35, F21)
         AttachAccount? appAccount = null;
-        if ((arguments.AppAccount ?? options.AppAccount) is { } accountName)
+        var optionAccount = string.IsNullOrWhiteSpace(options.AppAccount) ? null : options.AppAccount;
+        if ((arguments.AppAccount ?? optionAccount) is { } accountName)
         {
-            appAccount = AttachEndpoint.ResolveAccount(accountName);
+            appAccount = AttachEndpoint.ResolveAccount(accountName, out var notAnAccount);
             if (appAccount is null)
             {
                 var givenTo = arguments.AppAccount is not null ? CommandeerSwitches.AppAccount : "AttachOptions.AppAccount";
-                return await AttachClient.FailAsync(
-                    error, $"Unknown account '{accountName}' given to {givenTo}.", ExitCodes.Usage);
+                var message = notAnAccount
+                    ? $"'{accountName}' given to {givenTo} is not a user or service account."
+                    : $"Unknown account '{accountName}' given to {givenTo}.";
+                return await AttachClient.FailAsync(error, message, ExitCodes.Usage);
             }
         }
 
