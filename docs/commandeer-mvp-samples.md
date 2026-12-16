@@ -62,6 +62,18 @@ app.MapWatchAll();                                                          // R
 return await app.RunOrProcessAsync();                                       // -p runs and exits, else the prompt (A3, D26)
 ```
 
+Started without `--hotels` (design D50), the app writes to stderr and exits 64 before anything is built:
+
+```text
+Startup arguments are not valid:
+  --hotels is missing.
+Usage: ConsoleBookingApp --hotels <hotels> --bookings <bookings>
+```
+
+`app.Environment` is `--environment`, else `DOTNET_ENVIRONMENT`, else `Production`; a relative settings path is found next to
+the app (`AppContext.BaseDirectory`). A setting that a validator refuses (P9) stops it the same way, prefixed with its section
+(`UserInterface: ...`).
+
 ### 1.2 A command with an event
 
 ```csharp
