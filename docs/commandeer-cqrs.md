@@ -28,8 +28,8 @@ State as of December 2026.
 | Rules run before the handler | ✅ | FluentValidation's `AbstractValidator<T>`, found by the scan, run by the built-in `ValidationBehavior`; all failures at once (C4) |
 | Handlers know nothing about the console | ✅ | the session sends; the app's shell only displays |
 | Handlers depend on ports the app defines | ✅ | any service registered in DI |
-| Cross-cutting behaviour written once | 🟡 | an app's `IPipelineBehavior<TRequest, TResponse>`, registered with `AddCommandeerBehavior` (C2); exceptions and cancellation in the built-in `ExceptionBehavior` (C3); validation in the built-in `ValidationBehavior` (C4); one log line per request in the built-in `LoggingBehavior` (C5) |
-| Commands can announce what happened | ❌ | no events (C6) |
+| Cross-cutting behaviour written once | ✅ | an app's `IPipelineBehavior<TRequest, TResponse>`, registered with `AddCommandeerBehavior` (C2); exceptions and cancellation in the built-in `ExceptionBehavior` (C3); validation in the built-in `ValidationBehavior` (C4); one log line per request in the built-in `LoggingBehavior` (C5); events in the built-in `EventBehavior` (C6) |
+| Commands can announce what happened | ✅ | `IEventCollector`, `IEventHandler<T>`, `IEvent` in `Commandeer.Cqrs.Abstractions/Events.cs`, published by the built-in `EventBehavior` after a command succeeds (C6) |
 
 ### 1.2 Left to the application
 
@@ -117,7 +117,7 @@ and details), and `-p`/`-r` runs map error codes to exit codes.
 Behaviours wrap every request, outermost first:
 
 ```
-request → Exception → Logging → Validation → [app's own behaviours] → handler
+request → Exception → Logging → Validation → Event → [app's own behaviours] → handler
 ```
 
 * ✅ `IPipelineBehavior<TRequest, TResponse>` with an order, composed by the dispatcher (C2). An app registers
@@ -136,14 +136,17 @@ request → Exception → Logging → Validation → [app's own behaviours] → 
 Behaviours see whether a request is a command or a query, so an app's own behaviour can act on commands
 only. Saving after each successful command is one example; it belongs to the app, not the framework.
 
-### 3.2 Events (C6)
+### 3.2 Events (C6, done)
 
-* Handlers raise events through `IEventCollector`: `events.Raise(new RoomBooked(...))`.
-* After the command succeeds, `EventBehavior` publishes them in process, in order, to every
-  `IEventHandler<T>`.
-* Events from a failed command are dropped. A failing event handler is reported but does not undo the
-  command.
-* What events are for (projections, notifications, audit) is up to the app.
+* ✅ Handlers raise events through `IEventCollector`: `events.Raise(new RoomBooked(...))`.
+* ✅ After the command succeeds and its result has passed the app's behaviours, `EventBehavior` (-100) publishes
+  them in process, in raise order, to every `IEventHandler<T>` of their exact type, in registration order, in the
+  command's DI scope and with `CancellationToken.None`.
+* ✅ Events from a failed command are dropped, and a query's are never published. A failing event handler is
+  logged at Error (category `Commandeer.Cqrs.EventBehavior`) and does not undo the command or stop the other
+  handlers. Raising from an event handler is refused.
+* What events are for (projections, notifications, audit) is up to the app. Events of a nested command waiting
+  for the outermost one come with C8.
 
 ---
 
@@ -205,6 +208,5 @@ The sample keeps `Save()` by default. As an example of an app-level behaviour, i
 ## 6. Order
 
 C0 (command and query dispatch) is done. C1 (error details) comes next, with the output work in plan
-milestone M1; C2–C5 (pipeline) are milestone M5; C6 (events), the sample slices S1–S3 and watching events
-from a terminal (R7) are milestone M9. After C6 every row in section 1.1
-is ✅.
+milestone M1; C2–C6 (pipeline and events) are milestone M5 (C6 moved there from M9, design D37); the sample
+slices S1–S3 and watching events from a terminal (R7) are milestone M9. Since C6 every row in section 1.1 is ✅.

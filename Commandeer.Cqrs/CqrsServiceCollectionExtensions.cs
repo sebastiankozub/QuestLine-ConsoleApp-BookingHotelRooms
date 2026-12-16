@@ -13,17 +13,19 @@ public static class CqrsServiceCollectionExtensions
 {
     /// <summary>
     /// Registers the dispatcher, the built-in <see cref="ExceptionBehavior{TRequest, TResponse}"/>,
-    /// <see cref="LoggingBehavior{TRequest, TResponse}"/> and <see cref="ValidationBehavior{TRequest, TResponse}"/>, and
-    /// every handler and FluentValidation validator found in <paramref name="assemblies"/>. A request may have one
-    /// handler only.
+    /// <see cref="LoggingBehavior{TRequest, TResponse}"/>, <see cref="ValidationBehavior{TRequest, TResponse}"/> and
+    /// <see cref="EventBehavior{TRequest, TResponse}"/>, the request-scoped <see cref="IEventCollector"/>, and every
+    /// handler, event handler and FluentValidation validator found in <paramref name="assemblies"/>. A request may
+    /// have one handler only; an event may have any number of handlers.
     /// </summary>
     /// <remarks>
     /// One singleton dispatcher is registered behind <see cref="ICommandDispatcher"/>,
     /// <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; each concrete, non-generic implementation of
-    /// <see cref="IRequestHandler{TRequest, TResponse}"/> or <see cref="FluentValidation.IValidator{T}"/> (usually an
-    /// <see cref="FluentValidation.AbstractValidator{T}"/>) is registered as transient. Handlers registered before this
-    /// call count against the one-handler rule; a handler or validator registered earlier with the same class is not
-    /// added again, so a second call with the same assembly changes nothing. A validator the app registers by hand
+    /// <see cref="IRequestHandler{TRequest, TResponse}"/>, <see cref="IEventHandler{TEvent}"/> or
+    /// <see cref="FluentValidation.IValidator{T}"/> (usually an <see cref="FluentValidation.AbstractValidator{T}"/>) is
+    /// registered as transient. Handlers registered before this call count against the one-handler rule; a handler,
+    /// event handler or validator registered earlier with the same class is not added again, so a second call with
+    /// the same assembly changes nothing. A validator the app registers by hand
     /// after this call is added beside the scanned one and reports its failures twice. An
     /// <see cref="IDispatcher"/> the app registered before this call is replaced: to wrap every request, register
     /// an <see cref="IPipelineBehavior{TRequest, TResponse}"/> with
@@ -35,11 +37,15 @@ public static class CqrsServiceCollectionExtensions
     /// <see cref="BehaviorOrder.Logging"/>: with an <c>ILoggerFactory</c>, each request ends with one line naming the
     /// request, its outcome code and its duration, never its fields. The validation behaviour runs inside that, at
     /// <see cref="BehaviorOrder.Validation"/>: every validator of the request runs, and all their failures come back in
-    /// one <see cref="Error.ValidationCode"/> failure before any behaviour with a higher order or the handler runs. A
-    /// second call adds none of the built-ins again.
+    /// one <see cref="Error.ValidationCode"/> failure before any behaviour with a higher order or the handler runs. The
+    /// event behaviour runs inside that, at <see cref="BehaviorOrder.Event"/>: once a command's result leaving the
+    /// app's behaviours is a success, the events its handler raised are published in raise order to their handlers,
+    /// and a handler that throws is logged without changing the command's result. A second call adds none of the
+    /// built-ins again.
     /// </remarks>
     /// <param name="services">The collection to add to.</param>
-    /// <param name="assemblies">Where to look for handlers and validators; duplicates are ignored.</param>
+    /// <param name="assemblies">Where to look for handlers, event handlers and validators; duplicates are
+    /// ignored.</param>
     /// <returns><paramref name="services"/>, for chaining.</returns>
     /// <exception cref="InvalidOperationException">Two handlers answer the same request type.</exception>
     public static IServiceCollection AddCommandeerCqrs(this IServiceCollection services, params Assembly[] assemblies)
@@ -51,6 +57,9 @@ public static class CqrsServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Scoped(typeof(IPipelineBehavior<,>), typeof(ExceptionBehavior<,>)));
         services.TryAddEnumerable(ServiceDescriptor.Scoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>)));
         services.TryAddEnumerable(ServiceDescriptor.Scoped(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>)));
+        services.TryAddEnumerable(ServiceDescriptor.Scoped(typeof(IPipelineBehavior<,>), typeof(EventBehavior<,>)));
+        services.TryAddScoped<EventCollector>();
+        services.TryAddScoped<IEventCollector>(provider => provider.GetRequiredService<EventCollector>());
 
         var types = assemblies
             .Distinct()
@@ -74,7 +83,7 @@ public static class CqrsServiceCollectionExtensions
 
                     services.AddTransient(contract, type);
                 }
-                else if (definition == typeof(FluentValidation.IValidator<>))
+                else if (definition == typeof(FluentValidation.IValidator<>) || definition == typeof(IEventHandler<>))
                 {
                     services.TryAddEnumerable(ServiceDescriptor.Transient(contract, type));
                 }

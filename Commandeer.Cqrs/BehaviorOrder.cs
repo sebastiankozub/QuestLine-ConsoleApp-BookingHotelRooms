@@ -26,7 +26,10 @@ internal static class BehaviorOrder
     /// </summary>
     public const int Validation = -200;
 
-    /// <summary>Publishes the events a successful command raised (C6).</summary>
+    /// <summary>
+    /// <see cref="EventBehavior{TRequest, TResponse}"/>: publishes the events a command raised once its result,
+    /// leaving the app's behaviours, is a success; inside validation, outside every app behaviour.
+    /// </summary>
     public const int Event = -100;
 
     /// <summary>The default order of an app's behaviour, inside every built-in.</summary>

@@ -479,7 +479,7 @@ Every row is something at least one demo app above uses. When all rows are done,
 | who may attach | `Require(...)`, `RequireAuthorization(policy)`, `ICaller`, audit events | R8, R9 | M3, M4 | all |
 | ASP.NET without a second web server | `CommandeerAttach`, `AddAttach`, `RunOrProcessAsync` | R0, N4, R4 | M4 | web |
 | validation with FluentValidation | `AbstractValidator<T>` | C4 | M5 | all |
-| events | `IEvent`, `IEventCollector`, `IEventHandler<T>` | C6 | M9 | booking, weather |
+| events | `IEvent`, `IEventCollector`, `IEventHandler<T>` | C6 | M5 | booking, weather |
 | watching events | `-r --watch` | R7 | M9 | all |
 | console comfort | Ctrl+C, colours, history, completion | A2, A4, A6, S5 | M5, M10 | booking |
 | test helper | `CommandeerTest.RunAsync` | X1 | M8 | booking |

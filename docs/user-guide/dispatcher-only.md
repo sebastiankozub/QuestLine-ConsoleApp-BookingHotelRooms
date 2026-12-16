@@ -48,6 +48,8 @@ All three are **the same singleton**, so the pipeline below is identical whichev
   `ValidationBehavior` at `Order` -200. If any rule fails, every failure comes back in one `Validation` error
   with a detail per field, and the behaviours inside it and the handler aren't called.
 - The behaviours you registered run around the handler (see below).
+- A command's events are published once it has succeeded, by Commandeer's `EventBehavior` at `Order` -100
+  (see [Events](#events)); a failed command or a query publishes none.
 - An exception thrown by a behaviour or a handler comes back as an `Unexpected` failure "An unexpected error
   occurred (id 3f2a9c1b).", never with the exception's message. The full exception is logged at Error under
   the same id (`ErrorId`) through the app's `ILoggerFactory`, so the id a user reports finds the log entry;
@@ -102,11 +104,11 @@ services
   open generic one. Behaviours are **never scanned**: a class you did not register does not run. A type that
   is not a behaviour throws `ArgumentException` at registration.
 - `Order` decides where it runs: lower runs further outside. It defaults to 0, which is inside Commandeer's
-  own behaviours (exceptions, logging, validation, events, all below 0), so your behaviour sees only valid
-  requests. A behaviour below -200 runs outside validation: it also sees invalid requests and their
-  `Validation` failures. One between -400 and -300 runs outside logging: what it returns without calling
-  `next` is not logged. Declare `public int Order => -500;` in your class to run outside them all. Equal
-  orders run in registration order.
+  own behaviours (exceptions at -400, logging at -300, validation at -200, events at -100), so your behaviour
+  sees only valid requests, and a command's events wait until it has returned a success. A behaviour below
+  -200 runs outside validation: it also sees invalid requests and their `Validation` failures. One between
+  -400 and -300 runs outside logging: what it returns without calling `next` is not logged. Declare
+  `public int Order => -500;` in your class to run outside them all. Equal orders run in registration order.
 - A closed behaviour applies to its own request type only: `IPipelineBehavior<IAuditable, Unit>` does not
   wrap a request that implements `IAuditable`. To wrap a family of requests, write an open generic with a
   constraint, as above.
@@ -116,6 +118,55 @@ services
   services (a unit of work, a `DbContext`) as the handler.
 - `AddCommandeerCqrs` replaces an `IDispatcher` you registered yourself: wrapping dispatch is a behaviour's
   job, not a decorator's.
+
+## Events
+
+A command handler announces what happened by raising an event; other handlers react to it once the command
+has succeeded, for example to keep a read model current:
+
+```csharp
+public sealed record OrderPlaced(int OrderId, string Customer) : IEvent;
+
+internal sealed class PlaceOrderHandler(IOrderStore store, IEventCollector events)
+    : ICommandHandler<PlaceOrderCommand, int>
+{
+    public Task<Result<int>> HandleAsync(PlaceOrderCommand command, CancellationToken cancellationToken = default)
+    {
+        var id = store.Add(command.Customer);
+        events.Raise(new OrderPlaced(id, command.Customer));    // published after the command succeeds
+        return Task.FromResult(Result.Success(id));
+    }
+}
+
+internal sealed class OrderTotals(ITotalsStore totals) : IEventHandler<OrderPlaced>
+{
+    public Task HandleAsync(OrderPlaced @event, CancellationToken cancellationToken = default)
+    {
+        totals.Count(@event.Customer);
+        return Task.CompletedTask;
+    }
+}
+```
+
+- `AddCommandeerCqrs` finds every `IEventHandler<T>` in the scanned assemblies; an event may have any number
+  of them. `IEventCollector` is registered for you, one per request.
+- Commandeer's `EventBehavior` at `Order` -100 publishes the events **after the command succeeded and its
+  result passed your behaviours** (which run inside it, at 0): an app behaviour that saves after the command
+  has saved before any event handler runs, and if it returns a failure the events are dropped.
+- Events go out in the order they were raised, each to its handlers in registration order. Only handlers of
+  the event's **exact type** run: an `IEventHandler<IEvent>` does not receive every event.
+- Event handlers run in the **command's DI scope**, so they share its scoped services (a unit of work, a
+  `DbContext`), and they get `CancellationToken.None`: once the command has succeeded, its events are
+  delivered even if the caller has given up since.
+- An event handler that throws does **not** undo the command or change its reply, and the other handlers and
+  events still run. With an `ILoggerFactory` the exception is logged at Error, category
+  `Commandeer.Cqrs.EventBehavior`: "OrderTotals failed handling OrderPlaced raised by PlaceOrderCommand."
+  (template `{EventHandler} failed handling {EventName} raised by {RequestName}.`). When the event's handlers
+  cannot be built (a missing dependency), that is logged the same way and none of that event's handlers run.
+- A command that fails, whether its handler returns a failure or throws, publishes nothing. Events raised
+  while a **query** is handled are never published.
+- Raising an event from an event handler is refused: `Raise` throws `InvalidOperationException`, which is
+  logged as that handler's failure. Raise events from a command handler.
 
 ## When the type is known only at run time
 
@@ -128,7 +179,8 @@ failure.
 | Service | Lifetime |
 |---|---|
 | `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher` | one singleton behind all three |
-| handlers, validators | transient, resolved in the request's scope |
+| handlers, event handlers, validators | transient, resolved in the request's scope |
+| `IEventCollector` | scoped: one per request |
 | behaviours (`AddCommandeerBehavior`) | scoped: one instance per request |
 
 The dispatcher class itself is internal. Depend on `ICommandDispatcher` or `IQueryDispatcher`, or on `IDispatcher` in generic code.

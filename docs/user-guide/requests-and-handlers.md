@@ -86,6 +86,10 @@ public class SearchHandler(IHotelService hotels) : IQueryHandler<SearchQuery, Se
   such as an `HttpClient` timeout, is reported as `Unexpected`, like any other fault.
 - **Registered by hand.** You can register a handler yourself in `app.Services` instead of relying on the
   scan. It counts toward the one-handler rule.
+- **Announce what happened with events.** A command handler takes `IEventCollector` and calls
+  `events.Raise(new RoomBooked(...))`; every `IEventHandler<RoomBooked>` the scan found runs once the command
+  has succeeded, in its DI scope. A failed command publishes nothing, and an event handler that throws is
+  logged without undoing the command. See [Events](dispatcher-only.md#events).
 
 ## Validators
 

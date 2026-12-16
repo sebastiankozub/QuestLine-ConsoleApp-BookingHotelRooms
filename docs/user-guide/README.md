@@ -38,8 +38,8 @@ There are no NuGet packages yet: reference the projects.
 
 | Project | Namespace(s) | What you use from it |
 |---|---|---|
-| `Commandeer.Cqrs.Abstractions` | `Commandeer.Cqrs.Abstractions` | `IQuery<T>`, `ICommand`, `ICommand<T>`, handler interfaces, `IPipelineBehavior<TRequest, TResponse>`, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Result<T>`, `Error`, `Unit`, `DateRange` |
-| `Commandeer.Cqrs` | `Commandeer.Cqrs`, `FluentValidation` | `services.AddCommandeerCqrs(assemblies)`: registers the dispatchers, handlers and validators; `AbstractValidator<T>` (FluentValidation 12, comes with the package): a request's rules; `services.AddCommandeerBehavior<T>()` or `AddCommandeerBehavior(typeof(T<,>))`: wraps requests in your own behaviour |
+| `Commandeer.Cqrs.Abstractions` | `Commandeer.Cqrs.Abstractions` | `IQuery<T>`, `ICommand`, `ICommand<T>`, handler interfaces, `IPipelineBehavior<TRequest, TResponse>`, `IEvent`, `IEventHandler<T>`, `IEventCollector`, `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher`, `Result`, `Result<T>`, `Error`, `Unit`, `DateRange` |
+| `Commandeer.Cqrs` | `Commandeer.Cqrs`, `FluentValidation` | `services.AddCommandeerCqrs(assemblies)`: registers the dispatchers, handlers, event handlers and validators; `AbstractValidator<T>` (FluentValidation 12, comes with the package): a request's rules; `services.AddCommandeerBehavior<T>()` or `AddCommandeerBehavior(typeof(T<,>))`: wraps requests in your own behaviour; publishes a command's events after it succeeds |
 | `Commandeer.Console` | `Commandeer.Console`, `Commandeer.Console.Commands` | `CommandeerApp`, `services.AddCommandeer(assemblies)`, `ICommandSessionFactory`, `IOutputSink`, `IOutputFormatter`, `TextSink`, `EventSink`, `SessionOutcome`, `CommandInfo`, `ConsoleCommands`, `ICommandSession`, `RunMode`, `[ConsoleCommand]` |
 | `Commandeer.Cmd` | `Commandeer.Cmd` | `app.RunOrProcessAsync(assemblies)`: `-p` runs and scripts with exit codes, otherwise the prompt; `app.EnableAttach()`, `AttachOptions`, `app.MapAttach<T>()`, `app.MapAttachQueries()`, `app.MapAttachAll()`, `AttachRequestBuilder.Require(...)`, `AttachChecks.SameUser`, `ICaller`: the attach pipe; `CommandeerAttach.TryRunClientAsync(args)`: the `-r` client; `CommandeerAttach.WithoutOwnArguments(args)` for another builder |
 | `Commandeer.Asp` | `Commandeer.Asp` | `services.AddAttach()`, `host.MapAttach<T>()`, `host.MapAttachQueries()`, `host.MapAttachAll()`, `host.RunOrProcessAsync(args)`: `-p` and the attach pipe in a generic-host or ASP.NET app |
@@ -55,7 +55,7 @@ A library that only declares requests and handlers needs `Commandeer.Cqrs.Abstra
  ConsoleCommands        name lookup (ignoring case, aliases too) → arguments bound to the constructor
         │               → new SearchQuery("H1", 30, "SGL")
         ▼
- IDispatcher            new DI scope → behaviours: exceptions (-400), logging (-300), validation (-200) → the one handler
+ IDispatcher            new DI scope → behaviours: exceptions (-400), logging (-300), validation (-200), events (-100) → the one handler
         │               → Result<SearchResponse>
         ▼
  SessionOutcome         line, kind, request, Result<object> with the handler's C# value

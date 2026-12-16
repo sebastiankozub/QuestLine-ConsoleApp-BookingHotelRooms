@@ -16,11 +16,20 @@ public sealed record AddReadingCommand(string City, DateTime Time, double Temper
     : ICommand;
 
 /// <summary>
-/// Answers <see cref="AddReadingCommand"/> by adding the reading to the <see cref="IWeatherStore"/>; an unknown
-/// city is an <see cref="Error.NotFound"/> failure.
+/// Raised by <see cref="AddReadingHandler"/> once a measured hour has been stored, and published after
+/// <see cref="AddReadingCommand"/> succeeds to every <see cref="IEventHandler{TEvent}"/> of it.
+/// </summary>
+/// <param name="City">The city as the command named it.</param>
+/// <param name="Reading">The measured hour, as it was given.</param>
+public sealed record ReadingAdded(string City, HourlyWeather Reading) : IEvent;
+
+/// <summary>
+/// Answers <see cref="AddReadingCommand"/> by adding the reading to the <see cref="IWeatherStore"/> and raising
+/// <see cref="ReadingAdded"/>; an unknown city is an <see cref="Error.NotFound"/> failure and raises nothing.
 /// </summary>
 /// <param name="store">The weather store.</param>
-internal sealed class AddReadingHandler(IWeatherStore store) : ICommandHandler<AddReadingCommand>
+/// <param name="events">Where the handler raises <see cref="ReadingAdded"/>.</param>
+internal sealed class AddReadingHandler(IWeatherStore store, IEventCollector events) : ICommandHandler<AddReadingCommand>
 {
     /// <inheritdoc />
     public Task<Result<Unit>> HandleAsync(AddReadingCommand command, CancellationToken cancellationToken = default)
@@ -28,8 +37,9 @@ internal sealed class AddReadingHandler(IWeatherStore store) : ICommandHandler<A
         if (!store.Knows(command.City))
             return Task.FromResult<Result<Unit>>(Error.NotFound($"Unknown city {command.City}."));
 
-        store.Add(command.City,
-            new HourlyWeather(command.Time, command.TemperatureC, command.RainMm, command.CloudCoverPercent));
+        var reading = new HourlyWeather(command.Time, command.TemperatureC, command.RainMm, command.CloudCoverPercent);
+        store.Add(command.City, reading);
+        events.Raise(new ReadingAdded(command.City, reading));
 
         return Task.FromResult<Result<Unit>>(Unit.Value);
     }
