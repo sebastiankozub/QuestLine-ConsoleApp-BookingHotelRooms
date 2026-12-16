@@ -77,43 +77,70 @@ public class SearchHandler(IHotelService hotels) : IQueryHandler<SearchQuery, Se
 - **Lifetime.** Handlers are transient and resolved in a new DI scope for each request, so they can take
   scoped services.
 - **Return expected failures; let faults throw.** The dispatcher turns any exception into an
-  `Unexpected` error with the exception's message, and the app keeps running. Don't wrap handlers in
-  `try/catch`. Catch only a specific exception that you want to turn into a meaningful `Error`.
-- **Honour the `CancellationToken`.** When the caller cancels, the `OperationCanceledException` passes
-  through. A cancellation the handler causes itself, such as an `HttpClient` timeout, is reported as
-  `Unexpected`, like any other fault.
+  `Unexpected` error "An unexpected error occurred (id 3f2a9c1b).", logs the exception at Error under that
+  id, and the app keeps running. The user never sees the exception's message; look the id up in the log.
+  Don't wrap handlers in `try/catch`. Catch only a specific exception that you want to turn into a
+  meaningful `Error`.
+- **Honour the `CancellationToken`.** When the caller cancels, the `OperationCanceledException` you let
+  through becomes a `Cancelled` error "<Name> was cancelled.". Passing the token on (to `Task.Delay`, a query, an
+  `HttpClient`) is what makes Ctrl+C stop a long command at the prompt or in a `-p` run; a handler that ignores it
+  runs to its end, and after the first press Ctrl+C cannot end it: at the prompt and in a `-p` run further presses
+  wait for it (close the window or kill the process instead), and an `-r` client leaves with 130 while the line
+  runs on in the app. A cancellation the handler causes itself,
+  such as an `HttpClient` timeout, is reported as `Unexpected`, like any other fault.
 - **Registered by hand.** You can register a handler yourself in `app.Services` instead of relying on the
   scan. It counts toward the one-handler rule.
+- **Announce what happened with events.** A command handler takes `IEventCollector` and calls
+  `events.Raise(new RoomBooked(...))`; every `IEventHandler<RoomBooked>` the scan found runs once the command
+  has succeeded, in its DI scope. A failed command publishes nothing, and an event handler that throws is
+  logged without undoing the command. See [Events](dispatcher-only.md#events).
 
 ## Validators
 
 Validators are the one place for a request's rules: they keep rules out of handlers and out of request
-constructors. Any number of them can exist for one request type. They run in registration order before
-the handler, and the first failure stops the request.
+constructors. A validator is a FluentValidation `AbstractValidator<T>` (the `FluentValidation` package comes
+with `Commandeer.Cqrs`). Any number of them can exist for one request type.
 
 ```csharp
-public class SearchQueryValidator : IValidator<SearchQuery>
+using FluentValidation;
+
+public sealed class SearchQueryValidator : AbstractValidator<SearchQuery>
 {
-    public Result Validate(SearchQuery query) =>
-        query.HotelId.Length <= 10
-            ? Result.Success()
-            : Error.Validation("hotelId must be at most 10 characters.");
+    public SearchQueryValidator()
+    {
+        RuleFor(q => q.HotelId).Length(2, 10).WithMessage("hotelId must be 2 to 10 characters.");
+        RuleFor(q => q.DaysAhead).InclusiveBetween(1, 9999).WithMessage("daysAhead must be 1 to 9999.");
+    }
 }
 
 public record TopQuery(int Count) : IQuery<IReadOnlyList<string>>;   // no rules in the request
 
-public class TopQueryValidator : IValidator<TopQuery>
+public sealed class TopQueryValidator : AbstractValidator<TopQuery>
 {
-    public Result Validate(TopQuery query) =>
-        query.Count > 0 ? Result.Success() : Error.Validation("count must be positive.");
+    public TopQueryValidator() => RuleFor(q => q.Count).GreaterThan(0).WithMessage("count must be positive.");
 }
 ```
 
-FluentValidation's `AbstractValidator<T>` replaces `IValidator<T>` (plan C4): every failure at once, each
-with its field, async rules and DI services. Validators then move over one for one; there is still only
-one kind.
-
-Validators are found by the same assembly scan and are transient.
+- **All failures at once.** The built-in validation behaviour runs every validator of the request, each to the
+  end of its rules, before the handler. If any rule fails, the caller gets one `Validation` error. Its message
+  is the failures' messages joined by one space, and it has a detail per failure: the field is the property
+  path in camelCase (`HotelId` is `hotelId`, `Stay.To` is `stay.to`, a rule on the whole request has none),
+  the text is the rule's message. Write each message as a sentence that names its field, because the
+  message joins them: `Search(H, 0, SGL)` gives "daysAhead must be 1 to 9999. hotelId must be 2 to 10
+  characters.".
+- **Async rules and services.** `MustAsync` rules get the caller's `CancellationToken`; a cancelled request
+  comes back as `Cancelled`. A validator's constructor can take services, resolved from the request's DI
+  scope, so it sees the same scoped instances as the handler.
+- **Found by the scan.** Validators are found by the same assembly scan as handlers and registered as
+  transient; nothing is registered by hand. Abstract and open generic validators are skipped, so a shared
+  base class or a rule set you `Include` stays out of the scan. A validator you also register by hand after
+  `AddCommandeerCqrs` runs twice and reports each failure twice; if you must, register it before the call
+  or with `TryAddEnumerable`.
+- **Exact request type only.** A validator runs for the request type it names: an
+  `AbstractValidator<BaseQuery>` or a validator of an interface does not run for a derived request. Write one
+  per request type and share the rules with `Include`.
+- **A validator that throws is a fault.** An exception in a rule or in a validator's constructor becomes
+  `Unexpected` with an id, as a handler's does.
 
 ## Built-in commands
 

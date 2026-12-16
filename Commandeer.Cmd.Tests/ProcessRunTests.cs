@@ -1,5 +1,7 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Console;
+using Commandeer.Cqrs;
 using Commandeer.Cqrs.Abstractions;
 
 namespace Commandeer.Cmd.Tests;
@@ -395,6 +397,29 @@ public class ProcessRunTests
         });
     }
 
+    [TestCase("-p", "Note(x)")]
+    [TestCase("-p", "Note(x)", "--output", "json")]
+    public void BadLogLevel_FailsAtStartupBeforeOnStart(params string[] args)
+    {
+        var app = CreateApp(args);
+        app.AddOutput(_sink);
+        app.Configuration.AddInMemoryCollection([new KeyValuePair<string, string?>("Logging:LogLevel:Default", "Loud")]);
+        var started = false;
+        app.OnStart(_ => { started = true; return Task.CompletedTask; });
+
+        var failure = Assert.ThrowsAsync<InvalidOperationException>(() => Run(app));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure!.Message, Is.EqualTo(
+                "Logging:LogLevel:Default is 'Loud', which is not a log level (Trace, Debug, Information, Warning, Error, Critical, None)."));
+            Assert.That(started, Is.False, "OnStart ran");
+            Assert.That(_sink.Outcomes, Is.Empty);
+            Assert.That(_console.ToString(), Is.Empty, "a JSON consumer reads no line");
+            Assert.That(_error.ToString(), Is.Empty);
+        });
+    }
+
     [Test]
     public void Script_removed_after_the_check_still_runs()
     {
@@ -656,5 +681,173 @@ public class ProcessRunTests
         }
 
         Assert.That(modes, Is.EqualTo(new[] { RunMode.Process, RunMode.Prompt }));
+    }
+
+    // Ctrl+C (A2, design D37): the app's interrupt source is a fake one the test presses
+
+    /// <summary>Presses Ctrl+C once it has the first outcome, so the press comes between two lines.</summary>
+    private sealed class PressingSink(FakeInterrupts interrupts) : IOutputSink
+    {
+        public List<SessionOutcome> Outcomes { get; } = [];
+
+        public ValueTask WriteAsync(SessionOutcome outcome, CancellationToken cancellationToken)
+        {
+            Outcomes.Add(outcome);
+            if (Outcomes.Count == 1)
+                interrupts.Press();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    /// <summary>A console's input: ReadLine blocks until the test ends it.</summary>
+    private sealed class BlockingInput : TextReader
+    {
+        private readonly TaskCompletionSource _end = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void End() => _end.TrySetResult();
+
+        public override string? ReadLine()
+        {
+            _end.Task.Wait();
+            return null;
+        }
+    }
+
+    [Test]
+    public async Task Interrupt_StopsTheRunWith130()
+    {
+        var interrupts = new FakeInterrupts();
+        var log = new HandlerLog();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        log.BeforeNote = async _ =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, log.NoteToken);
+        };
+        var app = CreateApp(["-p", "Note(a)", "-p", "Note(b)", "--continue"]);
+        app.Interrupts = interrupts;
+        app.Services.AddSingleton(log);
+        app.AddOutput(_sink);
+
+        var run = Run(app);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        interrupts.Press();
+        var code = await run.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(130));
+            Assert.That(_sink.Outcomes.Select(o => o.Kind), Is.EqualTo(new[] { OutcomeKind.Result, OutcomeKind.Exit }), "closed");
+            Assert.That(_sink.Outcomes[0].Result.Error, Is.EqualTo(Error.Cancelled("Note was cancelled.")));
+            Assert.That(log.Entries, Is.EqualTo(new[] { "start a" }), "Note(b) did not run, even with --continue");
+            Assert.That(interrupts.Listeners, Is.Zero, "the run stopped listening");
+        });
+    }
+
+    [Test]
+    public async Task InterruptBetweenLines_Exits130()
+    {
+        var interrupts = new FakeInterrupts();
+        var sink = new PressingSink(interrupts);
+        var app = CreateApp(["-p", "Note(a)", "-p", "Note(b)"]);
+        app.Interrupts = interrupts;
+        app.AddOutput(sink);
+
+        var code = await Run(app).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(130));
+            Assert.That(sink.Outcomes.Select(o => o.Request), Is.EqualTo(new object?[] { new NoteCommand("a"), null }), "Note(a), then the exit");
+            Assert.That(sink.Outcomes[0].Result.IsSuccess, Is.True);
+        });
+    }
+
+    [Test]
+    public async Task TwoInterrupts_AtThePrompt_Return0()
+    {
+        var interrupts = new FakeInterrupts();
+        var input = new BlockingInput();
+        var app = CreateApp([], input);
+        app.Interrupts = interrupts;
+        app.AddOutput(_sink);
+
+        var run = Run(app);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (interrupts.Listeners == 0 && DateTime.UtcNow < deadline)
+            await Task.Delay(5);
+        interrupts.Press();
+        while (!_console.ToString().Contains("Press Ctrl+C again to exit.") && DateTime.UtcNow < deadline)
+            await Task.Delay(5);
+        interrupts.Press();
+        int code;
+        try
+        {
+            code = await run.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            input.End();
+            input.Dispose();
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(0));
+            Assert.That(_sink.Outcomes.Select(o => o.Kind), Is.EqualTo(new[] { OutcomeKind.Exit }));
+            Assert.That(_console.ToString(), Does.Contain("Press Ctrl+C again to exit."));
+        });
+    }
+
+    /// <summary>
+    /// Outside Commandeer's exception behaviour: lets the caller's cancellation through as an exception, so the
+    /// dispatcher the session sees throws it, as an <see cref="IDispatcher"/> without that behaviour does.
+    /// </summary>
+    private sealed class LettingCancellationThrough<TRequest, TResponse> : IPipelineBehavior<TRequest, TResponse>
+        where TRequest : IRequest<TResponse>
+    {
+        public int Order => -500;
+
+        public async Task<Result<TResponse>> HandleAsync(
+            TRequest request, Func<Task<Result<TResponse>>> next, CancellationToken cancellationToken)
+        {
+            var result = await next();
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
+        }
+    }
+
+    [Test]
+    public async Task DispatcherLettingCancellationThrough_WritesACancelledLineAnd130()
+    {
+        var interrupts = new FakeInterrupts();
+        var log = new HandlerLog();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        log.BeforeNote = async _ =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, log.NoteToken);
+        };
+        var app = CreateTextApp("-p", "Note(a)", "-p", "Note(b)", "--continue", "--output", "json");
+        app.Interrupts = interrupts;
+        app.Services.AddSingleton(log);
+        app.Services.AddCommandeerBehavior(typeof(LettingCancellationThrough<,>));
+        app.AddOutput(_sink);
+
+        var run = Run(app);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        interrupts.Press();
+        var code = await run.WaitAsync(TimeSpan.FromSeconds(10));
+        var lines = ConsoleLines();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(130));
+            Assert.That(lines, Has.Length.EqualTo(1));
+            Assert.That(lines[0], Does.Contain("\"line\":\"Note(a)\"")
+                .And.Contain("\"error\":{\"code\":\"Cancelled\"").And.Contain("Note was cancelled."));
+            Assert.That(log.Entries, Is.EqualTo(new[] { "start a" }), "Note(b) did not run");
+            Assert.That(_sink.Outcomes.Select(o => o.Kind), Is.EqualTo(new[] { OutcomeKind.Result, OutcomeKind.Exit }), "closed");
+        });
     }
 }

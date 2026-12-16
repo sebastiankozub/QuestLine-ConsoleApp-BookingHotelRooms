@@ -93,7 +93,8 @@ public sealed class ConsoleCommands
     /// <returns>
     /// The request on success; otherwise a failure with <see cref="InvalidFormatCode"/>,
     /// <see cref="UnknownCommandCode"/>, <see cref="Error.ParseCode"/> (wrong count or type of arguments),
-    /// <see cref="Error.ValidationCode"/> (the request's constructor threw an <see cref="ArgumentException"/>) or
+    /// <see cref="Error.ValidationCode"/> (the request's constructor threw an <see cref="ArgumentException"/>; with
+    /// its parameter as the one detail's field when it names one) or
     /// <see cref="Error.UnexpectedCode"/>.
     /// </returns>
     public Result<object> Parse(string line)
@@ -116,7 +117,10 @@ public sealed class ConsoleCommands
         catch (Exception ex) when (ex.GetBaseException() is ArgumentException rejected)
         {
             // the request's own constructor rejected a value: the user typed something invalid
-            return Error.Validation(RejectedMessage(rejected, command.Usage));
+            return string.IsNullOrEmpty(rejected.ParamName)
+                ? Error.Validation(RejectedMessage(rejected, command.Usage))
+                : Error.Validation(RejectedMessage(rejected, command.Usage),
+                    new ErrorDetail(ArgumentBinder.DisplayName(rejected.ParamName), WithoutParameter(rejected)));
         }
         catch (Exception ex)
         {
@@ -133,7 +137,14 @@ public sealed class ConsoleCommands
         if (string.IsNullOrEmpty(rejected.ParamName))
             return $"{rejected.Message} Usage: {usage}";
 
-        var message = rejected.Message.Replace($" (Parameter '{rejected.ParamName}')", "");
-        return $"'{ArgumentBinder.DisplayName(rejected.ParamName)}': {message} Usage: {usage}";
+        return $"'{ArgumentBinder.DisplayName(rejected.ParamName)}': {WithoutParameter(rejected)} Usage: {usage}";
     }
+
+    /// <summary>
+    /// The exception's own text without the " (Parameter 'name')" that <see cref="ArgumentException"/> appends.
+    /// </summary>
+    /// <param name="rejected">The constructor's exception, with a parameter name.</param>
+    /// <returns>The message as the constructor wrote it.</returns>
+    private static string WithoutParameter(ArgumentException rejected) =>
+        rejected.Message.Replace($" (Parameter '{rejected.ParamName}')", "");
 }

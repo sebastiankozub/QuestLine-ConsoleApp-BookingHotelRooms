@@ -226,9 +226,9 @@ line. A leading UTF-8 byte order mark on the connection's first request, as Wind
 ## The audit
 
 Every request that comes through the pipe is logged through the app's `ILogger`, refused ones included, before
-its reply is sent: register an `ILoggerFactory` in `app.Services` (for example with `services.AddLogging(...)`)
-to receive it. Without one, nothing is logged. Lines typed into the session directly are not audited. A
-connection that sends nothing (closed when idle) writes no event.
+its reply is sent: add a provider to `app.Logging` (for example `app.Logging.AddConsole()`, see
+[Logging](getting-started.md#logging)) to receive it. Without a provider, nothing is written. Lines typed into the
+session directly are not audited. A connection that sends nothing (closed when idle) writes no event.
 
 | Field | Value |
 |---|---|
@@ -290,8 +290,10 @@ app -r                                            # a prompt in this window (bel
   4294967, about 49.7 days, also means no limit). When a reply does not come in time the client writes
   `The running app did not reply within <n> s.` on stderr, closes the connection and exits 70. The running app's
   line goes on (cancelling the handler comes later).
+* **Ctrl+C** stops the client: it stops waiting, writes nothing more and exits 130. The line it sent runs on to its
+  end in the running app, whose outputs and audit still get its outcome; the lines after it are not sent.
 * **Exit codes** are those of `-p`, read from each reply: 0, 1 (failed result), 2 (parse error, an unmapped
-  command included), 70 (unexpected). And:
+  command included), 70 (unexpected), 130 (Ctrl+C, above). And:
 
 | Code | Message on stderr |
 |---|---|
@@ -352,6 +354,8 @@ orders[4711]> Exit()
   comes again. Blank lines are not sent; they give the prompt again.
 * **`Exit()`** (or `exit`, in any case, sent as `Exit()`) or the end of input (Ctrl+Z then Enter on Windows,
   Ctrl+D on Linux) ends this client with exit code 0, whatever its lines did. The running app keeps running.
+* **Ctrl+C** ends this client at once with exit code 130, while it waits for a reply or for your next line: there is
+  no "press again" as at an app's own prompt. A line it sent runs on in the running app.
 * **The instance** is found as for `-r "line"`, before any prompt: the 70 and 64 messages above, `--pid` to choose
   one of several. `--output json` is accepted; `--continue` is misuse (64), there is no first failure to stop at.
 * **`--timeout <seconds>`** bounds the wait for each line's reply as with `-r "line"` (60 s by default, `0` for no

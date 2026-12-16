@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using ConsoleBookingApp.Configuration;
 using BookingData;
 using BookingApp.Service;
@@ -87,6 +88,9 @@ internal class ConsoleBookingAppEntry
         var mySecondClass = app.Configuration.GetSection(SecondOptions.SecondSegmentName).Get<SecondOptions>();
         if (mySecondClass is not null)
             app.Services.AddSingleton<SecondOptions>(mySecondClass);
+
+        // LOGGING: every line on stderr, so a -p run's stdout stays the outcomes only; levels in config.json
+        app.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 
         // BOOKING APP DOMAIN
         app.Services.AddSingleton<IDataContext>(_ => new DataContext(hotelsFilename, bookingsFilename));

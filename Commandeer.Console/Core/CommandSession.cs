@@ -218,12 +218,32 @@ internal sealed class CommandSession(
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
-            // The dispatcher already turns handler faults into failures; this guards the rest of the way, with
-            // the same rules: the outer message, and only the caller's own cancellation passes through.
+            // The dispatcher's exception behaviour already turns faults into failures; this guards an IDispatcher
+            // without it: the outer message. A handler's own timeout is a fault; the caller's cancellation is not.
             result = Result.Failure<object>(Error.Unexpected(ex.Message));
         }
+        catch (OperationCanceledException)
+        {
+            // an IDispatcher without the exception behaviour let the caller's own cancellation through while the line
+            // ran: it is still the line's outcome, re-worded below, so every sink gets it like any other
+            result = Result.Failure<object>(Error.Cancelled(string.Empty));
+        }
+
+        // the caller's own cancellation names the command as the user typed it, not its request type (D37); a handler's
+        // own Cancelled failure keeps its message
+        if (result is { IsFailure: true, Error.Code: Error.CancelledCode } && cancellationToken.IsCancellationRequested)
+            result = Result.Failure<object>(Error.Cancelled($"{NameOf(request)} was cancelled."));
 
         return new SessionOutcome(line, OutcomeKind.Result, request, result);
+    }
+
+    /// <summary>
+    /// The command name the parser knows for the request's type; the type's name for a request it does not know.
+    /// </summary>
+    private string NameOf(object request)
+    {
+        var type = request.GetType();
+        return commands.Descriptors.FirstOrDefault(d => d.RequestType == type)?.Name ?? type.Name;
     }
 
     // No ConfigureAwait(false): sinks run on the caller's context (design 6.1, H3).

@@ -42,8 +42,12 @@ public interface IQuery<TResponse> : IRequest<TResponse>;
 public interface IRequestHandler<in TRequest, TResponse> where TRequest : IRequest<TResponse>
 {
     /// <summary>
-    /// Answers <paramref name="request"/>. Runs only after every <see cref="IValidator{TRequest}"/> registered
-    /// for the request has passed. An exception thrown here becomes an <see cref="Error.UnexpectedCode"/> failure.
+    /// Answers <paramref name="request"/>. Runs inside the registered
+    /// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s, and only after the request's FluentValidation
+    /// validators (<c>AbstractValidator&lt;T&gt;</c>), run by <c>Commandeer.Cqrs</c>, have all passed.
+    /// An exception thrown here becomes an <see cref="Error.UnexpectedCode"/> failure whose message is only an id; the
+    /// exception is logged under that id. Cancellation on <paramref name="cancellationToken"/> becomes an
+    /// <see cref="Error.CancelledCode"/> failure, while a timeout of the handler's own stays unexpected.
     /// </summary>
     /// <param name="request">The request to answer, already validated.</param>
     /// <param name="cancellationToken">Cancelled when the caller gives up on the request.</param>
@@ -72,30 +76,18 @@ public interface IQueryHandler<in TQuery, TResponse> : IRequestHandler<TQuery, T
     where TQuery : IQuery<TResponse>;
 
 /// <summary>
-/// Rules a request has to satisfy before its handler runs. Any number of validators may exist for one request
-/// type; <see cref="IDispatcher"/> runs them in registration order and stops at the first failure.
-/// </summary>
-/// <typeparam name="TRequest">The request type being checked.</typeparam>
-public interface IValidator<in TRequest>
-{
-    /// <summary>
-    /// Checks <paramref name="request"/>. Return <see cref="Result.Success()"/> to let it through, or a
-    /// failure, typically <see cref="Error.Validation"/>, to stop it before the handler.
-    /// </summary>
-    /// <param name="request">The request about to be handled.</param>
-    /// <returns>A success, or the reason the request is rejected.</returns>
-    Result Validate(TRequest request);
-}
-
-/// <summary>
 /// The write side's entry point: sends an <see cref="ICommand"/> or <see cref="ICommand{TResponse}"/> to its
 /// handler. Application code that changes state depends on this rather than on <see cref="IDispatcher"/>, so
 /// the command/query split shows in its constructor.
 /// </summary>
 /// <remarks>
 /// Registered by <c>services.AddCommandeerCqrs(assemblies)</c> from <c>Commandeer.Cqrs</c>, as the same instance
-/// as <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; the pipeline (validators, error handling,
-/// DI scope per request) is identical for all three.
+/// as <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; the pipeline (the registered
+/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s around the handler, among them error handling and the
+/// request's FluentValidation validators (<c>AbstractValidator&lt;T&gt;</c>), DI scope per request) is identical for
+/// all three. A request sent from inside a handler runs nested, in the caller's DI scope, and is refused with an
+/// <see cref="Error.UnexpectedCode"/> failure past a nesting depth limit; chain requests at the call site with
+/// <see cref="ResultTaskExtensions.BindAsync"/> where you can (design 4.4).
 /// </remarks>
 public interface ICommandDispatcher
 {
@@ -104,7 +96,10 @@ public interface ICommandDispatcher
     /// <param name="cancellationToken">Cancels the command; passed on to the handler.</param>
     /// <returns><see cref="Unit.Value"/> on success, or the validator's or handler's failure.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="command"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// Only from a behaviour that runs outside Commandeer's own; the caller's cancellation otherwise comes back as an
+    /// <see cref="Error.CancelledCode"/> failure.
+    /// </exception>
     Task<Result<Unit>> SendAsync(ICommand command, CancellationToken cancellationToken = default);
 
     /// <summary>Validates and handles a command that returns a value, such as the id of what it created.</summary>
@@ -113,7 +108,10 @@ public interface ICommandDispatcher
     /// <param name="cancellationToken">Cancels the command; passed on to the handler.</param>
     /// <returns>The handler's result, or the validator's failure.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="command"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// Only from a behaviour that runs outside Commandeer's own; the caller's cancellation otherwise comes back as an
+    /// <see cref="Error.CancelledCode"/> failure.
+    /// </exception>
     Task<Result<TResponse>> SendAsync<TResponse>(ICommand<TResponse> command, CancellationToken cancellationToken = default);
 }
 
@@ -123,7 +121,8 @@ public interface ICommandDispatcher
 /// </summary>
 /// <remarks>
 /// Registered by <c>services.AddCommandeerCqrs(assemblies)</c> as the same instance as
-/// <see cref="ICommandDispatcher"/> and <see cref="IDispatcher"/>.
+/// <see cref="ICommandDispatcher"/> and <see cref="IDispatcher"/>, so the same
+/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s, validation among them, run around a query's handler.
 /// </remarks>
 public interface IQueryDispatcher
 {
@@ -133,29 +132,38 @@ public interface IQueryDispatcher
     /// <param name="cancellationToken">Cancels the query; passed on to the handler.</param>
     /// <returns>The handler's result, or the validator's failure.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="query"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// Only from a behaviour that runs outside Commandeer's own; the caller's cancellation otherwise comes back as an
+    /// <see cref="Error.CancelledCode"/> failure.
+    /// </exception>
     Task<Result<TResponse>> QueryAsync<TResponse>(IQuery<TResponse> query, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
-/// Sends any request to its single <see cref="IRequestHandler{TRequest, TResponse}"/> after its
-/// <see cref="IValidator{TRequest}"/>s have passed. For generic callers that handle commands and queries
-/// alike, such as the text layer; application code prefers <see cref="ICommandDispatcher"/> and
+/// Sends any request to its single <see cref="IRequestHandler{TRequest, TResponse}"/>, wrapped in the registered
+/// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s, among them the one that runs the request's FluentValidation
+/// validators (<c>AbstractValidator&lt;T&gt;</c>) from <c>Commandeer.Cqrs</c>. For generic callers that handle
+/// commands and queries alike, such as the text layer; application code prefers <see cref="ICommandDispatcher"/> and
 /// <see cref="IQueryDispatcher"/>. Register it with <c>services.AddCommandeerCqrs(assemblies)</c> from
 /// <c>Commandeer.Cqrs</c>.
 /// </summary>
 public interface IDispatcher
 {
     /// <summary>
-    /// Validates and handles <paramref name="request"/> in a DI scope of its own. Handler exceptions come back
-    /// as <see cref="Error.UnexpectedCode"/> failures; only the caller's own cancellation is thrown.
+    /// Validates and handles <paramref name="request"/> in a DI scope of its own, through the registered
+    /// behaviours. Exceptions from a behaviour inside the built-in one, or from the handler, come back as
+    /// <see cref="Error.UnexpectedCode"/> failures with an id that matches the logged exception, and the caller's
+    /// own cancellation as an <see cref="Error.CancelledCode"/> failure.
     /// </summary>
     /// <typeparam name="TResponse">The response type declared by the request.</typeparam>
     /// <param name="request">The request to send; not null.</param>
     /// <param name="cancellationToken">Cancels the request; passed on to the handler.</param>
     /// <returns>The validator's failure, or the handler's result.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="request"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// Only from a behaviour that runs outside Commandeer's own; the caller's cancellation otherwise comes back as an
+    /// <see cref="Error.CancelledCode"/> failure.
+    /// </exception>
     Task<Result<TResponse>> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -167,6 +175,9 @@ public interface IDispatcher
     /// <param name="cancellationToken">Cancels the request; passed on to the handler.</param>
     /// <returns>The handler's result with its value boxed, or a failure.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="request"/> is null.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    /// <exception cref="OperationCanceledException">
+    /// Only from a behaviour that runs outside Commandeer's own; the caller's cancellation otherwise comes back as an
+    /// <see cref="Error.CancelledCode"/> failure.
+    /// </exception>
     Task<Result<object>> SendAsync(object request, CancellationToken cancellationToken = default);
 }

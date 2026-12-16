@@ -1,5 +1,6 @@
 using BookingApp.Service;
 using Commandeer.Cqrs.Abstractions;
+using FluentValidation;
 
 namespace ConsoleBookingApp.Handlers;
 
@@ -8,14 +9,15 @@ public record SearchQuery(string HotelId, int DaysAhead, string RoomType) : IQue
 
 public record SearchResponse(IReadOnlyList<RoomAvailabilityServiceResult> Periods);
 
-public class SearchQueryValidator : IValidator<SearchQuery>
+/// <summary>Search's rules: a day count from 1 to 9999 and the shared <see cref="BookingRules{T}"/>.</summary>
+public sealed class SearchQueryValidator : AbstractValidator<SearchQuery>
 {
-    public Result Validate(SearchQuery query)
+    /// <summary>Declares the day-count rule and includes the shared identifier rules.</summary>
+    public SearchQueryValidator()
     {
-        if (query.DaysAhead is < 1 or > 9999)
-            return Error.Validation("daysAhead must be a whole number between 1 and 9999. Use the Availability command for past dates.");
-
-        return BookingRules.Identifiers(query.HotelId, query.RoomType);
+        RuleFor(q => q.DaysAhead).InclusiveBetween(1, 9999)
+            .WithMessage("daysAhead must be a whole number between 1 and 9999. Use the Availability command for past dates.");
+        Include(new BookingRules<SearchQuery>(q => q.HotelId, q => q.RoomType));
     }
 }
 

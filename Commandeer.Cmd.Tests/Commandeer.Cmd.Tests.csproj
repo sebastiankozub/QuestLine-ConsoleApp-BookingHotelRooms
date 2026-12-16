@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Commandeer.Cmd\Commandeer.Cmd.csproj" />
+    <ProjectReference Include="..\Commandeer.Cmd.TestApp\Commandeer.Cmd.TestApp.csproj" />
   </ItemGroup>
 
   <ItemGroup>

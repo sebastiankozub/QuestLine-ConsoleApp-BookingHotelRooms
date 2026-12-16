@@ -12,13 +12,18 @@ internal static class ProcessRunner
 {
     /// <summary>
     /// Runs <paramref name="lines"/> in order, then closes the session (<see cref="ICommandSession.CloseAsync"/>), so
-    /// every sink gets the exit outcome unless <c>Exit()</c> already closed it.
+    /// every sink gets the exit outcome unless <c>Exit()</c> already closed it. When <paramref name="cancellationToken"/>
+    /// is cancelled (Ctrl+C, design D37), the running line ends as cancelled, no further line runs, even with
+    /// <paramref name="continueOnFailure"/>, and the session is still closed.
     /// </summary>
     /// <param name="session">The session the lines run in.</param>
     /// <param name="lines">The lines, read as they run.</param>
     /// <param name="continueOnFailure">True to run every line; the code is still the first failure's.</param>
-    /// <param name="cancellationToken">Passed on to each line and to the close.</param>
-    /// <returns>The first failing line's <see cref="ExitCodes"/> code, or <see cref="ExitCodes.Success"/>.</returns>
+    /// <param name="cancellationToken">Passed on to each line; cancelled, it stops the run.</param>
+    /// <returns>
+    /// <see cref="ExitCodes.Interrupted"/> when <paramref name="cancellationToken"/> stopped the run; otherwise the first
+    /// failing line's <see cref="ExitCodes"/> code, or <see cref="ExitCodes.Success"/>.
+    /// </returns>
     public static async Task<int> RunAsync(
         ICommandSession session, IEnumerable<string> lines, bool continueOnFailure, CancellationToken cancellationToken = default)
     {
@@ -26,7 +31,20 @@ internal static class ProcessRunner
 
         foreach (var line in lines)
         {
-            var outcome = await session.ExecuteAsync(line, cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+                break;
+
+            SessionOutcome outcome;
+            try
+            {
+                outcome = await session.ExecuteAsync(line, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // cancelled while it waited for its turn, so it never ran and reached no sink
+                break;
+            }
+
             if (outcome.Kind == OutcomeKind.Exit)
                 break;
 
@@ -40,7 +58,9 @@ internal static class ProcessRunner
                 break;
         }
 
-        await session.CloseAsync(cancellationToken);
-        return code;
+        // the outputs get the exit outcome after Ctrl+C too, so the token that stopped the run does not stop the close
+        var interrupted = cancellationToken.IsCancellationRequested;
+        await session.CloseAsync(interrupted ? CancellationToken.None : cancellationToken);
+        return interrupted ? ExitCodes.Interrupted : code;
     }
 }

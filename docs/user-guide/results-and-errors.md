@@ -1,7 +1,7 @@
 # Results and errors
 
-Expected failures are **values**, not exceptions. Handlers and validators return a `Result` or a
-`Result<T>`, and the dispatcher returns the same type to the caller.
+Expected failures are **values**, not exceptions. Handlers return a `Result` or a `Result<T>`, a validator's
+failures become one `Validation` error, and the dispatcher returns the same type to the caller.
 
 ## Creating results
 
@@ -35,6 +35,22 @@ Result<HotelSummary> summary = FindHotel(id)            // Result<Hotel>
 
 A failure skips every later `Map` and `Bind` and passes through unchanged.
 
+The same works on a `Task<Result<T>>`, such as the one a dispatcher returns, without awaiting each step:
+
+```csharp
+Result<BookingDetails> details = await commands.SendAsync(new BookRoomCommand(hotel, stay, type)) // Task<Result<int>>
+    .BindAsync(id => queries.QueryAsync(new BookingQuery(id)))  // an asynchronous step that can fail
+    .Ensure(booking => booking.Nights > 0, Error.Conflict("The booking has no nights."))  // a check
+    .MapAsync(booking => new BookingDetails(booking));           // a step that cannot fail
+```
+
+- `BindAsync` takes an asynchronous step that returns `Task<Result<TOut>>`, such as another request.
+- `MapAsync` takes a synchronous map, and `Ensure` a synchronous check and the `Error` to return when it fails.
+- A failure skips every later step, unchanged. A null argument throws `ArgumentNullException` at the call.
+
+See [Chaining requests](dispatcher-only.md#chaining-requests) for when to chain at the call site and when a
+handler should send a request itself.
+
 ## Errors
 
 An `Error` is a `Code` that code can match on, a `Message` for the user, and optional `Details`.
@@ -42,12 +58,12 @@ An `Error` is a `Code` that code can match on, a `Message` for the user, and opt
 | Code | Created with | Who produces it |
 |---|---|---|
 | `Parse` | `Error.Parse(msg)` | the binder: wrong number of arguments, or a value of the wrong type |
-| `Validation` | `Error.Validation(msg)` | your validators (the place for a request's rules); the binder as a safety net when a request's constructor throws `ArgumentException` |
+| `Validation` | `Error.Validation(msg)` | your validators (the place for a request's rules), all failures in one error with a detail per field; the binder as a safety net when a request's constructor throws `ArgumentException` (with the parameter as the detail's field when the exception names it) |
 | `NotFound` | `Error.NotFound(msg)` | your handlers |
 | `Conflict` | `Error.Conflict(msg)` | your handlers: the request clashes with the current state (room already booked) |
 | `Forbidden` | `Error.Forbidden(msg)` | your handlers: the caller may not do this |
-| `Cancelled` | `Error.Cancelled(msg)` | your handlers today; the pipeline for the caller's own cancellation later (plan C3) |
-| `Unexpected` | `Error.Unexpected(msg)` | the dispatcher, for an exception thrown by a handler or a request with no handler |
+| `Cancelled` | `Error.Cancelled(msg)` | the dispatcher, "<Name> was cancelled." when the caller's own token is cancelled (Ctrl+C at the prompt or in a `-p` run); a session names the command as typed (`Note`), the dispatcher alone the request type (`NoteCommand`). A `Cancelled` failure your handler returns itself keeps its message |
+| `Unexpected` | `Error.Unexpected(msg)` | the dispatcher, for a request with no handler, or "An unexpected error occurred (id 3f2a9c1b)." for an exception thrown by a handler or behaviour, logged under that id |
 | `InvalidFormat` | constant `ConsoleCommands.InvalidFormatCode` | the parser: the line is not `Name(...)` |
 | `UnknownCommand` | constant `ConsoleCommands.UnknownCommandCode` | the parser: no such command or alias; suggests the closest name when it looks like a typo |
 

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Text.Json;
@@ -909,5 +910,53 @@ public class AttachClientTests
         {
             File.Delete(path);
         }
+    }
+
+    [Test]
+    public async Task Cancelled_Exits130AndTheLineRunsOn()
+    {
+        // Ctrl+C in the client (A2, design D37): it stops waiting, the line runs on in the app
+        var log = new HandlerLog();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        log.BeforeNote = _ =>
+        {
+            started.TrySetResult();
+            return release.Task;
+        };
+        var app = CommandeerApp.CreateBuilder([]);
+        app.AddOutput(_sink);
+        app.Services.AddSingleton(log);
+        app.EnableAttach(o => o.AppName = _appName);
+        app.MapAttachAll();
+        await using var session = await app.BuildSessionAsync(typeof(AttachClientTests).Assembly);
+        using var interrupted = new CancellationTokenSource();
+
+        var client = CommandeerAttach.RunClientAsync(
+            ["-r", "Note(a)", "-r", "Note(b)"], o => o.AppName = _appName, TextReader.Null, _out, _error, interrupted.Token);
+        int? code;
+        try
+        {
+            await started.Task.WaitAsync(Patience);
+            await interrupted.CancelAsync();
+            code = await client.WaitAsync(Patience);
+        }
+        finally
+        {
+            // the held line ends, so the session can be disposed
+            release.TrySetResult();
+        }
+
+        var deadline = DateTime.UtcNow + Patience;
+        while (_sink.Outcomes.Count == 0 && DateTime.UtcNow < deadline)
+            await Task.Delay(5);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(130));
+            Assert.That(_out.ToString(), Is.Empty, "nothing more on stdout");
+            Assert.That(_sink.Outcomes.Select(o => o.Request), Is.EqualTo(new object[] { new NoteCommand("a") }), "Note(a) ran on; Note(b) was never sent");
+            Assert.That(_sink.Outcomes[0].Result.IsSuccess, Is.True, "the line was not cancelled");
+        });
     }
 }

@@ -4,7 +4,7 @@ namespace Commandeer.Cqrs.Abstractions;
 /// Outcome of an operation that returns no value: a success, or a failure carrying an <see cref="Error"/>.
 /// </summary>
 /// <remarks>
-/// Expected failures travel as results instead of exceptions, from <see cref="IValidator{TRequest}"/> and
+/// Expected failures travel as results instead of exceptions, from the request's validators and its
 /// <see cref="IRequestHandler{TRequest, TResponse}"/> back through <see cref="IDispatcher"/>. The only subclass
 /// is <see cref="Result{T}"/>, for operations that return a value. Results compare by value: two successes are
 /// equal, two failures are equal when their errors are, and a <see cref="Result{T}"/> also compares its value.
@@ -27,7 +27,7 @@ public class Result : IEquatable<Result>
     public Error Error => _error
         ?? throw new InvalidOperationException("A successful result has no error.");
 
-    /// <summary>Creates a success without a value, as returned by a passing <see cref="IValidator{TRequest}"/>.</summary>
+    /// <summary>Creates a success without a value, such as a command handler's or a behaviour's.</summary>
     /// <returns>A successful <see cref="Result"/>.</returns>
     public static Result Success() => new(null);
 

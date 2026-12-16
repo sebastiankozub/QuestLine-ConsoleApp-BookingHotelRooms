@@ -1,3 +1,4 @@
+using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Cqrs.Abstractions;
 using Commandeer.Cqrs;
@@ -21,10 +22,9 @@ public class CommandQueryDispatcherTests
         }
     }
 
-    private sealed class PositiveCount : IValidator<CountQuery>
+    private sealed class PositiveCount : AbstractValidator<CountQuery>
     {
-        public Result Validate(CountQuery request) =>
-            request.Of > 0 ? Result.Success() : Error.Validation("Of must be positive.");
+        public PositiveCount() => RuleFor(q => q.Of).GreaterThan(0).WithMessage("Of must be positive.");
     }
 
     private sealed record ResetCommand : ICommand;
@@ -93,7 +93,7 @@ public class CommandQueryDispatcherTests
 
         var result = await services.GetRequiredService<IQueryDispatcher>().QueryAsync(new CountQuery(0));
 
-        Assert.That(result.Error, Is.EqualTo(Error.Validation("Of must be positive.")));
+        Assert.That(result.Error, Is.EqualTo(Error.Validation("Of must be positive.", new ErrorDetail("of", "Of must be positive."))));
     }
 
     [Test]
@@ -127,15 +127,21 @@ public class CommandQueryDispatcherTests
 
         var result = await services.GetRequiredService<ICommandDispatcher>().SendAsync(new AddCommand(-1));
 
-        Assert.That(result.Error, Is.EqualTo(Error.Unexpected("Negative amounts are a bug.")));
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Error.Code, Is.EqualTo(Error.UnexpectedCode));
+            Assert.That(result.Error.Message, Does.Match(@"^An unexpected error occurred \(id [0-9a-f]{8}\)\.$"));
+        });
     }
 
     [Test]
-    public void CallersOwnCancellation_PassesThrough()
+    public async Task CallersOwnCancellation_IsCancelled()
     {
         using var services = Build();
 
-        Assert.ThrowsAsync<OperationCanceledException>(() => services.GetRequiredService<IQueryDispatcher>()
-            .QueryAsync(new CountQuery(1), new CancellationToken(canceled: true)));
+        var result = await services.GetRequiredService<IQueryDispatcher>()
+            .QueryAsync(new CountQuery(1), new CancellationToken(canceled: true));
+
+        Assert.That(result.Error, Is.EqualTo(Error.Cancelled("CountQuery was cancelled.")));
     }
 }

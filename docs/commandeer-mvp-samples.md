@@ -131,6 +131,8 @@ booking> Serch(H1, 30, SGL)
 Tab completes names, aliases and enum values, arrows recall history, and Ctrl+C cancels a long command
 (A2, A6, S5).
 
+Ctrl+C while a command runs cancels it ("BookRoom was cancelled.") and returns to the prompt; at an idle prompt the first Ctrl+C prints "Press Ctrl+C again to exit." and a second within 2 s leaves. A handler that throws shows "An unexpected error occurred (id 3f2a9c1b).", and the same id marks the full exception in the log, which the sample writes to stderr (design D37).
+
 ### 1.5 From a script, in CI
 
 ```powershell
@@ -148,6 +150,8 @@ Search(H1, 30, SGL)
 Availability(H1, 20270115, SGL)
 Hotels()
 ```
+
+A `-p` run stopped with Ctrl+C exits 130, so a script can tell a cancelled run from a failed one (1); the sample's log lines go to stderr, so stdout stays JSON (design D37).
 
 ### 1.6 From another window
 
@@ -180,9 +184,8 @@ Assert.That(run.Outcomes.Single().Result.Value, Is.EqualTo("B-0001"));
 ## 2. Weather library (shared)
 
 **Slice:** D1 (done; events added with C6). One class library, `samples/Weather/WeatherSample`, referenced by
-both weather apps. It needs only `Commandeer.Cqrs.Abstractions` and the DI abstractions; C4 adds
-FluentValidation. D1 came before C4, so its validators use today's `IValidator<T>` (shown below) and move to
-`AbstractValidator<T>` when C4 ports the validators. Forecasts cover whole days from today's local midnight,
+both weather apps. It needs only `Commandeer.Cqrs.Abstractions`, the DI abstractions and FluentValidation
+12.0.0, which C4 added: its validators are `AbstractValidator<T>` classes (shown below). Forecasts cover whole days from today's local midnight,
 taken from a `TimeProvider`; a reading replaces the hour it falls in.
 
 ```csharp
@@ -203,14 +206,12 @@ public interface IWeatherStore                                    // public: a h
     void Add(string city, HourlyWeather reading);
 }
 
-internal sealed class ForecastValidator : IValidator<ForecastQuery>   // AbstractValidator<T> from C4
+internal sealed class ForecastValidator : AbstractValidator<ForecastQuery>          // C4
 {
-    public Result Validate(ForecastQuery query) =>
-        query.Days is >= 1 and <= 14
-            ? Result.Success()
-            : Error.Validation("days must be between 1 and 14.", new ErrorDetail("days", "must be between 1 and 14."));
+    public ForecastValidator() =>
+        RuleFor(q => q.Days).InclusiveBetween(1, 14).WithMessage("days must be between 1 and 14.");
 }
-// AddReadingValidator: rain not negative, cloud cover 0–100, a detail per bad field
+// AddReadingValidator: temperature and rain finite, rain not negative, cloud cover 0–100, a detail per bad field
 
 internal sealed class ForecastHandler(IWeatherStore store) : IQueryHandler<ForecastQuery, WeatherForecast>
 {
@@ -478,7 +479,7 @@ Every row is something at least one demo app above uses. When all rows are done,
 | who may attach | `Require(...)`, `RequireAuthorization(policy)`, `ICaller`, audit events | R8, R9 | M3, M4 | all |
 | ASP.NET without a second web server | `CommandeerAttach`, `AddAttach`, `RunOrProcessAsync` | R0, N4, R4 | M4 | web |
 | validation with FluentValidation | `AbstractValidator<T>` | C4 | M5 | all |
-| events | `IEvent`, `IEventCollector`, `IEventHandler<T>` | C6 | M9 | booking, weather |
+| events | `IEvent`, `IEventCollector`, `IEventHandler<T>` | C6 | M5 | booking, weather |
 | watching events | `-r --watch` | R7 | M9 | all |
 | console comfort | Ctrl+C, colours, history, completion | A2, A4, A6, S5 | M5, M10 | booking |
 | test helper | `CommandeerTest.RunAsync` | X1 | M8 | booking |

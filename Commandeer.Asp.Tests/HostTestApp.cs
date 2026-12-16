@@ -49,7 +49,8 @@ internal sealed class HostCounter
 
 /// <summary>
 /// Holds <see cref="HoldCommand"/>'s handler: it marks <see cref="Started"/>, records its <see cref="ICaller"/> and waits
-/// until the test calls <see cref="Release"/>, then records the caller once more.
+/// until the test calls <see cref="Release"/> (or, with <see cref="HonourToken"/>, its token is cancelled), then records
+/// the caller once more.
 /// </summary>
 internal sealed class HoldGate
 {
@@ -68,6 +69,9 @@ internal sealed class HoldGate
     public bool? RemoteAtEnd { get; set; }
 
     public string? NameAtEnd { get; set; }
+
+    /// <summary>True to let the handler's cancellation token end its wait too; false (the default) to ignore it.</summary>
+    public bool HonourToken { get; set; }
 
     public void Start() => _started.TrySetResult();
 
@@ -107,8 +111,11 @@ internal sealed class HoldCommandHandler(HoldGate gate, IServiceProvider service
         gate.RemoteAtStart = services.GetRequiredService<ICaller>().IsRemote;
         gate.Start();
 
-        // not cancelled by the stop: the line keeps running until the test lets it go (F18)
-        await gate.Released;
+        // not cancelled by the stop: the line keeps running until the test lets it go (F18), unless it honours its token
+        if (gate.HonourToken)
+            await gate.Released.WaitAsync(cancellationToken);
+        else
+            await gate.Released;
 
         // resolved again: the caller of this line, still there after the host began to stop
         var caller = services.GetRequiredService<ICaller>();

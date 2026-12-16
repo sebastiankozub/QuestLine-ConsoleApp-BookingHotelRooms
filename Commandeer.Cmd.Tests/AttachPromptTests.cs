@@ -462,4 +462,52 @@ public class AttachPromptTests
             Assert.That(_error.ToString(), Is.Empty);
         });
     }
+
+    [Test]
+    public async Task Cancelled_Exits130()
+    {
+        // Ctrl+C in the -r prompt (A2, design D37): no two presses, it stops waiting for the reply and exits 130
+        var log = new HandlerLog();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        log.BeforeNote = _ =>
+        {
+            started.TrySetResult();
+            return release.Task;
+        };
+        var app = CommandeerApp.CreateBuilder([]);
+        app.AddOutput(_sink);
+        app.Services.AddSingleton(log);
+        app.EnableAttach(o => o.AppName = _appName);
+        app.MapAttachAll();
+        await using var session = await app.BuildSessionAsync(typeof(AttachPromptTests).Assembly);
+        using var interrupted = new CancellationTokenSource();
+
+        var client = CommandeerAttach.RunClientAsync(
+            ["-r"], o => o.AppName = _appName, Input("Note(a)", "Note(b)"), _out, _error, interrupted.Token);
+        int? code;
+        try
+        {
+            await started.Task.WaitAsync(Patience);
+            await interrupted.CancelAsync();
+            code = await client.WaitAsync(Patience);
+        }
+        finally
+        {
+            // the held line ends, so the session can be disposed
+            release.TrySetResult();
+        }
+
+        var deadline = DateTime.UtcNow + Patience;
+        while (_sink.Outcomes.Count == 0 && DateTime.UtcNow < deadline)
+            await Task.Delay(5);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(130));
+            Assert.That(_out.ToString(), Is.EqualTo(Prompt()), "nothing after the prompt");
+            Assert.That(_error.ToString(), Is.Empty);
+            Assert.That(_sink.Requests, Is.EqualTo(new object[] { new NoteCommand("a") }), "the line ran on in the app");
+        });
+    }
 }

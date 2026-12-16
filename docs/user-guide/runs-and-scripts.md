@@ -71,9 +71,15 @@ CancelOrder(1001)
 | 2 | a line did not parse (unknown command, wrong arguments) |
 | 70 | an unexpected failure, such as a handler that threw |
 | 64 | Commandeer's switches were misused; a message goes to stderr and nothing is built (no services, no `OnStart`) |
+| 130 | Ctrl+C stopped the run (130 is the shells' code for SIGINT) |
 
 Lines stop at the first failure and the run exits with its code. With `--continue` every line runs and the
 run exits with the **first** failure's code; `Exit()` after a failed line keeps that code.
+
+Ctrl+C stops the run even with `--continue`: the running line's token is cancelled, so a handler that honours it ends
+with `Cancelled` "BookRoom was cancelled.", no further line runs, the outputs still get the exit outcome and the run
+exits 130. A script can tell a run you stopped from one that failed (1). A handler that ignores its token cannot be
+ended with Ctrl+C: later presses wait for it, so close the window or kill the process.
 
 Misuse (64): one of Commandeer's switches written with `=` (above), `-p` without a line or `--script <file>` (a line
 that starts with `-`, such as `-p "-Note(a)"`, counts as no line), `--script` without a file or not straight after a
@@ -118,7 +124,7 @@ built-in JSON standard (see [Output and the prompt](output-and-prompt.md)), one 
 * **Kept:** every other output: text or JSON outputs on a file or on `Console.Error`, custom `AddOutput` sinks and
   event outputs. They get every outcome as without the switch, the exit outcome at the end included.
 * The JSON on the console leaves the exit outcome out, as the default does: one JSON line per line run.
-* Exit codes do not change: the same 0, 1, 2, 70 and 64 as without the switch, the line's error is in its JSON.
+* Exit codes do not change: the same 0, 1, 2, 70, 64 and 130 as without the switch, the line's error is in its JSON.
 * `json` is the only value, written exactly so. `--output` works only with `-p`.
 
 ```powershell

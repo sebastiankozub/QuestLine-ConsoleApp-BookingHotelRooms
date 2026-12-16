@@ -1,4 +1,5 @@
 using Commandeer.Cqrs.Abstractions;
+using FluentValidation;
 
 namespace WeatherSample;
 
@@ -15,11 +16,20 @@ public sealed record AddReadingCommand(string City, DateTime Time, double Temper
     : ICommand;
 
 /// <summary>
-/// Answers <see cref="AddReadingCommand"/> by adding the reading to the <see cref="IWeatherStore"/>; an unknown
-/// city is an <see cref="Error.NotFound"/> failure.
+/// Raised by <see cref="AddReadingHandler"/> once a measured hour has been stored, and published after
+/// <see cref="AddReadingCommand"/> succeeds to every <see cref="IEventHandler{TEvent}"/> of it.
+/// </summary>
+/// <param name="City">The city as the command named it.</param>
+/// <param name="Reading">The measured hour, as it was given.</param>
+public sealed record ReadingAdded(string City, HourlyWeather Reading) : IEvent;
+
+/// <summary>
+/// Answers <see cref="AddReadingCommand"/> by adding the reading to the <see cref="IWeatherStore"/> and raising
+/// <see cref="ReadingAdded"/>; an unknown city is an <see cref="Error.NotFound"/> failure and raises nothing.
 /// </summary>
 /// <param name="store">The weather store.</param>
-internal sealed class AddReadingHandler(IWeatherStore store) : ICommandHandler<AddReadingCommand>
+/// <param name="events">Where the handler raises <see cref="ReadingAdded"/>.</param>
+internal sealed class AddReadingHandler(IWeatherStore store, IEventCollector events) : ICommandHandler<AddReadingCommand>
 {
     /// <inheritdoc />
     public Task<Result<Unit>> HandleAsync(AddReadingCommand command, CancellationToken cancellationToken = default)
@@ -27,8 +37,9 @@ internal sealed class AddReadingHandler(IWeatherStore store) : ICommandHandler<A
         if (!store.Knows(command.City))
             return Task.FromResult<Result<Unit>>(Error.NotFound($"Unknown city {command.City}."));
 
-        store.Add(command.City,
-            new HourlyWeather(command.Time, command.TemperatureC, command.RainMm, command.CloudCoverPercent));
+        var reading = new HourlyWeather(command.Time, command.TemperatureC, command.RainMm, command.CloudCoverPercent);
+        store.Add(command.City, reading);
+        events.Raise(new ReadingAdded(command.City, reading));
 
         return Task.FromResult<Result<Unit>>(Unit.Value);
     }
@@ -38,26 +49,16 @@ internal sealed class AddReadingHandler(IWeatherStore store) : ICommandHandler<A
 /// Rejects readings that cannot happen, before <see cref="AddReadingHandler"/> runs: a temperature or rain that is not a
 /// finite number (<c>NaN</c> and <c>Infinity</c> parse as numbers), rain below 0 mm or cloud cover outside 0–100 %.
 /// </summary>
-internal sealed class AddReadingValidator : IValidator<AddReadingCommand>
+internal sealed class AddReadingValidator : AbstractValidator<AddReadingCommand>
 {
-    /// <inheritdoc />
-    public Result Validate(AddReadingCommand command)
+    /// <summary>Declares the rules; the rain rule stops at its first failure, so NaN is only "not finite".</summary>
+    public AddReadingValidator()
     {
-        var details = new List<ErrorDetail>();
-
-        if (!double.IsFinite(command.TemperatureC))
-            details.Add(new ErrorDetail("temperatureC", "must be a finite number."));
-
-        if (!double.IsFinite(command.RainMm))
-            details.Add(new ErrorDetail("rainMm", "must be a finite number."));
-        else if (command.RainMm < 0)
-            details.Add(new ErrorDetail("rainMm", "must not be negative."));
-
-        if (command.CloudCoverPercent is < 0 or > 100)
-            details.Add(new ErrorDetail("cloudCoverPercent", "must be between 0 and 100."));
-
-        return details.Count == 0
-            ? Result.Success()
-            : Error.Validation("The reading is not valid.", [.. details]);
+        RuleFor(c => c.TemperatureC).Must(double.IsFinite).WithMessage("temperatureC must be a finite number.");
+        RuleFor(c => c.RainMm).Cascade(CascadeMode.Stop)
+            .Must(double.IsFinite).WithMessage("rainMm must be a finite number.")
+            .GreaterThanOrEqualTo(0).WithMessage("rainMm must not be negative.");
+        RuleFor(c => c.CloudCoverPercent).InclusiveBetween(0, 100)
+            .WithMessage("cloudCoverPercent must be between 0 and 100.");
     }
 }

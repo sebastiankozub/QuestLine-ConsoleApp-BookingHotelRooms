@@ -1,4 +1,5 @@
 using Commandeer.Cqrs.Abstractions;
+using FluentValidation;
 
 namespace WeatherSample;
 
@@ -22,13 +23,9 @@ internal sealed class ForecastHandler(IWeatherStore store) : IQueryHandler<Forec
 }
 
 /// <summary>Keeps <see cref="ForecastQuery.Days"/> between 1 and 14, before <see cref="ForecastHandler"/> runs.</summary>
-internal sealed class ForecastValidator : IValidator<ForecastQuery>
+internal sealed class ForecastValidator : AbstractValidator<ForecastQuery>
 {
-    /// <inheritdoc />
-    public Result Validate(ForecastQuery query)
-    {
-        return query.Days is >= 1 and <= 14
-            ? Result.Success()
-            : Error.Validation("days must be between 1 and 14.", new ErrorDetail("days", "must be between 1 and 14."));
-    }
+    /// <summary>Declares the one rule on <see cref="ForecastQuery.Days"/>.</summary>
+    public ForecastValidator() =>
+        RuleFor(q => q.Days).InclusiveBetween(1, 14).WithMessage("days must be between 1 and 14.");
 }

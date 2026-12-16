@@ -167,6 +167,53 @@ public class CommandSessionTests
             throw exception;
     }
 
+    // the C3 dispatcher in miniature: waits on the caller's token and returns its cancellation as Error.Cancelled with
+    // the request type's name, as ExceptionBehavior does; the handler can also return its own Cancelled failure
+    private sealed class CancellingDispatcher(Error? own = null) : IDispatcher
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<Result<TResponse>> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public async Task<Result<object>> SendAsync(object request, CancellationToken cancellationToken = default)
+        {
+            Started.SetResult();
+            if (own is not null)
+                return Result.Failure<object>(own);
+
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return Result.Failure<object>(Error.Cancelled($"{request.GetType().Name} was cancelled."));
+            }
+
+            return Result.Success<object>(Unit.Value);
+        }
+    }
+
+    /// <summary>
+    /// An <see cref="IDispatcher"/> without the exception behaviour: waits on the caller's token and lets its
+    /// cancellation through.
+    /// </summary>
+    private sealed class LettingThroughDispatcher : IDispatcher
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<Result<TResponse>> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public async Task<Result<object>> SendAsync(object request, CancellationToken cancellationToken = default)
+        {
+            Started.SetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return Result.Success<object>(Unit.Value);
+        }
+    }
+
     private sealed class TrapHandler : ICommandHandler<TrapCommand>
     {
         public Task<Result<Unit>> HandleAsync(TrapCommand request, CancellationToken cancellationToken) =>
@@ -713,5 +760,73 @@ public class CommandSessionTests
         var outcome = await _session.ExecuteAsync("  ", new CancellationToken(canceled: true));
 
         Assert.That(outcome.Kind, Is.EqualTo(OutcomeKind.Blank));
+    }
+
+    [Test]
+    public async Task CancelledWhileRunning_ShowsTheCommandName()
+    {
+        // the command is Note, its request type NoteCommand: the user sees the name they typed (D37)
+        var dispatcher = new CancellingDispatcher();
+        var a = new RecordingSink("a", _log);
+        var b = new RecordingSink("b", _log);
+        await using var session = new CommandSession(Commands(), dispatcher, [a, b]);
+        using var caller = new CancellationTokenSource();
+
+        var running = session.ExecuteAsync("Note(x)", caller.Token);
+        await dispatcher.Started.Task;
+        await caller.CancelAsync();
+        var outcome = await running;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome.Kind, Is.EqualTo(OutcomeKind.Result));
+            Assert.That(outcome.Request, Is.EqualTo(new NoteCommand("x")));
+            Assert.That(outcome.Result.Error.Code, Is.EqualTo(Error.CancelledCode));
+            Assert.That(outcome.Result.Error.Message, Is.EqualTo("Note was cancelled."));
+            Assert.That(_log.Select(entry => (entry.Sink, entry.Outcome)), Is.EqualTo(new[] { ("a", outcome), ("b", outcome) }));
+        });
+    }
+
+    [Test]
+    public async Task HandlersOwnCancelled_KeepsItsMessage()
+    {
+        // only the caller's cancellation is re-worded: a handler's own Cancelled failure says what it means
+        var dispatcher = new CancellingDispatcher(Error.Cancelled("Charge was declined."));
+        var a = new RecordingSink("a", _log);
+        await using var session = new CommandSession(Commands(), dispatcher, [a]);
+
+        var outcome = await session.ExecuteAsync("Note(x)");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome.Result.Error.Code, Is.EqualTo(Error.CancelledCode));
+            Assert.That(outcome.Result.Error.Message, Is.EqualTo("Charge was declined."));
+            Assert.That(a.Outcomes, Is.EqualTo(new[] { outcome }));
+        });
+    }
+
+    [Test]
+    public async Task DispatcherLettingTheCallersCancellationThrough_GivesCancelled()
+    {
+        // the line was running when the caller cancelled: an outcome like any other, not an exception
+        var dispatcher = new LettingThroughDispatcher();
+        var a = new RecordingSink("a", _log);
+        var b = new RecordingSink("b", _log);
+        await using var session = new CommandSession(Commands(), dispatcher, [a, b]);
+        using var caller = new CancellationTokenSource();
+
+        var running = session.ExecuteAsync("Note(x)", caller.Token);
+        await dispatcher.Started.Task;
+        await caller.CancelAsync();
+        var outcome = await running;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome.Kind, Is.EqualTo(OutcomeKind.Result));
+            Assert.That(outcome.Request, Is.EqualTo(new NoteCommand("x")));
+            Assert.That(outcome.Result.Error.Code, Is.EqualTo(Error.CancelledCode));
+            Assert.That(outcome.Result.Error.Message, Is.EqualTo("Note was cancelled."));
+            Assert.That(_log.Select(entry => (entry.Sink, entry.Outcome)), Is.EqualTo(new[] { ("a", outcome), ("b", outcome) }));
+        });
     }
 }

@@ -67,6 +67,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WeatherWeb", "samples\Weath
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WeatherWebTest", "samples\Weather\WeatherWebTest\WeatherWebTest.csproj", "{BC2363CD-ABB6-4A2D-A98E-AA38D23ED6AB}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Commandeer.Cmd.TestApp", "Commandeer.Cmd.TestApp\Commandeer.Cmd.TestApp.csproj", "{B4DDF156-0C81-403A-876E-4B5E75575781}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -353,6 +355,18 @@ Global
 		{BC2363CD-ABB6-4A2D-A98E-AA38D23ED6AB}.Release|x64.Build.0 = Release|Any CPU
 		{BC2363CD-ABB6-4A2D-A98E-AA38D23ED6AB}.Release|x86.ActiveCfg = Release|Any CPU
 		{BC2363CD-ABB6-4A2D-A98E-AA38D23ED6AB}.Release|x86.Build.0 = Release|Any CPU
+		{B4DDF156-0C81-403A-876E-4B5E75575781}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B4DDF156-0C81-403A-876E-4B5E75575781}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B4DDF156-0C81-403A-876E-4B5E75575781}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B4DDF156-0C81-403A-876E-4B5E75575781}.Debug|x64.Build.0 = Debug|Any CPU
+		{B4DDF156-0C81-403A-876E-4B5E75575781}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{B4DDF156-0C81-403A-876E-4B5E75575781}.Debug|x86.Build.0 = Debug|Any CPU
+		{B4DDF156-0C81-403A-876E-4B5E75575781}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B4DDF156-0C81-403A-876E-4B5E75575781}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B4DDF156-0C81-403A-876E-4B5E75575781}.Release|x64.ActiveCfg = Release|Any CPU
+		{B4DDF156-0C81-403A-876E-4B5E75575781}.Release|x64.Build.0 = Release|Any CPU
+		{B4DDF156-0C81-403A-876E-4B5E75575781}.Release|x86.ActiveCfg = Release|Any CPU
+		{B4DDF156-0C81-403A-876E-4B5E75575781}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

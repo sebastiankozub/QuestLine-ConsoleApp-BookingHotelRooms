@@ -50,6 +50,7 @@ await host.RunOrProcessAsync(args);                                      // -p: 
 | `app -p "PendingOrders()"` | the line runs with the host's container and configuration; the host is **not** started | 0, 1, 2 or 70 |
 | `app -p --script s.cmdr --continue` | the lines of the file, as in [Runs and scripts](runs-and-scripts.md) | the first failure's code |
 | `app -p=X()` | nothing runs; the hint goes to stderr | 64 |
+| Ctrl+C during `app -p ...` | the running line's token is cancelled and no further line runs, even with `--continue` | 130 |
 | `app` | `host.RunAsync()`: the host runs until it stops (Ctrl+C, `StopApplication()`) | 0, or throws the pipe's `IOException` when it could not listen |
 
 The codes are a console app's (see [Runs and scripts](runs-and-scripts.md)). For `-p` and for misuse,
@@ -155,8 +156,18 @@ await app.RunOrProcessAsync(args);
 
 ## Logging in a `-p` run
 
-The generic host's default console logger writes to stdout. A handler that logs during a `-p` run puts its log lines
-between the JSON lines. If a script parses stdout, send logging elsewhere in your app's logging setup.
+The generic host's default console logger writes to stdout. Commandeer itself logs one Information line per request
+("CountQuery ended with Succeeded in 2 ms.", see [dispatcher-only.md](dispatcher-only.md)), and a handler that logs
+adds its own, so during a `-p` run these lines land between the JSON lines. If a script parses stdout, send the
+console logger to stderr:
+
+```csharp
+builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);   // every level to stderr
+```
+
+or in appsettings.json `"Logging": { "Console": { "LogToStandardErrorThreshold": "Trace" } }`. To drop only
+Commandeer's per-request lines instead, raise their category:
+`"Logging": { "LogLevel": { "Commandeer.Cqrs.LoggingBehavior": "Warning" } }`.
 
 ## Not yet
 

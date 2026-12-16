@@ -1,6 +1,8 @@
 using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Commandeer.Console.Core;
 
 namespace Commandeer.Console;
@@ -32,6 +34,11 @@ public sealed class CommandeerApp
     {
         Arguments = [.. args];
         _arguments = new ConfigurationBuilder().AddCommandLine(CommandeerSwitches.RemoveFrom(args)).Build();
+
+        // configuration's levels first, so the app's own filters win at the same category, as in a generic host
+        Services.AddSingleton<IConfigureOptions<LoggerFilterOptions>>(new LoggingConfiguration(Configuration));
+        Services.AddLogging();
+        Logging = new AppLoggingBuilder(Services);
     }
 
     /// <summary>
@@ -71,8 +78,24 @@ public sealed class CommandeerApp
     /// </summary>
     public IServiceCollection Services { get; } = new ServiceCollection();
 
-    /// <summary>For the app's own settings files, such as <c>config.json</c>; Commandeer itself reads nothing from it.</summary>
+    /// <summary>For the app's own settings files, such as <c>config.json</c>; Commandeer itself reads only
+    /// <c>Logging:LogLevel</c> from it, for <see cref="Logging"/>.</summary>
     public ConfigurationManager Configuration { get; } = new();
+
+    /// <summary>
+    /// The app's logging over <see cref="Services"/>: add providers here, for example
+    /// <c>app.Logging.AddConsole()</c>, and set levels in code or under <c>Logging:LogLevel</c> in
+    /// <see cref="Configuration"/>. With no provider added nothing is written. Commandeer's request lines, fault entries,
+    /// event handler failures and the attach audit go through it (design D37, D45).
+    /// </summary>
+    /// <remarks>
+    /// <c>Logging:LogLevel</c> is read when the app is built: <c>Default</c> for every category, any other key for the
+    /// categories it starts, the longer one winning. A filter added here wins over configuration at the same category.
+    /// A value that is not a level name fails <see cref="RunAsync"/>, <see cref="BuildSessionAsync"/> and a <c>-p</c> run
+    /// before the <see cref="OnStart"/> actions. <c>Services.AddLogging(...)</c> configures the same one
+    /// <see cref="ILoggerFactory"/>.
+    /// </remarks>
+    public ILoggingBuilder Logging { get; }
 
     /// <summary>
     /// Command name to alias. <c>Help</c> and <c>Exit</c> can be aliased too. Adds to the aliases declared with
@@ -82,6 +105,18 @@ public sealed class CommandeerApp
 
     /// <summary>Where command lines are read from; <see cref="System.Console.In"/> by default. Set it to script the app in tests.</summary>
     public TextReader Input { get; set; } = System.Console.In;
+
+    /// <summary>
+    /// Where Ctrl+C comes from for the prompt (<see cref="RunAsync"/>) and for <c>Commandeer.Cmd</c>'s <c>-p</c> run:
+    /// <see cref="ConsoleInterruptSource"/> by default, which listens only while one of them runs. Set by tests, like
+    /// <see cref="Input"/>.
+    /// </summary>
+    internal IInterruptSource Interrupts { get; set; } = new ConsoleInterruptSource();
+
+    /// <summary>
+    /// Times the two Ctrl+C presses at an idle prompt; <see cref="TimeProvider.System"/> by default. Set by tests.
+    /// </summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
     /// <summary>The console host's settings: the prompt written before each line, and where it goes.</summary>
     public ConsoleHostOptions Console { get; } = new();
@@ -227,7 +262,7 @@ public sealed class CommandeerApp
         ConsoleHost? host = null;
         await using var session = await StartAsync(assemblies, outputs, RunMode.Prompt,
             (run, cancellationToken) => host is null ? run() : host.RunElsewhereAsync(run, cancellationToken));
-        host = new ConsoleHost(Input, session, Console);
+        host = new ConsoleHost(Input, session, Console, Interrupts, Clock);
         await host.RunAsync();
     }
 
@@ -256,6 +291,9 @@ public sealed class CommandeerApp
         CommandSession? session = null;
         try
         {
+            // a level in configuration that is not one fails here, not at the first log line
+            _ = provider.GetRequiredService<IOptionsMonitor<LoggerFilterOptions>>().CurrentValue;
+
             var commands = provider.GetRequiredService<ConsoleCommands>();
             foreach (var hook in _hooks)
                 hook.Check(commands);
@@ -288,5 +326,13 @@ public sealed class CommandeerApp
                 await provider.DisposeAsync();
             throw;
         }
+    }
+
+    /// <summary>The <see cref="ILoggingBuilder"/> behind <see cref="Logging"/>: the app's own services.</summary>
+    /// <param name="services">The app's <see cref="Services"/>.</param>
+    private sealed class AppLoggingBuilder(IServiceCollection services) : ILoggingBuilder
+    {
+        /// <inheritdoc />
+        public IServiceCollection Services => services;
     }
 }
