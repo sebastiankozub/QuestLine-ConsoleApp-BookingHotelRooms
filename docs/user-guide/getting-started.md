@@ -154,6 +154,36 @@ stops the app at startup, so change numbers to names in a config.json copied fro
 wins over configuration at the same category. Provider sections such as `Logging:Console` are not read: set provider
 options in code. `app.Services.AddLogging(...)` configures the same logging as `app.Logging`.
 
+## A tool with App alone
+
+A small tool that needs startup arguments, services, logging and startup work, but no text commands, can use
+`Commandeer.App` without Console. `CommandeerApp` is the same builder with commands on top, so everything above
+works the same way there.
+
+```csharp
+using Commandeer.App;
+using Microsoft.Extensions.DependencyInjection;
+
+var app = AppBuilder.Create(args);
+var file = app.RequiredArgument("orders");          // from: OrdersTool --orders orders.json; throws when missing
+var nights = ValueBinder.TryBind(app.RequiredArgument("nights"), typeof(int), out var value)
+    ? (int)value!
+    : throw new ArgumentException($"--nights is not a valid {ValueBinder.TypeName(typeof(int))}.");
+
+app.Services.AddSingleton<IOrderStore, OrderStore>();
+app.OnStart(async services => await services.GetRequiredService<IOrderStore>().LoadAsync(file));
+
+await using var services = await app.BuildAsync();  // builds the services, then runs the OnStart work once
+```
+
+`ValueBinder` turns text into the types a command's parameters take: a string, an enum (by member name, ignoring
+case) or a type with its own `IParsable<T>`, such as `int`, `decimal`, `DateOnly` or `DateRange`, nullable too, read
+with the invariant culture. `TryBind` returns false for text that does not convert and throws for a type it cannot
+bind (check with `CanBind`). `BuildAsync` builds once; when an `OnStart` action throws, the services are disposed
+and the exception comes out unchanged. A bad `Logging:LogLevel` value fails it before any `OnStart` work, as below.
+A console app starts with `RunAsync` (or `BuildSessionAsync`, or `RunOrProcessAsync`), never with `BuildAsync`: that
+would build its services without the commands and use up the builder's one build.
+
 ## What fails at startup
 
 `RunAsync` (and `BuildSessionAsync`, and a `-p` run through `RunOrProcessAsync`) throws an

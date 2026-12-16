@@ -1,3 +1,4 @@
+using Commandeer.App;
 using Commandeer.Console;
 using Commandeer.Console.Core;
 

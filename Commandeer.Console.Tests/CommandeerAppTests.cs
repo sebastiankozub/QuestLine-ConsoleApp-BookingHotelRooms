@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Commandeer.App;
 using Commandeer.Console;
 using Commandeer.Cqrs.Abstractions;
 
@@ -453,6 +454,20 @@ public class CommandeerAppTests
         {
             Assert.That(app.RequiredArgument("bookings"), Is.EqualTo("b"));
             Assert.That(app.RequiredArgument("hotels"), Is.EqualTo("h"));
+        });
+    }
+
+    [Test]
+    public void Builder_is_an_AppBuilder()
+    {
+        var app = CommandeerApp.CreateBuilder([]);
+
+        CommandeerApp chained = app.OnStart(_ => Task.CompletedTask);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(app, Is.InstanceOf<AppBuilder>());
+            Assert.That(chained, Is.SameAs(app));
         });
     }
 

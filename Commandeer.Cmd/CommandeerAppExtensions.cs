@@ -54,7 +54,7 @@ public static class CommandeerAppExtensions
         // a handler may take the caller: here always the process's own user (D32)
         Attach.Caller.Register(app.Services);
 
-        var arguments = ProcessArguments.Parse(app.Arguments);
+        var arguments = ProcessArguments.Parse(app.CommandLine);
 
         if (arguments.Misuse is not null)
         {

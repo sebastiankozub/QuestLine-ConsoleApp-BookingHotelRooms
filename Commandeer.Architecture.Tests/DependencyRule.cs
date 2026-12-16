@@ -12,16 +12,17 @@ internal static class DependencyRule
 
     /// <summary>
     /// Each framework assembly and the framework assemblies it may reference. A new package adds its row
-    /// here (N3 added Cmd, N4 Asp; only N2 App is still to come).
+    /// here (N2 added App, N3 Cmd, N4 Asp).
     /// It also needs a <c>ProjectReference</c> in this test project, or the built-assembly checks never see it.
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string[]> Allowed = new Dictionary<string, string[]>
     {
         ["Commandeer.Cqrs.Abstractions"] = [],
         ["Commandeer.Cqrs"] = ["Commandeer.Cqrs.Abstractions"],
-        ["Commandeer.Console"] = ["Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"],
-        ["Commandeer.Cmd"] = ["Commandeer.Console", "Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"],
-        ["Commandeer.Asp"] = ["Commandeer.Cmd", "Commandeer.Console", "Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"],
+        ["Commandeer.App"] = ["Commandeer.Cqrs.Abstractions"],
+        ["Commandeer.Console"] = ["Commandeer.App", "Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"],
+        ["Commandeer.Cmd"] = ["Commandeer.Console", "Commandeer.App", "Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"],
+        ["Commandeer.Asp"] = ["Commandeer.Cmd", "Commandeer.Console", "Commandeer.App", "Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"],
     };
 
     /// <summary>

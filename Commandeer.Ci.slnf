@@ -2,6 +2,8 @@
   "solution": {
     "path": "Commandeer.sln",
     "projects": [
+      "Commandeer.App.Tests\\Commandeer.App.Tests.csproj",
+      "Commandeer.App\\Commandeer.App.csproj",
       "Commandeer.Architecture.Tests\\Commandeer.Architecture.Tests.csproj",
       "Commandeer.Asp.Tests\\Commandeer.Asp.Tests.csproj",
       "Commandeer.Asp.TestHost\\Commandeer.Asp.TestHost.csproj",

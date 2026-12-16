@@ -33,8 +33,8 @@ internal sealed class AttachSetup : ISessionHook
     /// <summary>Creates a setup with nothing mapped and attach off.</summary>
     /// <param name="configuration">
     /// The configuration of the app this setup belongs to, read when a session starts, whose <see cref="EnabledKey"/>
-    /// can switch attach off: <see cref="CommandeerApp.Configuration"/>, or a host's <see cref="IConfiguration"/>; null
-    /// when there is none.
+    /// can switch attach off: <see cref="Commandeer.App.AppBuilder.Configuration"/>, or a host's
+    /// <see cref="IConfiguration"/>; null when there is none.
     /// </param>
     public AttachSetup(Func<IConfiguration?> configuration)
     {

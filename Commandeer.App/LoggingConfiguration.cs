@@ -2,16 +2,16 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Commandeer.Console.Core;
+namespace Commandeer.App;
 
 /// <summary>
-/// Reads the levels under <c>Logging:LogLevel</c> in <see cref="CommandeerApp.Configuration"/> into
-/// <see cref="LoggerFilterOptions"/> for <see cref="CommandeerApp.Logging"/> (A5, design D37), with .NET's rules:
+/// Reads the levels under <c>Logging:LogLevel</c> in <see cref="AppBuilder.Configuration"/> into
+/// <see cref="LoggerFilterOptions"/> for <see cref="AppBuilder.Logging"/> (A5, design D37), with .NET's rules:
 /// <c>Default</c> is the rule without a category, every other key a category prefix, and the longer category wins.
 /// </summary>
 /// <remarks>
-/// The section is read when the options are built, so configuration added after <see cref="CommandeerApp.Logging"/>
-/// was first touched still counts. <see cref="CommandeerApp"/> registers this before any filter of the app's own, so
+/// The section is read when the options are built, so configuration added after <see cref="AppBuilder.Logging"/>
+/// was first touched still counts. <see cref="AppBuilder"/> registers this before any filter of the app's own, so
 /// a filter in code wins over configuration at the same category. Provider sections such as
 /// <c>Logging:Console</c> are not read.
 /// </remarks>
