@@ -48,6 +48,7 @@ catch (StartupException ex) { Console.Error.WriteLine(ex.Message); return 64; } 
 
 app.AddSettingsFile("config.json").AddSettingsFile($"config.{app.Environment}.json", optional: true); // P8
 app.Options<UserInterfaceOptions>("UserInterface");                         // P8: IOptions<T> for handlers and the formatter
+// P9: UserInterfaceOptionsValidator : AbstractValidator<UserInterfaceOptions>, found by the scan, runs before OnStart
 
 app.Services.AddSingleton<IDataContext>(_ => new DataContext(files.Hotels, files.Bookings));
 app.Services.AddSingleton<IBookingStore, FileBookingStore>();               // S1: write port

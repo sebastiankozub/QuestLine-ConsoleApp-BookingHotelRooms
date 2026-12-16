@@ -71,7 +71,6 @@ internal class ConsoleBookingAppEntry
     /// <returns>The configured app, not yet run.</returns>
     /// <exception cref="StartupException">A startup argument (<see cref="BookingArgs"/>) is missing, unknown or badly
     /// typed.</exception>
-    /// <exception cref="InvalidOperationException">A required setting is missing.</exception>
     /// <exception cref="FileNotFoundException"><c>config.json</c> is not next to the app.</exception>
     internal static CommandeerApp CreateApp(string[] args, TextWriter? output = null)
     {

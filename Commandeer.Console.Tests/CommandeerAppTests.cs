@@ -1,3 +1,4 @@
+using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Commandeer.App;
@@ -614,6 +615,39 @@ public class CommandeerAppTests
         {
             Assert.That(outcome.Result.IsSuccess, Is.True);
             Assert.That(outcome.Result.Value, Is.EqualTo(80));
+        });
+    }
+
+    /// <summary>Options bound from the section <c>Paging</c>; private, so the scan never makes them a command.</summary>
+    private sealed class PagingOptions
+    {
+        /// <summary>Lines per page; more than 0.</summary>
+        public int PageSize { get; set; } = 20;
+    }
+
+    /// <summary>The rule for <see cref="PagingOptions"/>; the assembly scan registers it, nothing else does.</summary>
+    private sealed class PagingOptionsValidator : AbstractValidator<PagingOptions>
+    {
+        /// <summary>Sets the rule: more than 0 lines per page.</summary>
+        public PagingOptionsValidator() => RuleFor(o => o.PageSize).GreaterThan(0);
+    }
+
+    [Test]
+    public void Scanned_options_validator_stops_startup()
+    {
+        var app = CommandeerApp.CreateBuilder(["--Paging:PageSize", "0"]);
+        app.Console.Output = _console;
+        RegisterOrphanHandlers(app.Services);
+        app.Options<PagingOptions>("Paging");
+        var started = false;
+        app.OnStart(_ => { started = true; return Task.CompletedTask; });
+
+        var failure = Assert.ThrowsAsync<StartupException>(() => app.BuildSessionAsync(typeof(CommandeerAppTests).Assembly));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure!.Problems, Is.EqualTo(new[] { "Paging: 'Page Size' must be greater than '0'." }));
+            Assert.That(started, Is.False);
         });
     }
 }

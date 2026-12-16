@@ -54,18 +54,24 @@ internal static class StartupArguments
     /// </returns>
     public static string Usage(ConstructorInfo constructor)
     {
-        var app = Assembly.GetEntryAssembly()?.GetName().Name
-                  ?? Path.GetFileNameWithoutExtension(System.Environment.ProcessPath)
-                  ?? "app";
-
         var arguments = constructor.GetParameters().Select(p =>
         {
             var name = DisplayName(p);
             return p.HasDefaultValue ? $"[--{name} <{name}>]" : $"--{name} <{name}>";
         });
 
-        return string.Join(" ", arguments.Prepend("Usage: " + app));
+        return string.Join(" ", arguments.Prepend(UsageWithoutArguments));
     }
+
+    /// <summary>
+    /// The usage line of an app that declares no startup-argument record: <c>Usage: &lt;app&gt;</c> alone, the app
+    /// named as in <see cref="Usage"/>. A <see cref="StartupException"/> for invalid settings of such an app shows it
+    /// (P9).
+    /// </summary>
+    public static string UsageWithoutArguments =>
+        "Usage: " + (Assembly.GetEntryAssembly()?.GetName().Name
+                     ?? Path.GetFileNameWithoutExtension(System.Environment.ProcessPath)
+                     ?? "app");
 
     /// <summary>
     /// Binds <paramref name="args"/> to the record: a value for every required parameter, each value converted, and no

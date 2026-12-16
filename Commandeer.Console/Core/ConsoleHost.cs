@@ -204,9 +204,22 @@ internal sealed class ConsoleHost(
                     await _writing.WaitAsync();
                     held = true;
 
+                    var pressed = false;
                     var leave = false;
                     while (_idlePresses.Reader.TryRead(out var exit))
+                    {
+                        pressed = true;
                         leave |= exit;
+                    }
+
+                    // the channel completes its waiters later, on the pool: a wait can complete after a line already
+                    // took its press, and then there is nothing left to answer
+                    if (!pressed)
+                    {
+                        _writing.Release();
+                        held = false;
+                        continue;
+                    }
 
                     if (leave)
                     {

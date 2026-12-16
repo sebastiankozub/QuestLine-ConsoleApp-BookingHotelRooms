@@ -44,7 +44,7 @@ segment is in [commandeer-cqrs.md](../docs/commandeer-cqrs.md).
 |---|---|---|
 | `Commandeer.Cqrs.Abstractions` | shared | request and handler contracts, `IPipelineBehavior<TRequest, TResponse>`, `IEvent`, `IEventHandler<T>`, `IEventCollector`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange`; no third-party dependency |
 | `Commandeer.Cqrs` | cqrs | the dispatcher behind `ICommandDispatcher`, `IQueryDispatcher` and `IDispatcher`, handler, event handler and validator registration, `AddCommandeerBehavior`, the built-in exception, logging, validation and event behaviours; takes FluentValidation 12 for `AbstractValidator<T>`; nothing about consoles, usable on its own |
-| `Commandeer.App` | app, params | startup without text commands (N2): `AppBuilder` (`Create(args)`, `Services`, `Configuration` with the command line, `Environment`, `AddSettingsFile`, `Options<T>` (P8), `Logging`, `Arguments<T>()` (P2), `RequiredArgument`, `OnStart`, `BuildAsync()`), `StartupException` (P2) and `ValueBinder`, text to a typed value; references Cqrs.Abstractions only, never Cqrs; never writes to the console |
+| `Commandeer.App` | app, params | startup without text commands (N2): `AppBuilder` (`Create(args)`, `Services`, `Configuration` with the command line, `Environment`, `AddSettingsFile`, `Options<T>` (P8), `Logging`, `Arguments<T>()` (P2), `RequiredArgument`, `OnStart`, `BuildAsync()`, which runs the startup validators (P9)), `StartupException` (P2, P9) and `ValueBinder`, text to a typed value; references Cqrs.Abstractions only, never Cqrs; never writes to the console |
 | `Commandeer.Console` | app, params | `CommandeerApp` (an `AppBuilder` with text commands on top), `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IOutputSink`, `IOutputFormatter`, `TextSink`; the line parser, and the argument binder that converts through App's `ValueBinder`; never writes to the console |
 | `Commandeer.Cmd` | app | running from another window, on top of Console: `app.RunOrProcessAsync()` with the `-p` runner, scripts and exit codes (plan A3); the attach pipe, `app.EnableAttach()` and `app.MapAttach<T>()` (R1); the `-r` client, `CommandeerAttach.TryRunClientAsync(args)` (R2), and its prompt with `-r` alone (R3); `CommandeerAttach.WithoutOwnArguments(args)` for an app that hands `args` to a host builder (R0). An app that never runs from another window takes no pipe or runner code |
 | `Commandeer.Asp` | app | generic-host and ASP.NET hosting on top of Cmd and `Microsoft.Extensions.Hosting`, with no ASP.NET Core framework reference so workers can use it too (N4); `services.AddAttach()`, `host.MapAttach<T>()` and `host.RunOrProcessAsync(args)` for `-p` and the hosted attach pipe (R4); `host.MapAttach<T>().RequireAuthorization("Ops")` running the app's named policies through `Microsoft.AspNetCore.Authorization` (R9) |
@@ -315,6 +315,15 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
 | Cancellation | ✅ the token reaches the handler and the caller's own cancellation comes back as `Error.Cancelled` (C3), which a session words with the command's name, "BookRoom was cancelled."; Ctrl+C at the prompt cancels the running line and returns to the prompt, and twice within 2 s at an idle prompt leaves with 0; Ctrl+C stops a `-p` run (even with `--continue`) and an `-r` client with exit code 130, while a remote line runs on in the app (A2) |
 
 ### Changed (December 2026)
+
+* Startup-argument validation (P9, design D50): an `AbstractValidator<T>` for the record bound with
+  `app.Arguments<T>()`, or for an options class bound with `app.Options<T>(section)`, runs when the app is built,
+  before any `OnStart` work, in `BuildAsync` and in every console build. Every refused value comes in one
+  `StartupException` with the usage line, the record's messages first and then each options class's prefixed with
+  its section, so a `-p` run exits 64. A console app's scan registers the validators; with App alone they are
+  registered by hand. The booking console's `UserInterfaceOptionsValidator` replaces its own empty-prompt check.
+  The console host also no longer answers a Ctrl+C press that a line already took (a race behind F29's flaky
+  test, found in P9's gate): an idle prompt's wait that finds no press left goes back to waiting.
 
 * Configuration in DI (P8, design D50): `app.Configuration` holds the command line, so `--Section:Key value` is a
   setting; `app.AddSettingsFile(path, optional)` adds a JSON file found next to the app and keeps it before the

@@ -27,6 +27,8 @@ public class AppBuilder // open for inheritance
     private readonly IConfiguration _arguments;
     private readonly SettingsFilesSource _settingsFiles = new();
     private readonly List<Func<IServiceProvider, Task>> _startup = [];
+    private readonly List<(Type Type, Func<IServiceProvider, Task<IReadOnlyList<string>>> Check)> _boundOptions = [];
+    private Func<IServiceProvider, Task<IReadOnlyList<string>>>? _argumentsCheck;
     private bool _built;
     private bool _argumentsBound;
 
@@ -140,6 +142,12 @@ public class AppBuilder // open for inheritance
     /// handler or service takes <see cref="IOptions{TOptions}"/> of it. A missing section is no error: the options
     /// keep their defaults.
     /// </summary>
+    /// <remarks>
+    /// <see cref="BuildAsync"/> runs every FluentValidation <see cref="FluentValidation.IValidator{T}"/> for
+    /// <typeparamref name="T"/> in <see cref="Services"/> on the bound options before the <see cref="OnStart"/>
+    /// actions, its messages prefixed with <paramref name="section"/> (P9). A class bound twice is validated once,
+    /// with the first section.
+    /// </remarks>
     /// <typeparam name="T">The options class, with a public parameterless constructor.</typeparam>
     /// <param name="section">The section's key, such as <c>UserInterface</c> (<c>:</c> for a nested one).</param>
     /// <returns>Microsoft's <see cref="OptionsBuilder{TOptions}"/> for the default name, to configure further.</returns>
@@ -148,6 +156,9 @@ public class AppBuilder // open for inheritance
     public OptionsBuilder<T> Options<T>(string section) where T : class
     {
         ArgumentException.ThrowIfNullOrEmpty(section);
+        if (!_boundOptions.Exists(bound => bound.Type == typeof(T)))
+            _boundOptions.Add((typeof(T), services => StartupValidation.OptionsMessagesAsync<T>(services, section)));
+
         return Services.AddOptions<T>().Bind(Configuration.GetSection(section));
     }
 
@@ -185,7 +196,9 @@ public class AppBuilder // open for inheritance
     /// A key written with <c>:</c> (<c>--UserInterface:Width 80</c>) is configuration, and <c>--environment</c> and
     /// Commandeer's own switches are not the app's arguments, so none of them is unknown; any other key the record
     /// lacks is. A builder binds its startup arguments once (design D50). <see cref="RequiredArgument"/> stays the
-    /// shortcut for a single value.
+    /// shortcut for a single value. <see cref="BuildAsync"/> runs every FluentValidation
+    /// <see cref="FluentValidation.IValidator{T}"/> for <typeparamref name="T"/> in <see cref="Services"/> on the record
+    /// before the <see cref="OnStart"/> actions (P9).
     /// </remarks>
     /// <typeparam name="T">The record: a type with exactly one public constructor whose parameters
     /// <see cref="ValueBinder.CanBind"/> accepts.</typeparam>
@@ -209,12 +222,14 @@ public class AppBuilder // open for inheritance
         _argumentsBound = true;
         ArgumentsUsage = StartupArguments.Usage(constructor);
 
-        return (T)StartupArguments.Bind(constructor, _appArguments);
+        var arguments = (T)StartupArguments.Bind(constructor, _appArguments);
+        _argumentsCheck = services => StartupValidation.MessagesAsync(services, arguments, section: null);
+        return arguments;
     }
 
     /// <summary>
     /// The usage line of the record bound by <see cref="Arguments{T}"/>, or null before it is called; kept for the
-    /// startup checks that report a <see cref="StartupException"/> later (P9).
+    /// startup validators' <see cref="StartupException"/> in the build (P9).
     /// </summary>
     internal string? ArgumentsUsage { get; private set; }
 
@@ -234,16 +249,22 @@ public class AppBuilder // open for inheritance
 
     /// <summary>
     /// Builds the services, with <see cref="Configuration"/> registered as <see cref="IConfiguration"/> (unless the app
-    /// registered its own), checks the logging levels in it and runs the <see cref="OnStart"/> actions, each once, in
-    /// the order added.
+    /// registered its own), checks the logging levels in it, runs the FluentValidation validators in
+    /// <see cref="Services"/> for the record bound with <see cref="Arguments{T}"/> and the classes bound with
+    /// <see cref="Options{T}"/>, and runs the <see cref="OnStart"/> actions, each once, in the order added.
     /// </summary>
     /// <returns>The app's services; the caller owns them and disposes them when the app ends.</returns>
+    /// <exception cref="StartupException">
+    /// A validator refused the startup arguments or the options: every message, the record's first and then each
+    /// options class's prefixed with its section, with the record's usage line (<c>Usage: &lt;app&gt;</c> without a
+    /// record). No <see cref="OnStart"/> action has run, and the services are disposed.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A <c>Logging:LogLevel</c> value is not a level name (no <see cref="OnStart"/> action has run), or the builder
     /// was already built: a builder builds once.
     /// </exception>
-    /// <remarks>An exception from an <see cref="OnStart"/> action comes out unchanged, and the services are
-    /// disposed.</remarks>
+    /// <remarks>An exception from an <see cref="OnStart"/> action or a validator comes out unchanged, and the services
+    /// are disposed.</remarks>
     public Task<ServiceProvider> BuildAsync() =>
         BuildCoreAsync(
             "The app was already built: a builder builds once. Create another builder for another app.",
@@ -252,14 +273,16 @@ public class AppBuilder // open for inheritance
 
     /// <summary>
     /// The one build every builder shares: guards a single build, registers <see cref="Configuration"/> as
-    /// <see cref="IConfiguration"/> when the app has not, lets the derived builder register its own
-    /// services, builds the provider, checks the logging levels, runs <paramref name="check"/> and then the
-    /// <see cref="OnStart"/> actions. On any failure the provider is disposed and the exception comes out unchanged.
+    /// <see cref="IConfiguration"/> when the app has not, lets the derived builder register its own services, builds
+    /// the provider, checks the logging levels, runs the startup validators (<see cref="StartupValidation"/>), then
+    /// <paramref name="check"/> and then the <see cref="OnStart"/> actions. On any failure the provider is disposed and
+    /// the exception comes out unchanged.
     /// </summary>
     /// <param name="alreadyBuilt">The message when the builder was already built.</param>
     /// <param name="register">Adds the derived builder's services; it may throw, after the builder counts as built.</param>
     /// <param name="check">Checks the built services before the <see cref="OnStart"/> actions, by throwing.</param>
     /// <returns>The built services, after every <see cref="OnStart"/> action ran.</returns>
+    /// <exception cref="StartupException">A validator refused the startup arguments or the options.</exception>
     /// <exception cref="InvalidOperationException">The builder was already built, or a logging level is bad.</exception>
     internal async Task<ServiceProvider> BuildCoreAsync(
         string alreadyBuilt, Action<IServiceCollection> register, Action<IServiceProvider> check)
@@ -276,6 +299,13 @@ public class AppBuilder // open for inheritance
         {
             // a level in configuration that is not one fails here, not at the first log line
             _ = provider.GetRequiredService<IOptionsMonitor<LoggerFilterOptions>>().CurrentValue;
+
+            // the startup values' rules (P9): the record's first, then each options class in the order bound
+            var checks = _boundOptions.Select(bound => bound.Check);
+            if (_argumentsCheck is not null)
+                checks = checks.Prepend(_argumentsCheck);
+            await StartupValidation.ThrowIfInvalidAsync(
+                provider, checks, ArgumentsUsage ?? StartupArguments.UsageWithoutArguments);
 
             check(provider);
 

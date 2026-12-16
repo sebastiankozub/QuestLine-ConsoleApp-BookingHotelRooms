@@ -1,15 +1,18 @@
 namespace Commandeer.App;
 
 /// <summary>
-/// The app was started with startup arguments it cannot use: every problem at once, and the usage line that says how
-/// to start it (design D50). <see cref="AppBuilder.Arguments{T}"/> throws it for missing, badly typed and unknown
-/// arguments; <c>Commandeer.Cmd</c>'s <c>RunOrProcessAsync</c> catches it, writes <see cref="Exception.Message"/> to
-/// stderr and returns exit code 64.
+/// The app was started with startup arguments or settings it cannot use: every problem at once, and the usage line that
+/// says how to start it (design D50). <see cref="AppBuilder.Arguments{T}"/> throws it for missing, badly typed and
+/// unknown arguments, and the build (<see cref="AppBuilder.BuildAsync"/>, and Console's builds on it) for values a
+/// FluentValidation validator refuses, before any <see cref="AppBuilder.OnStart"/> action (P9).
+/// <c>Commandeer.Cmd</c>'s <c>RunOrProcessAsync</c> catches it, writes <see cref="Exception.Message"/> to stderr and
+/// returns exit code 64.
 /// </summary>
 /// <remarks>
 /// The message is <c>Startup arguments are not valid:</c>, then each problem on its own line indented by two spaces,
-/// then the usage line, joined with <see cref="Environment.NewLine"/>. An app that binds its arguments before
-/// <c>RunOrProcessAsync</c> catches it in <c>Main</c> and does the same.
+/// then the usage line, joined with <see cref="Environment.NewLine"/>. A validator's messages for an options class start
+/// with its section (<c>UserInterface: ...</c>); an app without a startup-argument record gets <c>Usage: &lt;app&gt;</c>.
+/// An app that binds its arguments before <c>RunOrProcessAsync</c> catches it in <c>Main</c> and does the same.
 /// </remarks>
 public sealed class StartupException : Exception
 {

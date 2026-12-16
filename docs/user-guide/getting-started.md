@@ -162,6 +162,31 @@ Commandeer itself reads only `Logging:LogLevel` from the configuration.
 returns Microsoft's `OptionsBuilder<T>` for anything more. A missing section is no error: `T` keeps its defaults.
 The configuration itself resolves as `IConfiguration` (unless the app registered its own).
 
+### Rules for arguments and settings
+
+Rules beyond types are FluentValidation validators, as for requests: an `AbstractValidator<T>` for the startup-argument
+record, or for an options class bound with `app.Options<T>`. The build runs them before any `OnStart` work, and a
+refused value stops the app with a `StartupException`, every message at once with the usage line
+([What fails at startup](#what-fails-at-startup)):
+
+```csharp
+public sealed class OrdersArgsValidator : AbstractValidator<OrdersArgs>
+{
+    public OrdersArgsValidator() => RuleFor(a => a.Days).GreaterThan(0);
+}
+
+public sealed class OrdersOptionsValidator : AbstractValidator<OrdersOptions>
+{
+    public OrdersOptionsValidator() => RuleFor(o => o.PageSize).InclusiveBetween(1, 100);
+}
+```
+
+A console app's assembly scan registers them as it registers request validators; with App alone register them in
+`app.Services` ([A tool with App alone](#a-tool-with-app-alone)). Only the record bound with `Arguments<T>()` and the
+classes bound with `Options<T>` are checked, each with every validator registered for it, and async rules
+(`MustAsync`) and validators that take services work. No validator means no check. A validator that throws is a fault,
+not a refused value: its exception comes out unchanged.
+
 `app.Environment` is `--environment` on the command line, else the `DOTNET_ENVIRONMENT` variable, else
 `Production`; an empty value counts as not set. Use it to pick a settings file, as above. It is a plain string:
 compare it as the app names its files (`dev`, `Development`).
@@ -198,6 +223,7 @@ works the same way there.
 
 ```csharp
 using Commandeer.App;
+using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 
 var app = AppBuilder.Create(args);
@@ -206,9 +232,15 @@ var arguments = app.Arguments<ToolArgs>();          // from: OrdersTool --orders
 app.Services.AddSingleton<IOrderStore, OrderStore>();
 app.OnStart(async services => await services.GetRequiredService<IOrderStore>().LoadAsync(arguments.Orders));
 
-await using var services = await app.BuildAsync();  // builds the services (IConfiguration too), then the OnStart work
+app.Services.AddTransient<IValidator<ToolArgs>, ToolArgsValidator>();   // no scan with App alone: register by hand
+
+await using var services = await app.BuildAsync();  // builds the services (IConfiguration too), validates, then OnStart
 
 public record ToolArgs(string Orders, int Nights = 1);
+public sealed class ToolArgsValidator : AbstractValidator<ToolArgs>
+{
+    public ToolArgsValidator() => RuleFor(a => a.Nights).GreaterThan(0);
+}
 ```
 
 Without `RunOrProcessAsync` nothing turns a `StartupException` into exit code 64: catch it around the code above,
@@ -218,8 +250,11 @@ write its `Message` to stderr and return 64.
 its own text: a string, an enum (by member name, ignoring
 case) or a type with its own `IParsable<T>`, such as `int`, `decimal`, `DateOnly` or `DateRange`, nullable too, read
 with the invariant culture. `TryBind` returns false for text that does not convert and throws for a type it cannot
-bind (check with `CanBind`). `BuildAsync` builds once; when an `OnStart` action throws, the services are disposed
-and the exception comes out unchanged. A bad `Logging:LogLevel` value fails it before any `OnStart` work, as below.
+bind (check with `CanBind`). `BuildAsync` builds once. It runs the validators registered in `app.Services` for the
+record and the options ([Rules for arguments and settings](#rules-for-arguments-and-settings)) before the `OnStart`
+work, and throws a `StartupException` when they refuse a value; when an `OnStart` action or a validator throws, the
+services are disposed and the exception comes out unchanged. A bad `Logging:LogLevel` value fails it before any
+`OnStart` work, as below.
 Settings, options and the environment work as in [Settings and options](#settings-and-options); `BuildAsync`
 registers `app.Configuration` as `IConfiguration`.
 A console app starts with `RunAsync` (or `BuildSessionAsync`, or `RunOrProcessAsync`), never with `BuildAsync`: that
@@ -253,10 +288,21 @@ Usage: <app> --hotels <hotels> --bookings <bookings> [--nights <nights>]
 ```
 
 Missing ones come first, then badly typed ones, both in the record's order, then unknown ones in command-line order.
-The usage line names the entry assembly; parameters with a default value are in brackets. `RunOrProcessAsync` catches
-a `StartupException` thrown while it starts the app, at the prompt and in a `-p` run, writes the message to stderr
-and returns 64 (misuse) before any line runs. `Arguments<T>()` usually runs before `RunOrProcessAsync`, while the app
-is configured, so catch it in `Main` too and do the same:
+The usage line names the entry assembly; parameters with a default value are in brackets.
+
+The build throws the same `StartupException`, before any `OnStart` work, when a validator refuses the record or an
+options class bound with `Options<T>`: the record's messages first, then each options class's in the order `Options<T>`
+was called, prefixed with its section. An app without a record gets `Usage: <app>` alone:
+
+```
+Startup arguments are not valid:
+  UserInterface: 'Command Prompt' must not be empty.
+Usage: ConsoleBookingApp --hotels <hotels> --bookings <bookings>
+```
+
+`RunOrProcessAsync` catches a `StartupException` thrown while it starts the app (also a validator's), at the prompt
+and in a `-p` run, writes the message to stderr and returns 64 (misuse) before any line runs. `Arguments<T>()` usually
+runs before `RunOrProcessAsync`, while the app is configured, so catch it in `Main` too and do the same:
 
 ```csharp
 catch (StartupException ex)

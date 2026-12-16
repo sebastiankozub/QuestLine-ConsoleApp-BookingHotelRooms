@@ -8,10 +8,6 @@ Short notes on things that cost real time and can happen again. Keep under ~3 KB
 command, and a new startup check (F1) fails unrelated tests. Keep test requests private unless a test needs them
 as commands, and give those a handler.
 
-## A running sample locks the build
-
-A `ConsoleBookingApp` left open locks its `bin` (MSB3026/MSB3027). Close it, or build with `--artifacts-path`.
-
 ## Read the layer below before adding a guard
 
 H1 added a catch the dispatcher already had, and let every `OperationCanceledException` through, so a
@@ -49,10 +45,11 @@ On Linux, disposing the `Socket` that bound a path removes the file, so "bind, t
 socket (R2). Bind under another name and move the file into place. Run `nightctl gate -Linux` (WSL) before
 trusting a `[Platform("Linux")]` test.
 
-## A cancelled `SemaphoreSlim.WaitAsync` can still get the semaphore
+## Async waits complete late, on the pool
 
-`WaitAsync(token)` drops a cancelled waiter only after a hop to the pool, so a `Release()` in between hands it
-the semaphore (R9, a WSL-only flake). After taking a gate, check the tokens again inside the `try` that releases it.
+A cancelled `SemaphoreSlim.WaitAsync(token)` can still get the semaphore (R9, a WSL-only flake), and a channel's
+`WaitToReadAsync` can complete after another reader drained the item (P9 fixed F29's flaky Ctrl+C test). After a
+wait completes, check the state again (tokens, `TryRead`) before acting. Reproduce with 6-8 parallel test runs.
 
 ## Listing `\\.\pipe\` can skip a pipe
 

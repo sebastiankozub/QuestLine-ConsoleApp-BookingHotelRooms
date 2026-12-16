@@ -19,14 +19,13 @@ internal static class BookingConsole
     /// <param name="app">
     /// The app being built; set <see cref="ConsoleHostOptions.Output"/> first to write elsewhere.
     /// </param>
-    /// <param name="options">The user interface settings, the section <c>UserInterface</c>.</param>
-    /// <exception cref="InvalidOperationException">No prompt is configured.</exception>
+    /// <param name="options">
+    /// The user interface settings, the section <c>UserInterface</c>; an empty prompt is refused later, when the app is
+    /// built, by <see cref="UserInterfaceOptionsValidator"/>.
+    /// </param>
     public static void Configure(CommandeerApp app, IOptions<UserInterfaceOptions> options)
     {
         var ui = options.Value;
-        if (string.IsNullOrEmpty(ui.CommandPrompt))
-            throw new InvalidOperationException($"{UserInterfaceOptions.SectionName}:CommandPrompt is not configured.");
-
         foreach (var (command, alias) in ui.CommandsAliases)
             app.Aliases[command] = alias;
 
