@@ -38,14 +38,14 @@ comments. Run it with `-p --script`; no banner and no prompt, each line's outcom
 
 ```powershell
 cd samples\BookingApp\ConsoleBookingApp
-dotnet run --no-launch-profile -- --hotels hotels.json --bookings bookings.json --environment dev -p --script ../scripts/smoke.cmdr --continue
+dotnet run --no-launch-profile -- --hotels hotels.json --bookings bookings.json --environment Development -p --script ../scripts/smoke.cmdr --continue
 $LASTEXITCODE   # 2
 ```
 
-`--environment dev` (or `$env:DOTNET_ENVIRONMENT = "dev"`) adds `config.dev.json` after `config.json`; without
-either the environment is `Production` and `config.Production.json`, which the sample lacks, is skipped. Both files
-are read next to the app, so the app also starts from another folder. A setting can be overridden on the command
-line: `--UserInterface:CommandPrompt "hi> "` changes the prompt.
+`--environment Development` (or `$env:DOTNET_ENVIRONMENT = "Development"`) adds `config.Development.json` after
+`config.json`; without either the environment is `Production` and `config.Production.json` is added. The files take
+the generic host's environment names. They are read next to the app, so the app also starts from another folder. A
+setting can be overridden on the command line: `--UserInterface:CommandPrompt "hi> "` changes the prompt.
 
 Without `--continue` the run stops at the first failure. The exit code is the first failure's: 0 when every line
 succeeds, 1 for a failed result, 2 for a parse error (here `Availability(H1, 2027, SGL)`), 70 for an unexpected

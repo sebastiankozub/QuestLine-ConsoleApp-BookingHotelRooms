@@ -31,19 +31,19 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Remove="config.dev.json" />
+    <None Remove="config.Development.json" />
     <None Remove="config.json" />
-    <None Remove="config.prod.json" />
+    <None Remove="config.Production.json" />
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="config.dev.json">
+    <Content Include="config.Development.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="config.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="config.prod.json">
+    <Content Include="config.Production.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

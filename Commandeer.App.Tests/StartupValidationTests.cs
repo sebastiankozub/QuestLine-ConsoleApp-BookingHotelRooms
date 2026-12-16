@@ -166,6 +166,30 @@ public sealed class StartupValidationTests
                 .WithMessage("'Title' must not be empty.");
     }
 
+    /// <summary>The page settings nested in <see cref="PagedOptions"/>.</summary>
+    private sealed class PagingOptions
+    {
+        /// <summary>Orders per page.</summary>
+        public int Size { get; set; } = 20;
+    }
+
+    /// <summary>Options with a nested class, bound from the section <c>Orders</c>.</summary>
+    private sealed class PagedOptions
+    {
+        /// <summary>The page settings, under <c>Orders:Paging</c>.</summary>
+        public PagingOptions Paging { get; set; } = new();
+    }
+
+    /// <summary>Options that refer to their own type, bound from the section <c>Folders</c>.</summary>
+    private sealed class FolderOptions
+    {
+        /// <summary>Files per folder.</summary>
+        public int Size { get; set; }
+
+        /// <summary>A sub-folder with the same settings, under <c>Folders:Sub</c>.</summary>
+        public FolderOptions? Sub { get; set; }
+    }
+
     /// <summary>The usage line's app name under the test runner.</summary>
     private static string App => Assembly.GetEntryAssembly()!.GetName().Name!;
 
@@ -451,6 +475,81 @@ public sealed class StartupValidationTests
         Assert.Multiple(() =>
         {
             Assert.That(failure!.Problems, Is.EqualTo(new[] { "Orders: 'Title' must not be empty." }));
+            Assert.That(_started, Is.Zero);
+        });
+    }
+
+    [Test]
+    public void Unconvertible_option_stops_startup_without_a_validator()
+    {
+        var app = Create("--Orders:PageSize", "abc");
+        app.Options<PageOptions>("Orders");
+
+        var failure = Assert.ThrowsAsync<StartupException>(() => app.BuildAsync());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure!.Problems,
+                Is.EqualTo(new[] { "Orders: 'abc' is not a valid whole number for PageSize." }));
+            Assert.That(failure.Usage, Is.EqualTo($"Usage: {App}"));
+            Assert.That(_started, Is.Zero);
+        });
+    }
+
+    [Test]
+    public void Unconvertible_option_is_listed_with_the_validators_messages()
+    {
+        var app = Create("--orders", "o.json", "--days", "0", "--Orders:PageSize", "abc", "--Limits:Max", "0");
+        app.Arguments<OrdersArgs>();
+        app.Options<PageOptions>("Orders");
+        app.Options<LimitOptions>("Limits");
+        app.Services.AddTransient<IValidator<OrdersArgs>, OrdersArgsValidator>();
+        app.Services.AddTransient<IValidator<PageOptions>, PageOptionsValidator>();
+        app.Services.AddTransient<IValidator<LimitOptions>, LimitOptionsValidator>();
+
+        var failure = Assert.ThrowsAsync<StartupException>(() => app.BuildAsync());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure!.Problems, Is.EqualTo(new[]
+            {
+                "'Days' must be greater than '0'.",
+                "Orders: 'abc' is not a valid whole number for PageSize.",
+                "Limits: 'Max' must be greater than '0'.",
+            }));
+            Assert.That(failure.Usage, Is.EqualTo(OrdersUsage));
+            Assert.That(_started, Is.Zero);
+        });
+    }
+
+    [Test]
+    public void Unconvertible_nested_option_names_its_path()
+    {
+        var app = Create("--Orders:Paging:Size", "x");
+        app.Options<PagedOptions>("Orders");
+
+        var failure = Assert.ThrowsAsync<StartupException>(() => app.BuildAsync());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure!.Problems,
+                Is.EqualTo(new[] { "Orders: 'x' is not a valid whole number for Paging:Size." }));
+            Assert.That(_started, Is.Zero);
+        });
+    }
+
+    [Test]
+    public void Unconvertible_option_in_a_self_referencing_class_is_listed()
+    {
+        var app = Create("--Folders:Sub:Size", "x");
+        app.Options<FolderOptions>("Folders");
+
+        var failure = Assert.ThrowsAsync<StartupException>(() => app.BuildAsync());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure!.Problems,
+                Is.EqualTo(new[] { "Folders: 'x' is not a valid whole number for Sub:Size." }));
             Assert.That(_started, Is.Zero);
         });
     }

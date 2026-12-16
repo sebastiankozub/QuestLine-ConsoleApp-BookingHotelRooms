@@ -40,6 +40,18 @@ public sealed class StartupArgumentsTests
         public TwoConstructors(string name) => _ = name;
     }
 
+    /// <summary>A record that is abstract, so it cannot be created.</summary>
+    /// <param name="Name">A name.</param>
+    private abstract record AbstractArgs(string Name);
+
+    /// <summary>A record whose constructor refuses every name, as a record checking its values might.</summary>
+    /// <param name="Name">A name; always refused.</param>
+    private sealed record ThrowingArgs(string Name)
+    {
+        /// <summary>The name; reading the parameter throws <see cref="ArgumentException"/>.</summary>
+        public string Name { get; } = Name.Length >= 0 ? throw new ArgumentException("bad name") : Name;
+    }
+
     /// <summary>The usage line's app name under the test runner.</summary>
     private static string App => Assembly.GetEntryAssembly()!.GetName().Name!;
 
@@ -213,5 +225,30 @@ public sealed class StartupArgumentsTests
             Assert.That(() => app.Arguments<NightsArgs>(), Throws.InvalidOperationException);
             Assert.That(() => app.Arguments<FlagArgs>(), Throws.InvalidOperationException);
         });
+    }
+
+    [Test]
+    public void Abstract_record_is_a_declaration_error()
+    {
+        Assert.That(() => AppBuilder.Create(["--name", "a"]).Arguments<AbstractArgs>(),
+            Throws.InvalidOperationException.With.Message.EqualTo(
+                "Startup arguments AbstractArgs: AbstractArgs is abstract, so it cannot be created."));
+    }
+
+    [Test]
+    public void Throwing_constructor_comes_out_unwrapped()
+    {
+        Assert.That(() => AppBuilder.Create(["--name", "a"]).Arguments<ThrowingArgs>(),
+            Throws.ArgumentException.With.Message.EqualTo("bad name"));
+    }
+
+    [Test]
+    public void Item_without_a_key_is_reported_as_written()
+    {
+        var app = AppBuilder.Create(["--hotels", "h.json", "--bookings", "b.json", "=x"]);
+
+        var exception = Assert.Throws<StartupException>(() => app.Arguments<NightsArgs>())!;
+
+        Assert.That(exception.Problems, Is.EqualTo(new[] { "=x is not an argument of this app." }));
     }
 }

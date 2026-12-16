@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Configuration.CommandLine;
 using Microsoft.Extensions.Configuration.Json;
+using Microsoft.Extensions.Configuration.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -18,8 +19,8 @@ namespace Commandeer.App;
 /// sections with <see cref="Options{T}"/>, register services in <see cref="Services"/>, read
 /// <see cref="Arguments{T}"/> (or <see cref="RequiredArgument"/>), add work with <see cref="OnStart"/>, then
 /// <c>await using var services = await app.BuildAsync();</c>. A builder builds once. The class is designed for
-/// inheritance by Commandeer's own builders, which extend the build through an internal core; a class derived from it
-/// outside the framework cannot change what the build does, so an app uses it as it is.
+/// inheritance by Commandeer's own builders, which extend the build through an internal core; its constructor is
+/// internal, so an app cannot derive from it and uses it as it is.
 /// </remarks>
 public class AppBuilder // open for inheritance
 {
@@ -40,7 +41,7 @@ public class AppBuilder // open for inheritance
     /// </summary>
     /// <param name="args">The process's command-line arguments.</param>
     /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
-    protected AppBuilder(string[] args)
+    internal AppBuilder(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
         _appArguments = CommandeerSwitches.RemoveFrom(args);
@@ -98,10 +99,11 @@ public class AppBuilder // open for inheritance
     /// when it changes. Normally a value set in code through <see cref="Configuration"/>'s indexer, before or after
     /// this call, stays and wins over the file; the remarks give the exception.
     /// </summary>
-    /// <remarks>When the app removed Commandeer's settings source from <see cref="Configuration"/>'s sources, the file
-    /// goes last instead, after the command line, as <c>AddJsonFile</c> would, so it wins over the command line and
-    /// over values set in code before it. On either path a file that is refused (missing, or not valid JSON) changes
-    /// nothing, and a missing optional file adds no source.</remarks>
+    /// <remarks>When the app removed Commandeer's settings source from <see cref="Configuration"/>'s sources, the file's
+    /// values go last instead, after the command line, as <c>AddJsonFile</c> would, so they win over the command line
+    /// and over values set in code before it; the file is read once and its values added as one in-memory source, so
+    /// reloading the configuration does not read it again. On either path a file that is refused (missing, or not
+    /// valid JSON) changes nothing, and a missing optional file adds no source.</remarks>
     /// <param name="path">The file's path; a relative path is found next to the app (against
     /// <see cref="AppContext.BaseDirectory"/>), not in the current directory.</param>
     /// <param name="optional">Whether a missing file is no error; then it adds nothing.</param>
@@ -127,12 +129,18 @@ public class AppBuilder // open for inheritance
             return this;
         }
 
-        // the app removed the settings files' place: add the file last, as AddJsonFile would. Read it first, so a bad
-        // file throws before the sources change; Sources.Add then loads only the new provider and keeps the others'
-        // values, those set through the indexer included, where Sources.Remove would rebuild them all.
-        SettingsFilesProvider.Read(source, Configuration);
-        if (File.Exists(fullPath)) // false only for a missing optional file: a required one threw above
-            Configuration.Sources.Add(source);
+        // the app removed the settings files' place: add the file's values last, as AddJsonFile would. The file is read
+        // once, so a bad file throws before the sources change, and its values go in as one in-memory source, so a
+        // reload never reads it again (F33). Sources.Add loads only the new provider and keeps the others' values,
+        // those set through the indexer included, where Sources.Remove would rebuild them all.
+        if (!File.Exists(fullPath)) // a missing optional file adds nothing: a required one threw above
+            return this;
+
+        var values = SettingsFilesProvider.Read(source, Configuration);
+        Configuration.Sources.Add(new MemoryConfigurationSource
+        {
+            InitialData = new Dictionary<string, string?>(values, StringComparer.OrdinalIgnoreCase),
+        });
 
         return this;
     }
@@ -146,7 +154,10 @@ public class AppBuilder // open for inheritance
     /// <see cref="BuildAsync"/> runs every FluentValidation <see cref="FluentValidation.IValidator{T}"/> for
     /// <typeparamref name="T"/> in <see cref="Services"/> on the bound options before the <see cref="OnStart"/>
     /// actions, its messages prefixed with <paramref name="section"/> (P9). A class bound twice is validated once,
-    /// with the first section.
+    /// with the first section. A value the configuration binder cannot convert, such as <c>--Orders:PageSize abc</c>
+    /// for an <see cref="int"/>, is a problem of its own in that <see cref="StartupException"/>
+    /// (<c>Orders: 'abc' is not a valid whole number for PageSize.</c>), with or without a validator, and the class is
+    /// then not validated (F33).
     /// </remarks>
     /// <typeparam name="T">The options class, with a public parameterless constructor.</typeparam>
     /// <param name="section">The section's key, such as <c>UserInterface</c> (<c>:</c> for a nested one).</param>
@@ -156,10 +167,12 @@ public class AppBuilder // open for inheritance
     public OptionsBuilder<T> Options<T>(string section) where T : class
     {
         ArgumentException.ThrowIfNullOrEmpty(section);
+        var configuration = Configuration.GetSection(section);
         if (!_boundOptions.Exists(bound => bound.Type == typeof(T)))
-            _boundOptions.Add((typeof(T), services => StartupValidation.OptionsMessagesAsync<T>(services, section)));
+            _boundOptions.Add((typeof(T),
+                services => StartupValidation.OptionsMessagesAsync<T>(services, configuration, section)));
 
-        return Services.AddOptions<T>().Bind(Configuration.GetSection(section));
+        return Services.AddOptions<T>().Bind(configuration);
     }
 
     /// <summary>
@@ -198,7 +211,8 @@ public class AppBuilder // open for inheritance
     /// lacks is. A builder binds its startup arguments once (design D50). <see cref="RequiredArgument"/> stays the
     /// shortcut for a single value. <see cref="BuildAsync"/> runs every FluentValidation
     /// <see cref="FluentValidation.IValidator{T}"/> for <typeparamref name="T"/> in <see cref="Services"/> on the record
-    /// before the <see cref="OnStart"/> actions (P9).
+    /// before the <see cref="OnStart"/> actions (P9). An exception the record's constructor throws comes out as it is,
+    /// and an item without a key, such as <c>=x</c>, is reported as written.
     /// </remarks>
     /// <typeparam name="T">The record: a type with exactly one public constructor whose parameters
     /// <see cref="ValueBinder.CanBind"/> accepts.</typeparam>
@@ -209,8 +223,8 @@ public class AppBuilder // open for inheritance
     /// this before it catches it in <c>Main</c>.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="T"/> has not exactly one public constructor or a parameter <see cref="ValueBinder"/> cannot
-    /// bind, or the builder already bound its startup arguments.
+    /// <typeparamref name="T"/> is abstract, has not exactly one public constructor or a parameter
+    /// <see cref="ValueBinder"/> cannot bind, or the builder already bound its startup arguments.
     /// </exception>
     public T Arguments<T>()
     {

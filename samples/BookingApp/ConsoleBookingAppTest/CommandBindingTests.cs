@@ -1,5 +1,7 @@
+using ConsoleBookingApp;
 using ConsoleBookingApp.Handlers;
 using Commandeer.Cqrs.Abstractions;
+using Commandeer.App;
 using Commandeer.Console;
 
 namespace ConsoleBookingAppTest;
@@ -95,5 +97,31 @@ public class CommandBindingTests
     public void EmptyBrackets_BindACommandWithoutParameters()
     {
         Assert.That(Bind("Save", "").Value, Is.EqualTo(new SaveCommand()));
+    }
+
+    // the environment files take the generic-host names (F33), so the default Production finds its file
+    [Test]
+    public void Settings_file_for_each_environment_is_next_to_the_app()
+    {
+        string[] data = ["--hotels", "hotels.json", "--bookings", "bookings.json"];
+        var variableBefore = Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT");
+        Environment.SetEnvironmentVariable("DOTNET_ENVIRONMENT", null);
+        try
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(() => AppBuilder.Create([])
+                        .AddSettingsFile("config.Production.json")
+                        .AddSettingsFile("config.Development.json"),
+                    Throws.Nothing);
+                Assert.That(ConsoleBookingAppEntry.CreateApp(data).Environment, Is.EqualTo("Production"));
+                Assert.That(ConsoleBookingAppEntry.CreateApp([.. data, "--environment", "Development"]).Environment,
+                    Is.EqualTo("Development"));
+            });
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("DOTNET_ENVIRONMENT", variableBefore);
+        }
     }
 }

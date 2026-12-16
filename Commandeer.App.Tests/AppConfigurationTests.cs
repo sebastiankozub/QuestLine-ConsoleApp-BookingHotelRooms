@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Configuration.Json;
+using Microsoft.Extensions.Configuration.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -200,8 +201,28 @@ public sealed class AppConfigurationTests
         {
             Assert.That(app.Configuration["UserInterface:Width"], Is.EqualTo("60"));
             Assert.That(app.Configuration["Commandeer:Attach:Enabled"], Is.EqualTo("false"));
-            Assert.That(app.Configuration.Sources[^1], Is.InstanceOf<JsonConfigurationSource>()
-                .With.Property(nameof(JsonConfigurationSource.Path)).EqualTo(Path.GetFileName(file)));
+            Assert.That(app.Configuration.Sources[^1], Is.InstanceOf<MemoryConfigurationSource>());
+        });
+    }
+
+    [Test]
+    public void Fallback_reads_the_settings_file_once()
+    {
+        var file = WriteSettings("""{"UserInterface":{"Width":60}}""");
+        var app = AppBuilder.Create([]);
+        RemoveSettingsSource(app);
+
+        app.AddSettingsFile(file);
+        File.Delete(Path.Combine(AppContext.BaseDirectory, file));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(() => ((IConfigurationRoot)app.Configuration).Reload(), Throws.Nothing);
+            Assert.That(app.Configuration["UserInterface:Width"], Is.EqualTo("60"));
+            Assert.That(app.Configuration.Sources.OfType<FileConfigurationSource>(), Is.Empty);
+            Assert.That(app.Configuration.Sources[^1], Is.InstanceOf<MemoryConfigurationSource>()
+                .With.Property(nameof(MemoryConfigurationSource.InitialData))
+                .EquivalentTo(new Dictionary<string, string?> { ["UserInterface:Width"] = "60" }));
         });
     }
 

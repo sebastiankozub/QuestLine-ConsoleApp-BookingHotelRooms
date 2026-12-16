@@ -66,7 +66,8 @@ internal class ConsoleBookingAppEntry
     /// <c>--Section:Key value</c>), services, the booking text (<see cref="BookingConsole"/>) and attach. Tests call it
     /// to run the app in process.
     /// </summary>
-    /// <param name="args">The command-line arguments; <c>--environment dev</c> picks <c>config.dev.json</c>.</param>
+    /// <param name="args">The command-line arguments; <c>--environment Development</c> picks
+    /// <c>config.Development.json</c>.</param>
     /// <param name="output">Where the prompt, banner and booking text go; the console when null.</param>
     /// <returns>The configured app, not yet run.</returns>
     /// <exception cref="StartupException">A startup argument (<see cref="BookingArgs"/>) is missing, unknown or badly

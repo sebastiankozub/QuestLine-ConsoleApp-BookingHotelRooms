@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Commandeer.App.Tests;
@@ -109,5 +110,15 @@ public sealed class AppBuilderTests
             Assert.That(store, Is.Not.Null);
             Assert.That(store!.Disposed, Is.True);
         });
+    }
+
+    [Test]
+    public void Apps_cannot_derive_from_AppBuilder()
+    {
+        var reachable = typeof(AppBuilder)
+            .GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .Where(c => c.IsPublic || c.IsFamily || c.IsFamilyOrAssembly);
+
+        Assert.That(reachable, Is.Empty);
     }
 }

@@ -155,14 +155,18 @@ is read once, not reloaded when it changes. The order is fixed whatever the orde
 a later file winning over an earlier one, then the command line, so `--Orders:PageSize 10` overrides `"Orders": {
 "PageSize": 50 }` in any file. A source added to `app.Configuration` directly (`AddJsonFile`) goes after the command
 line and wins over it. A value set in code, such as `app.Configuration["Orders:PageSize"] = "20"`, wins over the
-files and the command line, also when a settings file is added after it; a source added directly after it wins over it.
+files and the command line, also when a settings file is added after it (unless the app removed the settings files'
+place, below); a source added directly after it wins over it.
 An app that clears or rearranges `app.Configuration.Sources` removes the settings files' place; a file added after
 that goes last, after the command line, as `AddJsonFile` would, so it wins over the command line and over values set
-in code before it; a file refused there (missing or not valid JSON) changes nothing.
+in code before it; it is read once and its values go in as one in-memory source, so reloading the configuration does
+not read it again; a file refused there (missing or not valid JSON) changes nothing.
 Commandeer itself reads only `Logging:LogLevel` from the configuration.
 
 `app.Options<T>("Orders")` binds the section `Orders` to `T`, so a handler or service takes `IOptions<T>`; it
-returns Microsoft's `OptionsBuilder<T>` for anything more. A missing section is no error: `T` keeps its defaults.
+returns Microsoft's `OptionsBuilder<T>` for anything more. A missing section is no error: `T` keeps its defaults. A
+value that can't be converted, such as `--Orders:PageSize abc` for an `int`, stops the app when it is built, with or
+without a validator ([What fails at startup](#what-fails-at-startup)).
 The configuration itself resolves as `IConfiguration` (unless the app registered its own).
 
 ### Rules for arguments and settings
@@ -195,7 +199,7 @@ unchanged.
 
 `app.Environment` is `--environment` on the command line, else the `DOTNET_ENVIRONMENT` variable, else
 `Production`; an empty value counts as not set. Use it to pick a settings file, as above. It is a plain string:
-compare it as the app names its files (`dev`, `Development`).
+compare it as the app names its files; the generic host's names (`Development`, `Production`) match the default.
 
 ### Logging
 
@@ -283,28 +287,37 @@ Catch the exception in `Main`, print it and return a non-zero exit code, as the 
 
 A `StartupException` (namespace `Commandeer.App`) is for what the app's user typed: `Arguments<T>()` throws it for
 missing, badly typed and unknown startup arguments, every problem at once, then the usage line built from the record
-(`Problems` and `Usage` hold them):
+(`Problems` and `Usage` hold them). For `OrdersConsole --days abc --colour red =x` with the `OrdersArgs` above:
 
 ```
 Startup arguments are not valid:
-  --hotels is missing.
-  'abc' is not a valid whole number for --nights.
+  --orders is missing.
+  'abc' is not a valid whole number for --days.
   --colour is not an argument of this app.
-Usage: <app> --hotels <hotels> --bookings <bookings> [--nights <nights>]
+  =x is not an argument of this app.
+Usage: OrdersConsole --orders <orders> [--days <days>]
 ```
 
-Missing ones come first, then badly typed ones, both in the record's order, then unknown ones in command-line order.
-The usage line names the entry assembly; parameters with a default value are in brackets.
+Missing ones come first, then badly typed ones, both in the record's order, then unknown ones in command-line order;
+an item without a key, such as `=x`, is shown as written. The usage line names the entry assembly; parameters with a
+default value are in brackets.
 
-The build throws the same `StartupException`, before any `OnStart` work, when a validator refuses the record or an
-options class bound with `Options<T>`: the record's messages first, then each options class's in the order `Options<T>`
-was called, prefixed with its section. An app without a record gets `Usage: <app>` alone:
+The build throws the same `StartupException`, before any `OnStart` work, when a value of an options class bound with
+`Options<T>` can't be converted, or a validator refuses the record or an options class: the record's messages first,
+then each options class's in the order `Options<T>` was called, prefixed with its section. A class whose values can't
+be converted is not validated. An app without a record gets `Usage: <app>` alone. For
+`OrdersConsole --orders orders.json --days 0 --Orders:PageSize abc` with the validators above:
 
 ```
 Startup arguments are not valid:
-  UserInterface: 'Command Prompt' must not be empty.
-Usage: ConsoleBookingApp --hotels <hotels> --bookings <bookings>
+  'Days' must be greater than '0'.
+  Orders: 'abc' is not a valid whole number for PageSize.
+Usage: OrdersConsole --orders <orders> [--days <days>]
 ```
+
+A property of a nested class is named with its path (`Orders: 'x' is not a valid whole number for Paging:Size.`).
+A value that can't be converted inside a collection or a dictionary of the class, or for a property with a non-public
+setter, still comes out as Microsoft's `InvalidOperationException`.
 
 `RunOrProcessAsync` catches a `StartupException` thrown while it starts the app (also a validator's), at the prompt
 and in a `-p` run, writes the message to stderr and returns 64 (misuse) before any line runs. `Arguments<T>()` usually
@@ -318,8 +331,9 @@ catch (StartupException ex)
 }
 ```
 
-A record that cannot be bound at all (not exactly one public constructor, or a parameter type that is not a string,
-an enum or `IParsable<T>`) is the app's own mistake: `Arguments<T>()` throws an `InvalidOperationException` for it,
-as for a request, and so does a second `Arguments<T>()` call on the same builder.
+A record that cannot be bound at all (abstract, not exactly one public constructor, or a parameter type that is not a
+string, an enum or `IParsable<T>`) is the app's own mistake: `Arguments<T>()` throws an `InvalidOperationException`
+for it, as for a request, and so does a second `Arguments<T>()` call on the same builder. An exception the record's
+own constructor throws, such as an `ArgumentException` from a check in it, comes out of `Arguments<T>()` as it is.
 
 Next: [Requests, handlers and validators](requests-and-handlers.md).

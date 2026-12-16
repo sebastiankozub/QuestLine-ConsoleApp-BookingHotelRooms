@@ -65,7 +65,7 @@ public class SmokeScriptTests
     {
         string[] args =
         [
-            "--hotels", "hotels.json", "--bookings", "bookings.json", "--environment", "dev",
+            "--hotels", "hotels.json", "--bookings", "bookings.json", "--environment", "Development",
             "-p", "--script", Script, .. switches,
         ];
         var app = ConsoleBookingAppEntry.CreateApp(args, _output);

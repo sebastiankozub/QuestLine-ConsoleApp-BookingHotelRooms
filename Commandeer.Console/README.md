@@ -316,6 +316,14 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
 
 ### Changed (December 2026)
 
+* Startup configuration fixes (F33): a value that can't be converted for a class bound with `app.Options<T>(section)`
+  (`--Orders:PageSize abc`) is a problem in the `StartupException` at build time, with or without a validator
+  (`Orders: 'abc' is not a valid whole number for PageSize.`), so a `-p` run exits 64; an abstract startup-argument
+  record is an `InvalidOperationException` at `Arguments<T>()`, a record constructor's own exception comes out
+  unwrapped, and an item such as `=x` is reported as written; `AddSettingsFile` on the fallback reads its file once;
+  `AppBuilder`'s constructor is `internal`; the booking sample's settings files are `config.Development.json` and
+  `config.Production.json`.
+
 * Startup validators in a scope (F32): the validators run when the app is built are resolved in one scope of their
   own, disposed before any `OnStart` work, as Cqrs's validation behaviour does per request, so a validator may be
   scoped or take a scoped service such as a `DbContext`, and a provider that validates scopes accepts it.

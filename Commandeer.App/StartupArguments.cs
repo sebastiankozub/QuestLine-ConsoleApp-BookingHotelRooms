@@ -26,10 +26,15 @@ internal static class StartupArguments
     /// <param name="type">The record type.</param>
     /// <returns>The constructor to bind.</returns>
     /// <exception cref="InvalidOperationException">
-    /// <paramref name="type"/> has not exactly one public constructor, or a parameter's type cannot be bound from text.
+    /// <paramref name="type"/> is abstract, has not exactly one public constructor, or a parameter's type cannot be
+    /// bound from text.
     /// </exception>
     public static ConstructorInfo Constructor(Type type)
     {
+        if (type.IsAbstract)
+            throw new InvalidOperationException(
+                $"Startup arguments {type.Name}: {type.Name} is abstract, so it cannot be created.");
+
         var constructors = type.GetConstructors();
         if (constructors.Length != 1)
             throw new InvalidOperationException(
@@ -86,12 +91,14 @@ internal static class StartupArguments
     /// <exception cref="StartupException">
     /// An argument is missing, badly typed or unknown; every problem is listed.
     /// </exception>
+    /// <remarks>An exception the record's constructor throws comes out as it is, not wrapped in a
+    /// <see cref="TargetInvocationException"/>.</remarks>
     public static object Bind(ConstructorInfo constructor, IReadOnlyList<string> args)
     {
         var parameters = constructor.GetParameters();
         var given = Pairs(args);
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, value) in given)
+        foreach (var (key, value, _) in given)
             values[key] = value;
 
         var missing = new List<string>();
@@ -116,19 +123,20 @@ internal static class StartupArguments
                 badlyTyped.Add($"'{text}' is not a valid {ValueBinder.TypeName(parameter.ParameterType)} for --{name}.");
         }
 
+        // an item without a key, such as "=x", is shown as written: "--" alone would not say which one
         var unknown = given
-            .Select(pair => pair.Key)
-            .Where(key => !key.Contains(':')
-                          && !key.Equals(Environment, StringComparison.OrdinalIgnoreCase)
-                          && !parameters.Any(p => key.Equals(p.Name, StringComparison.OrdinalIgnoreCase)))
+            .Where(pair => !pair.Key.Contains(':')
+                           && !pair.Key.Equals(Environment, StringComparison.OrdinalIgnoreCase)
+                           && !parameters.Any(p => pair.Key.Equals(p.Name, StringComparison.OrdinalIgnoreCase)))
+            .Select(pair => pair.Key.Length == 0 ? pair.Item : $"--{pair.Key}")
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(key => $"--{key} is not an argument of this app.");
+            .Select(argument => $"{argument} is not an argument of this app.");
 
         var problems = missing.Concat(badlyTyped).Concat(unknown).ToList();
         if (problems.Count > 0)
             throw new StartupException(problems, Usage(constructor));
 
-        return constructor.Invoke(bound);
+        return constructor.Invoke(BindingFlags.DoNotWrapExceptions, binder: null, bound, culture: null);
     }
 
     /// <summary>The name an argument is written with: the parameter's name with a lower-case first letter.</summary>
@@ -142,10 +150,10 @@ internal static class StartupArguments
     /// reads them (see the remarks on <see cref="StartupArguments"/>).
     /// </summary>
     /// <param name="args">The app's own arguments.</param>
-    /// <returns>Each key, without its leading dashes, with its value.</returns>
-    private static List<KeyValuePair<string, string>> Pairs(IReadOnlyList<string> args)
+    /// <returns>Each key, without its leading dashes, with its value and the item it was read from as written.</returns>
+    private static List<(string Key, string Value, string Item)> Pairs(IReadOnlyList<string> args)
     {
-        var pairs = new List<KeyValuePair<string, string>>();
+        var pairs = new List<(string Key, string Value, string Item)>();
 
         for (var i = 0; i < args.Count; i++)
         {
@@ -160,9 +168,9 @@ internal static class StartupArguments
                 continue;
 
             if (separator >= 0)
-                pairs.Add(new(argument[start..separator], argument[(separator + 1)..]));
+                pairs.Add((argument[start..separator], argument[(separator + 1)..], argument));
             else if (start > 0 && i + 1 < args.Count)
-                pairs.Add(new(argument[start..], args[++i]));
+                pairs.Add((argument[start..], args[++i], argument));
         }
 
         return pairs;

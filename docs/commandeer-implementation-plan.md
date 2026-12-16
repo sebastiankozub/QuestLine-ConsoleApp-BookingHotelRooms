@@ -113,8 +113,9 @@ say *when*, each ending in something a user can do that they could not do before
 | startup validation (P9) | FluentValidation's `IValidator<T>` for the record bound with `app.Arguments<T>()` and for each options class bound with `app.Options<T>(section)` (once per class, first section kept) runs in `BuildAsync` (so in every console build too) after the logging-level check and before the hooks' checks and `OnStart`: validators come from the built services (a console app's scan, or registered by hand with App alone), run with `ValidateAsync` in registration order, options read through `IOptions<T>.Value`; the record's messages first, unprefixed, then each class's prefixed with `<section>: `, all in one `StartupException` with the usage line (`Usage: <app>` without a record), so `-p` exits 64; a validator for a type not bound does not run, and one that throws comes out unchanged with the services disposed; the internal static `StartupValidation`, no new public API; the booking console's `UserInterfaceOptionsValidator` replaces its own empty-prompt throw (a `-p` run with `--UserInterface:CommandPrompt=` exits 64, process test); the console host's idle Ctrl+C wait no longer answers a press a line already took (F29's flaky test); getting-started.md and runs-and-scripts.md say so |
 | configuration fixes (F31) | the P8 review's leftovers in App: when the app removed Commandeer's settings source, `AddSettingsFile` reads the file first (the internal `SettingsFilesProvider.Read`, which the normal path uses too) and only then adds its source last, after the command line, as `AddJsonFile` would, so a bad file throws with `Configuration.Sources` untouched and values set through the indexer stay (the old `catch` with `Sources.Remove` rebuilt every provider and lost them), and a missing optional file adds no source; tests for the fallback's good, bad and missing files; comments say the files' JSON and physical file providers are not disposed because nothing is reloaded, and why the console tests' `WidthQuery` stays public; `AddSettingsFile`'s XML docs and getting-started.md describe the fallback |
 | startup validation fixes (F32) | the P9 review's leftovers in App and the booking sample: `StartupValidation` resolves every startup validator in one `CreateAsyncScope()` of the built services, disposed (`await using`) before it throws or returns, so a scoped validator or one taking a scoped service (a `DbContext`) lives only for the validation, is disposed before any `OnStart` work and on failure too, and a provider built with `ValidateScopes = true` accepts it; tests that a value set through `app.Configuration[...]` after `Options<T>` and one set by a `Configure` action are the ones validated (options read at `BuildAsync`); the booking console's `UserInterfaceOptionsValidator` is `internal sealed` and the scan still finds it; getting-started.md and D50 say the validators get a scope of their own |
+| startup configuration fixes (F33) | the M6 night run's review leftovers in App, the booking sample and the user guide: a value the binder can't convert for a class bound with `Options<T>` (`--Orders:PageSize abc`) is a problem in the `StartupException` at `BuildAsync`, with or without a validator (`Orders: 'abc' is not a valid whole number for PageSize.`, nested classes named by their path, listed with the validators' messages), so a `-p` run exits 64 instead of 1; `StartupValidation` walks the public settable properties and nested classes present in the section with the binder's own `GetValue`, and anything it can't name (collections, non-public setters) still comes out as Microsoft's exception; an abstract argument record is an `InvalidOperationException` at `Arguments<T>()`, a record constructor's own exception comes out unwrapped, and `=x` is reported as written; `AddSettingsFile` on the fallback adds the values it read as one `MemoryConfigurationSource`, so the file is read once; `AppBuilder`'s constructor is `internal`; the booking sample's `config.dev.json` and `config.prod.json` are `config.Development.json` and `config.Production.json` (csproj, launch profile, tests, README, smoke script's `DOTNET_ENVIRONMENT=Development`); getting-started's startup-failure examples use the guide's own `OrdersConsole` |
 
-Plus the review fixes F1, F3–F8, F11–F14 and F16–F32 (3.0).
+Plus the review fixes F1, F3–F8, F11–F14 and F16–F33 (3.0).
 
 ---
 
@@ -553,7 +554,7 @@ M6 Startup configuration
 - [x] P9 Startup-argument validation
 - [x] F31 Configuration review leftovers
 - [x] F32 Startup validation review leftovers
-- [ ] F33 Startup configuration review leftovers
+- [x] F33 Startup configuration review leftovers
 
 M7 Comfortable commands
 
@@ -623,7 +624,7 @@ By hand, from the sample (the `Search` line shows today's dates; exit code 2, th
 
 ```powershell
 cd E:\repos\Guestline\samples\BookingApp\ConsoleBookingApp
-$env:DOTNET_ENVIRONMENT = "dev"
+$env:DOTNET_ENVIRONMENT = "Development"
 dotnet run --no-launch-profile -- --hotels hotels.json --bookings bookings.json -p --script ../scripts/smoke.cmdr --continue; $LASTEXITCODE
 ```
 
