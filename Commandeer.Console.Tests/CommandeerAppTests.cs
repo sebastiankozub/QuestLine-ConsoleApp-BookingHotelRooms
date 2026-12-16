@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Commandeer.App;
 using Commandeer.Console;
 using Commandeer.Cqrs.Abstractions;
@@ -576,6 +577,43 @@ public class CommandeerAppTests
         {
             Assert.That(again!.Message, Does.Contain("already built"));
             Assert.That(run!.Message, Does.Contain("already built"));
+        });
+    }
+
+    /// <summary>Options bound from the section <c>UserInterface</c>; private, so the scan never sees them.</summary>
+    private sealed class WidthOptions
+    {
+        /// <summary>A number with a default, to see the bound value.</summary>
+        public int Width { get; set; } = 40;
+    }
+
+    /// <summary>Asks for the width a handler reads from its options; public, so the scan makes it a command.</summary>
+    public record WidthQuery : IQuery<int>;
+
+    /// <summary>Answers <see cref="WidthQuery"/> from the <see cref="WidthOptions"/> it takes.</summary>
+    /// <param name="options">The options bound with <c>Options&lt;WidthOptions&gt;</c>.</param>
+    private sealed class WidthQueryHandler(IOptions<WidthOptions> options) : IQueryHandler<WidthQuery, int>
+    {
+        /// <inheritdoc />
+        public Task<Result<int>> HandleAsync(WidthQuery request, CancellationToken cancellationToken) =>
+            Task.FromResult(Result.Success(options.Value.Width));
+    }
+
+    [Test]
+    public async Task Handler_gets_options_bound_with_Options()
+    {
+        var app = CommandeerApp.CreateBuilder(["--UserInterface:Width", "80"]);
+        app.Console.Output = _console;
+        RegisterOrphanHandlers(app.Services);
+        app.Options<WidthOptions>("UserInterface");
+
+        await using var session = await app.BuildSessionAsync(typeof(CommandeerAppTests).Assembly);
+        var outcome = await session.ExecuteAsync("Width()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(outcome.Result.IsSuccess, Is.True);
+            Assert.That(outcome.Result.Value, Is.EqualTo(80));
         });
     }
 }

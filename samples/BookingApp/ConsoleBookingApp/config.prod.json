@@ -1,11 +1,2 @@
 {
-  "MyFirstClass": {
-    /*"Option1": ,*/
-    "Option2": 42
-  },
-  "MySecondClass": {
-    "SettingOne": "some string value",
-    "SettingTwo": 42
-  }
 }
-

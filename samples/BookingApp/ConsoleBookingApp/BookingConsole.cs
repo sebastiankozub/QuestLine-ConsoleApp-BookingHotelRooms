@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Commandeer.Console;
 using ConsoleBookingApp.Configuration;
 
@@ -11,17 +12,18 @@ namespace ConsoleBookingApp;
 internal static class BookingConsole
 {
     /// <summary>
-    /// Adds the aliases and prompt from <paramref name="ui"/>, writes <see cref="BookingTextFormatter.Banner"/> once
+    /// Adds the aliases and prompt from <paramref name="options"/>, writes <see cref="BookingTextFormatter.Banner"/> once
     /// when the app starts at the prompt (<see cref="RunMode.Prompt"/>, not in a <c>-p</c> run), and attaches the
     /// booking text to <see cref="ConsoleHostOptions.Output"/>.
     /// </summary>
     /// <param name="app">
     /// The app being built; set <see cref="ConsoleHostOptions.Output"/> first to write elsewhere.
     /// </param>
-    /// <param name="ui">The user interface settings.</param>
+    /// <param name="options">The user interface settings, the section <c>UserInterface</c>.</param>
     /// <exception cref="InvalidOperationException">No prompt is configured.</exception>
-    public static void Configure(CommandeerApp app, UserInterfaceOptions ui)
+    public static void Configure(CommandeerApp app, IOptions<UserInterfaceOptions> options)
     {
+        var ui = options.Value;
         if (string.IsNullOrEmpty(ui.CommandPrompt))
             throw new InvalidOperationException($"{UserInterfaceOptions.SectionName}:CommandPrompt is not configured.");
 
@@ -33,6 +35,6 @@ internal static class BookingConsole
         app.OnStart(services => services.GetRequiredService<RunMode>() == RunMode.Prompt
             ? output.WriteAsync(BookingTextFormatter.Banner)
             : Task.CompletedTask);
-        app.AddTextOutput(output, new BookingTextFormatter(new Dictionary<string, string>(ui.CommandsAliases)));
+        app.AddTextOutput(output, new BookingTextFormatter(options));
     }
 }

@@ -123,14 +123,16 @@ Bye
 ```csharp
 var arguments = app.Arguments<OrdersArgs>();      // from: OrdersConsole --orders orders.json --days 3
 
-app.Configuration.AddJsonFile("config.json");     // the app's own settings (package Microsoft.Extensions.Configuration.Json);
-                                                   // Commandeer reads only Logging:LogLevel from them
+app.AddSettingsFile("config.json")                 // the app's own settings, found next to the app
+   .AddSettingsFile($"config.{app.Environment}.json", optional: true);
+app.Options<OrdersOptions>("Orders");              // handlers and services take IOptions<OrdersOptions>
 
 app.OnStart(async services =>                      // runs before the first prompt, in the order added
     await services.GetRequiredService<IOrderStore>().LoadAsync(arguments.Orders));
 
 // ... after the top-level statements, at the end of Program.cs:
 public record OrdersArgs(string Orders, int Days = 7);   // --orders <orders> [--days <days>]
+public sealed class OrdersOptions { public int PageSize { get; set; } = 20; }   // "Orders": { "PageSize": 50 }
 ```
 
 `app.Arguments<T>()` reads the app's startup arguments into a record: each constructor parameter is a
@@ -143,6 +145,26 @@ typed or unknown argument throws a `StartupException` with every problem at once
 record ([What fails at startup](#what-fails-at-startup)). A builder binds its arguments once.
 `app.RequiredArgument("orders")` stays as the shortcut for a single string value; it throws an `ArgumentException`
 when the value is missing.
+
+### Settings and options
+
+`app.Configuration` holds the app's command line and its settings files. `app.AddSettingsFile(path, optional)` adds a
+JSON file: a relative path is found next to the app (`AppContext.BaseDirectory`), not in the current folder, so the
+app starts the same from any folder. A missing file throws a `FileNotFoundException` unless it is optional, and a file
+is read once, not reloaded when it changes. The order is fixed whatever the order of the calls: settings files first,
+a later file winning over an earlier one, then the command line, so `--Orders:PageSize 10` overrides `"Orders": {
+"PageSize": 50 }` in any file. A source added to `app.Configuration` directly (`AddJsonFile`) goes after the command
+line and wins over it. A value set in code, such as `app.Configuration["Orders:PageSize"] = "20"`, wins over the
+files and the command line, also when a settings file is added after it; a source added directly after it wins over it.
+Commandeer itself reads only `Logging:LogLevel` from the configuration.
+
+`app.Options<T>("Orders")` binds the section `Orders` to `T`, so a handler or service takes `IOptions<T>`; it
+returns Microsoft's `OptionsBuilder<T>` for anything more. A missing section is no error: `T` keeps its defaults.
+The configuration itself resolves as `IConfiguration` (unless the app registered its own).
+
+`app.Environment` is `--environment` on the command line, else the `DOTNET_ENVIRONMENT` variable, else
+`Production`; an empty value counts as not set. Use it to pick a settings file, as above. It is a plain string:
+compare it as the app names its files (`dev`, `Development`).
 
 ### Logging
 
@@ -184,7 +206,7 @@ var arguments = app.Arguments<ToolArgs>();          // from: OrdersTool --orders
 app.Services.AddSingleton<IOrderStore, OrderStore>();
 app.OnStart(async services => await services.GetRequiredService<IOrderStore>().LoadAsync(arguments.Orders));
 
-await using var services = await app.BuildAsync();  // builds the services, then runs the OnStart work once
+await using var services = await app.BuildAsync();  // builds the services (IConfiguration too), then the OnStart work
 
 public record ToolArgs(string Orders, int Nights = 1);
 ```
@@ -198,6 +220,8 @@ case) or a type with its own `IParsable<T>`, such as `int`, `decimal`, `DateOnly
 with the invariant culture. `TryBind` returns false for text that does not convert and throws for a type it cannot
 bind (check with `CanBind`). `BuildAsync` builds once; when an `OnStart` action throws, the services are disposed
 and the exception comes out unchanged. A bad `Logging:LogLevel` value fails it before any `OnStart` work, as below.
+Settings, options and the environment work as in [Settings and options](#settings-and-options); `BuildAsync`
+registers `app.Configuration` as `IConfiguration`.
 A console app starts with `RunAsync` (or `BuildSessionAsync`, or `RunOrProcessAsync`), never with `BuildAsync`: that
 would build its services without the commands and use up the builder's one build.
 

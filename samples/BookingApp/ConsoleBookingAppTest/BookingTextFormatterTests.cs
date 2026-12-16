@@ -3,6 +3,7 @@ using BookingData;
 using ConsoleBookingApp;
 using ConsoleBookingApp.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Commandeer.Cmd;
 using Commandeer.Console;
 using Commandeer.Cqrs.Abstractions;
@@ -32,11 +33,11 @@ public class BookingTextFormatterTests
 
         var output = new StringWriter();
         app.Console.Output = output;
-        BookingConsole.Configure(app, new UserInterfaceOptions
+        BookingConsole.Configure(app, Options.Create(new UserInterfaceOptions
         {
             CommandPrompt = "booking> ",
             CommandsAliases = { ["Availability"] = "Availa" },
-        });
+        }));
         app.Services
             .AddSingleton<IDataContext>(_dataContext)
             .AddSingleton(TimeProvider.System)

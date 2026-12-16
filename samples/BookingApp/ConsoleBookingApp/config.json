@@ -1,14 +1,4 @@
 {
-  "FirstOptions": {
-    /*"Option1": null,*/
-    "Option2": 421
-  },
-
-  "SecondOptions": {
-    "SettingOne": "some string value",
-    "SettingTwo": 842
-  },
-
   "UserInterface": {
     "CommandsAliases": {
       /*"Help": "Help",

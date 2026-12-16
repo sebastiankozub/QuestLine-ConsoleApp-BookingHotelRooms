@@ -1,5 +1,8 @@
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.CommandLine;
+using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -11,7 +14,8 @@ namespace Commandeer.App;
 /// start the same way (design D50).
 /// </summary>
 /// <remarks>
-/// Typical use: <c>var app = AppBuilder.Create(args);</c>, register services in <see cref="Services"/>, read
+/// Typical use: <c>var app = AppBuilder.Create(args);</c>, add settings files with <see cref="AddSettingsFile"/>, bind
+/// sections with <see cref="Options{T}"/>, register services in <see cref="Services"/>, read
 /// <see cref="Arguments{T}"/> (or <see cref="RequiredArgument"/>), add work with <see cref="OnStart"/>, then
 /// <c>await using var services = await app.BuildAsync();</c>. A builder builds once. The class is designed for
 /// inheritance by Commandeer's own builders, which extend the build through an internal core; a class derived from it
@@ -21,13 +25,16 @@ public class AppBuilder // open for inheritance
 {
     private readonly string[] _appArguments;
     private readonly IConfiguration _arguments;
+    private readonly SettingsFilesSource _settingsFiles = new();
     private readonly List<Func<IServiceProvider, Task>> _startup = [];
     private bool _built;
     private bool _argumentsBound;
 
     /// <summary>
     /// Starts building: reads <paramref name="args"/> as <c>--name value</c> pairs without Commandeer's own switches,
-    /// and sets up <see cref="Logging"/> over <see cref="Services"/>, its levels read from <see cref="Configuration"/>.
+    /// adds them to <see cref="Configuration"/> as its command line, reads <see cref="Environment"/>, adds the options
+    /// services and sets up <see cref="Logging"/> over <see cref="Services"/>, its levels read from
+    /// <see cref="Configuration"/>.
     /// </summary>
     /// <param name="args">The process's command-line arguments.</param>
     /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
@@ -36,6 +43,14 @@ public class AppBuilder // open for inheritance
         ArgumentNullException.ThrowIfNull(args);
         _appArguments = CommandeerSwitches.RemoveFrom(args);
         _arguments = new ConfigurationBuilder().AddCommandLine(_appArguments).Build();
+        Configuration.Sources.Add(_settingsFiles);
+        Configuration.Sources.Add(new CommandLineConfigurationSource { Args = _appArguments });
+        Environment = _arguments["environment"] is { Length: > 0 } fromArguments
+            ? fromArguments
+            : System.Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") is { Length: > 0 } fromVariable
+                ? fromVariable
+                : "Production";
+        Services.AddOptions();
 
         // configuration's levels first, so the app's own filters win at the same category, as in a generic host
         Services.AddSingleton<IConfigureOptions<LoggerFilterOptions>>(new LoggingConfiguration(Configuration));
@@ -57,9 +72,84 @@ public class AppBuilder // open for inheritance
     /// <summary>The app's own services, built by <see cref="BuildAsync"/>.</summary>
     public IServiceCollection Services { get; } = new ServiceCollection();
 
-    /// <summary>For the app's own settings files, such as <c>config.json</c>; Commandeer itself reads only
-    /// <c>Logging:LogLevel</c> from it, for <see cref="Logging"/>.</summary>
+    /// <summary>
+    /// The app's configuration: its command-line arguments (<c>--Section:Key value</c>, without Commandeer's own
+    /// switches) and the settings files added with <see cref="AddSettingsFile"/>, which go before the command line so
+    /// it overrides them. <see cref="BuildAsync"/> registers it as <see cref="IConfiguration"/>; Commandeer itself
+    /// reads only <c>Logging:LogLevel</c> from it, for <see cref="Logging"/>.
+    /// </summary>
+    /// <remarks>A source the app adds here directly, such as <c>Configuration.AddJsonFile(...)</c>, goes after the
+    /// command line and wins over it, and over values set through the indexer before it; <see cref="AddSettingsFile"/>
+    /// keeps the command line last and the values set in code winning.</remarks>
     public ConfigurationManager Configuration { get; } = new();
+
+    /// <summary>
+    /// The app's environment, such as <c>Development</c> or <c>Production</c>: <c>--environment</c> on the command
+    /// line, else the <c>DOTNET_ENVIRONMENT</c> variable, else <c>Production</c>; an empty value counts as not set.
+    /// An app uses it to pick a settings file, such as <c>config.{app.Environment}.json</c>.
+    /// </summary>
+    public string Environment { get; }
+
+    /// <summary>
+    /// Adds a JSON settings file to <see cref="Configuration"/>, before the command line, so
+    /// <c>--Section:Key value</c> overrides it; among files a later one wins. The file is read now and not reloaded
+    /// when it changes. A value set in code through <see cref="Configuration"/>'s indexer, before or after this call,
+    /// stays and wins over the file.
+    /// </summary>
+    /// <param name="path">The file's path; a relative path is found next to the app (against
+    /// <see cref="AppContext.BaseDirectory"/>), not in the current directory.</param>
+    /// <param name="optional">Whether a missing file is no error; then it adds nothing.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="path"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="path"/> is empty.</exception>
+    /// <exception cref="FileNotFoundException">The file is missing and not <paramref name="optional"/>.</exception>
+    /// <exception cref="InvalidDataException">The file is not valid JSON; it is not added.</exception>
+    public AppBuilder AddSettingsFile(string path, bool optional = false)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        var fullPath = Path.Combine(AppContext.BaseDirectory, path);
+        if (!optional && !File.Exists(fullPath))
+            throw new FileNotFoundException($"The settings file '{path}' was not found at '{fullPath}'.", fullPath);
+
+        var source = new JsonConfigurationSource { Path = fullPath, Optional = optional, ReloadOnChange = false };
+        source.ResolveFileProvider();
+
+        if (Configuration.Sources.Contains(_settingsFiles))
+        {
+            _settingsFiles.Provider.Add(source, Configuration);
+            return this;
+        }
+
+        // the app removed the settings files' place: add the file last, as AddJsonFile would
+        try
+        {
+            Configuration.Sources.Add(source);
+        }
+        catch
+        {
+            // a file that cannot be read must not stay and fail every later change to the configuration
+            Configuration.Sources.Remove(source);
+            throw;
+        }
+
+        return this;
+    }
+
+    /// <summary>
+    /// Binds the section <paramref name="section"/> of <see cref="Configuration"/> to <typeparamref name="T"/>, so a
+    /// handler or service takes <see cref="IOptions{TOptions}"/> of it. A missing section is no error: the options
+    /// keep their defaults.
+    /// </summary>
+    /// <typeparam name="T">The options class, with a public parameterless constructor.</typeparam>
+    /// <param name="section">The section's key, such as <c>UserInterface</c> (<c>:</c> for a nested one).</param>
+    /// <returns>Microsoft's <see cref="OptionsBuilder{TOptions}"/> for the default name, to configure further.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="section"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="section"/> is empty.</exception>
+    public OptionsBuilder<T> Options<T>(string section) where T : class
+    {
+        ArgumentException.ThrowIfNullOrEmpty(section);
+        return Services.AddOptions<T>().Bind(Configuration.GetSection(section));
+    }
 
     /// <summary>
     /// The app's logging over <see cref="Services"/>: add providers here, for example
@@ -143,8 +233,9 @@ public class AppBuilder // open for inheritance
     }
 
     /// <summary>
-    /// Builds the services, checks the logging levels in <see cref="Configuration"/> and runs the
-    /// <see cref="OnStart"/> actions, each once, in the order added.
+    /// Builds the services, with <see cref="Configuration"/> registered as <see cref="IConfiguration"/> (unless the app
+    /// registered its own), checks the logging levels in it and runs the <see cref="OnStart"/> actions, each once, in
+    /// the order added.
     /// </summary>
     /// <returns>The app's services; the caller owns them and disposes them when the app ends.</returns>
     /// <exception cref="InvalidOperationException">
@@ -160,7 +251,8 @@ public class AppBuilder // open for inheritance
             _ => { });
 
     /// <summary>
-    /// The one build every builder shares: guards a single build, lets the derived builder register its own
+    /// The one build every builder shares: guards a single build, registers <see cref="Configuration"/> as
+    /// <see cref="IConfiguration"/> when the app has not, lets the derived builder register its own
     /// services, builds the provider, checks the logging levels, runs <paramref name="check"/> and then the
     /// <see cref="OnStart"/> actions. On any failure the provider is disposed and the exception comes out unchanged.
     /// </summary>
@@ -176,6 +268,7 @@ public class AppBuilder // open for inheritance
             throw new InvalidOperationException(alreadyBuilt);
         _built = true;
 
+        Services.TryAddSingleton<IConfiguration>(Configuration);
         register(Services);
 
         var provider = Services.BuildServiceProvider();

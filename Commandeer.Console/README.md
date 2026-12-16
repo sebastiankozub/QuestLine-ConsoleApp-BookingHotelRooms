@@ -44,7 +44,7 @@ segment is in [commandeer-cqrs.md](../docs/commandeer-cqrs.md).
 |---|---|---|
 | `Commandeer.Cqrs.Abstractions` | shared | request and handler contracts, `IPipelineBehavior<TRequest, TResponse>`, `IEvent`, `IEventHandler<T>`, `IEventCollector`, `IDispatcher`, `Result`, `Error`, `Unit`, `DateRange`; no third-party dependency |
 | `Commandeer.Cqrs` | cqrs | the dispatcher behind `ICommandDispatcher`, `IQueryDispatcher` and `IDispatcher`, handler, event handler and validator registration, `AddCommandeerBehavior`, the built-in exception, logging, validation and event behaviours; takes FluentValidation 12 for `AbstractValidator<T>`; nothing about consoles, usable on its own |
-| `Commandeer.App` | app, params | startup without text commands (N2): `AppBuilder` (`Create(args)`, `Services`, `Configuration`, `Logging`, `Arguments<T>()` (P2), `RequiredArgument`, `OnStart`, `BuildAsync()`), `StartupException` (P2) and `ValueBinder`, text to a typed value; references Cqrs.Abstractions only, never Cqrs; never writes to the console |
+| `Commandeer.App` | app, params | startup without text commands (N2): `AppBuilder` (`Create(args)`, `Services`, `Configuration` with the command line, `Environment`, `AddSettingsFile`, `Options<T>` (P8), `Logging`, `Arguments<T>()` (P2), `RequiredArgument`, `OnStart`, `BuildAsync()`), `StartupException` (P2) and `ValueBinder`, text to a typed value; references Cqrs.Abstractions only, never Cqrs; never writes to the console |
 | `Commandeer.Console` | app, params | `CommandeerApp` (an `AppBuilder` with text commands on top), `ICommandSession` (line in, `SessionOutcome` out), the console host (prompt loop), `IOutputSink`, `IOutputFormatter`, `TextSink`; the line parser, and the argument binder that converts through App's `ValueBinder`; never writes to the console |
 | `Commandeer.Cmd` | app | running from another window, on top of Console: `app.RunOrProcessAsync()` with the `-p` runner, scripts and exit codes (plan A3); the attach pipe, `app.EnableAttach()` and `app.MapAttach<T>()` (R1); the `-r` client, `CommandeerAttach.TryRunClientAsync(args)` (R2), and its prompt with `-r` alone (R3); `CommandeerAttach.WithoutOwnArguments(args)` for an app that hands `args` to a host builder (R0). An app that never runs from another window takes no pipe or runner code |
 | `Commandeer.Asp` | app | generic-host and ASP.NET hosting on top of Cmd and `Microsoft.Extensions.Hosting`, with no ASP.NET Core framework reference so workers can use it too (N4); `services.AddAttach()`, `host.MapAttach<T>()` and `host.RunOrProcessAsync(args)` for `-p` and the hosted attach pipe (R4); `host.MapAttach<T>().RequireAuthorization("Ops")` running the app's named policies through `Microsoft.AspNetCore.Authorization` (R9) |
@@ -316,6 +316,13 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
 
 ### Changed (December 2026)
 
+* Configuration in DI (P8, design D50): `app.Configuration` holds the command line, so `--Section:Key value` is a
+  setting; `app.AddSettingsFile(path, optional)` adds a JSON file found next to the app and keeps it before the
+  command line, which overrides it; `app.Options<T>(section)` binds a section for `IOptions<T>` (a missing one keeps
+  the defaults); the build registers `IConfiguration`; `app.Environment` is `--environment`, else
+  `DOTNET_ENVIRONMENT`, else `Production`. The booking console loads `config.json` and `config.{environment}.json`
+  this way, binds `UserInterfaceOptions` with `Options<T>`, and its sample-only option classes are gone.
+
 * Startup-argument records (P2, design D50): `app.Arguments<T>()` on `AppBuilder` (so on `CommandeerApp` too) binds
   `--name value` to a record's constructor parameters with `ValueBinder`, names ignoring case (`BookingsFile` is
   `--bookingsFile`), a parameter with a default optional, a `bool` with a value; `:` keys, `--environment` and
@@ -584,8 +591,8 @@ of the first four ends in a sample you can run:
    sample, an ordinary minimal API that gains Commandeer in a few lines and shares its singletons with the handlers
    (done, W1), with a chart page fed by `GET /api/forecast` through the same handler (done, W2), and driven by `-r`
    and `-p` from real processes in tests (done, W3).
-5. Then the pipeline behaviours (done, M5), startup configuration in `Commandeer.App` (M6; N2 and
-   P2 done), richer command parameters
+5. Then the pipeline behaviours (done, M5), startup configuration in `Commandeer.App` (M6; N2,
+   P2 and P8 done), richer command parameters
    (M7), NuGet packages and a template (M8), events with `-r --watch` (M9), and a polished booking console
    (M10). Optional: live views that redraw the console (`Watch`, `Tail`, an app's own view, A12).
 6. Outside the milestones: Hotel California, a second console sample in docker compose where a background

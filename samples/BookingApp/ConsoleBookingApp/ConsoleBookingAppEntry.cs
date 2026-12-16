@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using ConsoleBookingApp.Configuration;
 using BookingData;
 using BookingApp.Service;
@@ -45,8 +46,7 @@ internal class ConsoleBookingAppEntry
     }
 
     /// <summary>
-    /// The prompt, or the lines of a <c>-p</c> run: builds the app with <see cref="CreateApp"/> for the environment in
-    /// <c>DOTNET_ENVIRONMENT</c> and runs it.
+    /// The prompt, or the lines of a <c>-p</c> run: builds the app with <see cref="CreateApp"/> and runs it.
     /// </summary>
     /// <param name="args">The command-line arguments.</param>
     /// <returns>The exit code.</returns>
@@ -55,23 +55,25 @@ internal class ConsoleBookingAppEntry
         // the formatter writes check marks and crosses, which the default Windows code page shows as "?"
         Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-        var app = CreateApp(args, Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT"));
+        var app = CreateApp(args);
 
         return await app.RunOrProcessAsync(typeof(ConsoleBookingAppEntry).Assembly);
     }
 
     /// <summary>
-    /// Configures the booking app as <see cref="Main"/> runs it: arguments, config files, services, the booking text
-    /// (<see cref="BookingConsole"/>) and attach. Tests call it to run the app in process.
+    /// Configures the booking app as <see cref="Main"/> runs it: arguments, settings files (<c>config.json</c>, then
+    /// <c>config.{environment}.json</c> for <see cref="AppBuilder.Environment"/>, both overridden by
+    /// <c>--Section:Key value</c>), services, the booking text (<see cref="BookingConsole"/>) and attach. Tests call it
+    /// to run the app in process.
     /// </summary>
-    /// <param name="args">The command-line arguments.</param>
-    /// <param name="environment">The environment name for <c>config.{environment}.json</c>.</param>
+    /// <param name="args">The command-line arguments; <c>--environment dev</c> picks <c>config.dev.json</c>.</param>
     /// <param name="output">Where the prompt, banner and booking text go; the console when null.</param>
     /// <returns>The configured app, not yet run.</returns>
     /// <exception cref="StartupException">A startup argument (<see cref="BookingArgs"/>) is missing, unknown or badly
     /// typed.</exception>
     /// <exception cref="InvalidOperationException">A required setting is missing.</exception>
-    internal static CommandeerApp CreateApp(string[] args, string? environment, TextWriter? output = null)
+    /// <exception cref="FileNotFoundException"><c>config.json</c> is not next to the app.</exception>
+    internal static CommandeerApp CreateApp(string[] args, TextWriter? output = null)
     {
         var app = CommandeerApp.CreateBuilder(args);
         if (output is not null)
@@ -80,22 +82,12 @@ internal class ConsoleBookingAppEntry
         // STARTUP ARGUMENTS
         var arguments = app.Arguments<BookingArgs>();
 
-        // JSON CONFIG FILES
-        app.Configuration
-            .SetBasePath(Directory.GetCurrentDirectory())
-            .AddJsonFile("config.json", optional: false)
-            .AddJsonFile($"config.{environment}.json", optional: false);
+        // SETTINGS FILES: next to the app, before the command line, so --UserInterface:CommandPrompt "hi> " wins
+        app.AddSettingsFile("config.json")
+            .AddSettingsFile($"config.{app.Environment}.json", optional: true);
 
-        app.Services.AddSingleton<IConfigurationRoot>(app.Configuration);
-
-        // OPTIONS PATTERN & CONFIGURATION POCOS
-        var myFirstClass = app.Configuration.GetSection(MyFirstClass.MyFirstClassSegmentName).Get<MyFirstClass>();
-        if (myFirstClass is not null)
-            app.Services.AddSingleton<MyFirstClass>(myFirstClass);
-
-        var mySecondClass = app.Configuration.GetSection(SecondOptions.SecondSegmentName).Get<SecondOptions>();
-        if (mySecondClass is not null)
-            app.Services.AddSingleton<SecondOptions>(mySecondClass);
+        // OPTIONS: handlers and services take IOptions<UserInterfaceOptions>
+        app.Options<UserInterfaceOptions>(UserInterfaceOptions.SectionName);
 
         // LOGGING: every line on stderr, so a -p run's stdout stays the outcomes only; levels in config.json
         app.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
@@ -105,10 +97,10 @@ internal class ConsoleBookingAppEntry
         app.Services.AddTransient<IRoomAvailabilityService, RoomAvailabilityService>();
         app.Services.AddSingleton(TimeProvider.System);
 
-        // USER INTERFACE
+        // USER INTERFACE: the prompt and aliases are set before the services are built, so read the section now
         var userInterface = app.Configuration.GetSection(UserInterfaceOptions.SectionName).Get<UserInterfaceOptions>()
             ?? new UserInterfaceOptions();
-        BookingConsole.Configure(app, userInterface);
+        BookingConsole.Configure(app, Options.Create(userInterface));
 
         // ATTACH: while the prompt is open, the same user can drive it from another terminal (MVP samples 1.5, D32)
         app.EnableAttach();
