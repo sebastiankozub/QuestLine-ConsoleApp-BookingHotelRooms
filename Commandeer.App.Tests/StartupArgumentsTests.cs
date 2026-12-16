@@ -161,7 +161,7 @@ public sealed class StartupArgumentsTests
     public void Configuration_keys_environment_and_switches_are_not_unknown()
     {
         var app = AppBuilder.Create([
-            "--hotels", "h.json", "--bookings", "b.json", "--UserInterface:Width", "80", "--environment", "dev",
+            "--hotels", "h.json", "--bookings", "b.json", "--UserInterface:Width", "80", "--environment", "Development",
             "-p", "Hotels()", "--script", "s.cmdr", "--output", "json", "--continue", "--pid", "12", "--timeout", "5",
         ]);
 

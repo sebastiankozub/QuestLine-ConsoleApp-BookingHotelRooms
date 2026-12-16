@@ -38,7 +38,7 @@ is left):
 4. `dotnet build` with 0 warnings and `dotnet test` green.
 5. Run the sample app with the smoke script (plan section 8), for example by piping the commands into
    `dotnet run --no-launch-profile -- --hotels hotels.json --bookings bookings.json` from
-   `samples/BookingApp/ConsoleBookingApp` with `DOTNET_ENVIRONMENT=dev`. Compare with the expected output.
+   `samples/BookingApp/ConsoleBookingApp` with `DOTNET_ENVIRONMENT=Development`. Compare with the expected output.
    Delete the `*.json.saved` files it leaves.
 
 Stay inside the slice: nothing from **Out of scope**, nothing the slice doesn't mention.
