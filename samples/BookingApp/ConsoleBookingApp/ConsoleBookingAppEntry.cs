@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using ConsoleBookingApp.Configuration;
 using BookingData;
 using BookingApp.Service;
+using Commandeer.App;
 using Commandeer.Cmd;
 using Commandeer.Console;
 
@@ -29,6 +30,12 @@ internal class ConsoleBookingAppEntry
         try
         {
             return await RunAsync(args);
+        }
+        catch (StartupException ex)
+        {
+            // missing, unknown or badly typed startup arguments: the problems and the usage line, as RunOrProcessAsync does
+            Console.Error.WriteLine(ex.Message);
+            return 64;
         }
         catch (Exception ex)
         {
@@ -61,7 +68,9 @@ internal class ConsoleBookingAppEntry
     /// <param name="environment">The environment name for <c>config.{environment}.json</c>.</param>
     /// <param name="output">Where the prompt, banner and booking text go; the console when null.</param>
     /// <returns>The configured app, not yet run.</returns>
-    /// <exception cref="InvalidOperationException">A required argument or setting is missing.</exception>
+    /// <exception cref="StartupException">A startup argument (<see cref="BookingArgs"/>) is missing, unknown or badly
+    /// typed.</exception>
+    /// <exception cref="InvalidOperationException">A required setting is missing.</exception>
     internal static CommandeerApp CreateApp(string[] args, string? environment, TextWriter? output = null)
     {
         var app = CommandeerApp.CreateBuilder(args);
@@ -69,8 +78,7 @@ internal class ConsoleBookingAppEntry
             app.Console.Output = output;
 
         // STARTUP ARGUMENTS
-        var hotelsFilename = app.RequiredArgument("hotels");
-        var bookingsFilename = app.RequiredArgument("bookings");
+        var arguments = app.Arguments<BookingArgs>();
 
         // JSON CONFIG FILES
         app.Configuration
@@ -93,7 +101,7 @@ internal class ConsoleBookingAppEntry
         app.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 
         // BOOKING APP DOMAIN
-        app.Services.AddSingleton<IDataContext>(_ => new DataContext(hotelsFilename, bookingsFilename));
+        app.Services.AddSingleton<IDataContext>(_ => new DataContext(arguments.Hotels, arguments.Bookings));
         app.Services.AddTransient<IRoomAvailabilityService, RoomAvailabilityService>();
         app.Services.AddSingleton(TimeProvider.System);
 

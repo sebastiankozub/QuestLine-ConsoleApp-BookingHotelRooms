@@ -121,14 +121,28 @@ Bye
 ## Startup arguments, settings and startup work
 
 ```csharp
-var file = app.RequiredArgument("orders");        // from: OrdersConsole --orders orders.json; throws when missing
+var arguments = app.Arguments<OrdersArgs>();      // from: OrdersConsole --orders orders.json --days 3
 
 app.Configuration.AddJsonFile("config.json");     // the app's own settings (package Microsoft.Extensions.Configuration.Json);
                                                    // Commandeer reads only Logging:LogLevel from them
 
 app.OnStart(async services =>                      // runs before the first prompt, in the order added
-    await services.GetRequiredService<IOrderStore>().LoadAsync(file));
+    await services.GetRequiredService<IOrderStore>().LoadAsync(arguments.Orders));
+
+// ... after the top-level statements, at the end of Program.cs:
+public record OrdersArgs(string Orders, int Days = 7);   // --orders <orders> [--days <days>]
 ```
+
+`app.Arguments<T>()` reads the app's startup arguments into a record: each constructor parameter is a
+`--name value` argument, named as the parameter with a lower-case first letter (`BookingsFile` is `--bookingsFile`,
+no kebab-case) and matched ignoring case, its text converted like a command's arguments (`ValueBinder`, below). A
+parameter with a default value is optional, and a `bool` needs a value (`--verbose true`). A key written with `:`
+(`--UserInterface:Width 80`) is configuration, and `--environment` and Commandeer's own switches (`-p`, `--script`,
+`--output` and the rest) are not the app's arguments; any other key the record lacks is unknown. A missing, badly
+typed or unknown argument throws a `StartupException` with every problem at once and a usage line built from the
+record ([What fails at startup](#what-fails-at-startup)). A builder binds its arguments once.
+`app.RequiredArgument("orders")` stays as the shortcut for a single string value; it throws an `ArgumentException`
+when the value is missing.
 
 ### Logging
 
@@ -165,18 +179,21 @@ using Commandeer.App;
 using Microsoft.Extensions.DependencyInjection;
 
 var app = AppBuilder.Create(args);
-var file = app.RequiredArgument("orders");          // from: OrdersTool --orders orders.json; throws when missing
-var nights = ValueBinder.TryBind(app.RequiredArgument("nights"), typeof(int), out var value)
-    ? (int)value!
-    : throw new ArgumentException($"--nights is not a valid {ValueBinder.TypeName(typeof(int))}.");
+var arguments = app.Arguments<ToolArgs>();          // from: OrdersTool --orders orders.json --nights 3
 
 app.Services.AddSingleton<IOrderStore, OrderStore>();
-app.OnStart(async services => await services.GetRequiredService<IOrderStore>().LoadAsync(file));
+app.OnStart(async services => await services.GetRequiredService<IOrderStore>().LoadAsync(arguments.Orders));
 
 await using var services = await app.BuildAsync();  // builds the services, then runs the OnStart work once
+
+public record ToolArgs(string Orders, int Nights = 1);
 ```
 
-`ValueBinder` turns text into the types a command's parameters take: a string, an enum (by member name, ignoring
+Without `RunOrProcessAsync` nothing turns a `StartupException` into exit code 64: catch it around the code above,
+write its `Message` to stderr and return 64.
+
+`ValueBinder` turns text into the types a command's parameters and `Arguments<T>()` take, and a tool can call it for
+its own text: a string, an enum (by member name, ignoring
 case) or a type with its own `IParsable<T>`, such as `int`, `decimal`, `DateOnly` or `DateRange`, nullable too, read
 with the invariant culture. `TryBind` returns false for text that does not convert and throws for a type it cannot
 bind (check with `CanBind`). `BuildAsync` builds once; when an `OnStart` action throws, the services are disposed
@@ -198,5 +215,35 @@ would build its services without the commands and use up the builder's one build
 
 Catch the exception in `Main`, print it and return a non-zero exit code, as the sample app's
 `ConsoleBookingAppEntry` does.
+
+A `StartupException` (namespace `Commandeer.App`) is for what the app's user typed: `Arguments<T>()` throws it for
+missing, badly typed and unknown startup arguments, every problem at once, then the usage line built from the record
+(`Problems` and `Usage` hold them):
+
+```
+Startup arguments are not valid:
+  --hotels is missing.
+  'abc' is not a valid whole number for --nights.
+  --colour is not an argument of this app.
+Usage: <app> --hotels <hotels> --bookings <bookings> [--nights <nights>]
+```
+
+Missing ones come first, then badly typed ones, both in the record's order, then unknown ones in command-line order.
+The usage line names the entry assembly; parameters with a default value are in brackets. `RunOrProcessAsync` catches
+a `StartupException` thrown while it starts the app, at the prompt and in a `-p` run, writes the message to stderr
+and returns 64 (misuse) before any line runs. `Arguments<T>()` usually runs before `RunOrProcessAsync`, while the app
+is configured, so catch it in `Main` too and do the same:
+
+```csharp
+catch (StartupException ex)
+{
+    Console.Error.WriteLine(ex.Message);
+    return 64;
+}
+```
+
+A record that cannot be bound at all (not exactly one public constructor, or a parameter type that is not a string,
+an enum or `IParsable<T>`) is the app's own mistake: `Arguments<T>()` throws an `InvalidOperationException` for it,
+as for a request, and so does a second `Arguments<T>()` call on the same builder.
 
 Next: [Requests, handlers and validators](requests-and-handlers.md).

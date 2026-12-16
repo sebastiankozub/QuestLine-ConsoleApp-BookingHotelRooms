@@ -12,16 +12,18 @@ namespace Commandeer.App;
 /// </summary>
 /// <remarks>
 /// Typical use: <c>var app = AppBuilder.Create(args);</c>, register services in <see cref="Services"/>, read
-/// <see cref="RequiredArgument"/>, add work with <see cref="OnStart"/>, then
+/// <see cref="Arguments{T}"/> (or <see cref="RequiredArgument"/>), add work with <see cref="OnStart"/>, then
 /// <c>await using var services = await app.BuildAsync();</c>. A builder builds once. The class is designed for
 /// inheritance by Commandeer's own builders, which extend the build through an internal core; a class derived from it
 /// outside the framework cannot change what the build does, so an app uses it as it is.
 /// </remarks>
 public class AppBuilder // open for inheritance
 {
+    private readonly string[] _appArguments;
     private readonly IConfiguration _arguments;
     private readonly List<Func<IServiceProvider, Task>> _startup = [];
     private bool _built;
+    private bool _argumentsBound;
 
     /// <summary>
     /// Starts building: reads <paramref name="args"/> as <c>--name value</c> pairs without Commandeer's own switches,
@@ -32,7 +34,8 @@ public class AppBuilder // open for inheritance
     protected AppBuilder(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
-        _arguments = new ConfigurationBuilder().AddCommandLine(CommandeerSwitches.RemoveFrom(args)).Build();
+        _appArguments = CommandeerSwitches.RemoveFrom(args);
+        _arguments = new ConfigurationBuilder().AddCommandLine(_appArguments).Build();
 
         // configuration's levels first, so the app's own filters win at the same category, as in a generic host
         Services.AddSingleton<IConfigureOptions<LoggerFilterOptions>>(new LoggingConfiguration(Configuration));
@@ -42,9 +45,9 @@ public class AppBuilder // open for inheritance
 
     /// <summary>
     /// Starts building an app. <paramref name="args"/> are read as <c>--name value</c> pairs, available through
-    /// <see cref="RequiredArgument"/>. Commandeer's own switches (<c>-p</c>, <c>-r</c>, <c>--script</c>,
-    /// <c>--continue</c>, <c>--output</c>, <c>--pid</c>, <c>--timeout</c>, <c>--app-account</c>, also written with
-    /// <c>=</c>) and their values are left out of them.
+    /// <see cref="Arguments{T}"/> and <see cref="RequiredArgument"/>. Commandeer's own switches (<c>-p</c>, <c>-r</c>,
+    /// <c>--script</c>, <c>--continue</c>, <c>--output</c>, <c>--pid</c>, <c>--timeout</c>, <c>--app-account</c>, also
+    /// written with <c>=</c>) and their values are left out of them.
     /// </summary>
     /// <param name="args">The process's command-line arguments.</param>
     /// <returns>A builder to configure and then <see cref="BuildAsync"/>.</returns>
@@ -80,6 +83,50 @@ public class AppBuilder // open for inheritance
         _arguments[name] is { Length: > 0 } value
             ? value
             : throw new ArgumentException($"Missing required argument --{name} <value>.");
+
+    /// <summary>
+    /// The app's startup arguments as a record, such as <c>public record OrdersArgs(string Orders, int Days = 7);</c>:
+    /// each constructor parameter is a <c>--name value</c> argument, named as the parameter with a lower-case first
+    /// letter (<c>BookingsFile</c> is <c>--bookingsFile</c>) and matched ignoring case, its text converted with
+    /// <see cref="ValueBinder"/>. A parameter with a default value is optional; a <see cref="bool"/> needs a value
+    /// (<c>--verbose true</c>).
+    /// </summary>
+    /// <remarks>
+    /// A key written with <c>:</c> (<c>--UserInterface:Width 80</c>) is configuration, and <c>--environment</c> and
+    /// Commandeer's own switches are not the app's arguments, so none of them is unknown; any other key the record
+    /// lacks is. A builder binds its startup arguments once (design D50). <see cref="RequiredArgument"/> stays the
+    /// shortcut for a single value.
+    /// </remarks>
+    /// <typeparam name="T">The record: a type with exactly one public constructor whose parameters
+    /// <see cref="ValueBinder.CanBind"/> accepts.</typeparam>
+    /// <returns>The record, bound from the command line.</returns>
+    /// <exception cref="StartupException">
+    /// An argument is missing, badly typed or not one of the record's: every problem at once, with the usage line built
+    /// from the record. <c>Commandeer.Cmd</c>'s <c>RunOrProcessAsync</c> turns it into exit code 64; an app that calls
+    /// this before it catches it in <c>Main</c>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="T"/> has not exactly one public constructor or a parameter <see cref="ValueBinder"/> cannot
+    /// bind, or the builder already bound its startup arguments.
+    /// </exception>
+    public T Arguments<T>()
+    {
+        if (_argumentsBound)
+            throw new InvalidOperationException(
+                "The startup arguments were already bound: a builder binds them once. Keep the record Arguments<T>() returned.");
+
+        var constructor = StartupArguments.Constructor(typeof(T));
+        _argumentsBound = true;
+        ArgumentsUsage = StartupArguments.Usage(constructor);
+
+        return (T)StartupArguments.Bind(constructor, _appArguments);
+    }
+
+    /// <summary>
+    /// The usage line of the record bound by <see cref="Arguments{T}"/>, or null before it is called; kept for the
+    /// startup checks that report a <see cref="StartupException"/> later (P9).
+    /// </summary>
+    internal string? ArgumentsUsage { get; private set; }
 
     /// <summary>
     /// Work to finish once the services are built, such as loading data. Actions run in the order added, after the

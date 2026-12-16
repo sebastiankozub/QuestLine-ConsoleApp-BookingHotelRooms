@@ -457,6 +457,23 @@ public class CommandeerAppTests
         });
     }
 
+    /// <summary>The startup arguments of an app that reads orders; private, so the scan never sees it.</summary>
+    /// <param name="Orders">The orders file.</param>
+    private sealed record OrdersArgs(string Orders);
+
+    [Test]
+    public void Arguments_BindTheStartupRecord()
+    {
+        string[] args = ["--orders", "o.json", "-p", "Note(a)"];
+        var app = CommandeerApp.CreateBuilder(args);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(app.Arguments<OrdersArgs>(), Is.EqualTo(new OrdersArgs("o.json")));
+            Assert.That(app.CommandLine, Is.EqualTo(args));
+        });
+    }
+
     [Test]
     public void Builder_is_an_AppBuilder()
     {

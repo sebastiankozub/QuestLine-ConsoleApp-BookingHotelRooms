@@ -33,6 +33,7 @@ walkthrough). **Slices:** S1–S7, plus the framework slices named below.
 ### 1.1 Program
 
 ```csharp
+using Commandeer.App;
 using Commandeer.Cmd;
 using Commandeer.Console;
 
@@ -41,7 +42,9 @@ public record BookingArgs(string Hotels, string Bookings);                  // -
 if (await CommandeerAttach.TryRunClientAsync(args)) return Environment.ExitCode;  // R2: -r, nothing built (D26)
 
 var app = CommandeerApp.CreateBuilder(args);
-var files = app.Arguments<BookingArgs>();                                   // N2, P2: fails with usage when missing
+BookingArgs files;
+try { files = app.Arguments<BookingArgs>(); }                               // N2, P2: every problem, then the usage
+catch (StartupException ex) { Console.Error.WriteLine(ex.Message); return 64; }  // P2: as RunOrProcessAsync does
 
 app.AddSettingsFile("config.json").AddSettingsFile($"config.{app.Environment}.json", optional: true); // P8
 app.Options<UserInterfaceOptions>("UserInterface");                         // P8: IOptions<T> for handlers and the formatter
@@ -150,7 +153,7 @@ Ctrl+C while a command runs cancels it ("BookRoom was cancelled.") and returns t
 ```powershell
 ConsoleBookingApp --hotels hotels.json --bookings bookings.json -p --script scripts/smoke.cmdr --continue
 echo $LASTEXITCODE        # 0 all succeeded; 1 a failed result; 2 a parse error; 70 unexpected;
-                          # 64 Commandeer's switches misused (A3, D27)
+                          # 64 Commandeer's switches misused (A3, D27) or bad startup arguments (P2)
 ```
 
 `scripts/smoke.cmdr` replaces the manual smoke list (S6), and a test runs it in CI. It holds all ten lines
