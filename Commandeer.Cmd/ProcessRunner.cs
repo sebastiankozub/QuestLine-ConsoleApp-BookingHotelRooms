@@ -41,7 +41,7 @@ internal static class ProcessRunner
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                // cancelled before it started: it reached no sink
+                // cancelled while it waited for its turn, so it never ran and reached no sink
                 break;
             }
 

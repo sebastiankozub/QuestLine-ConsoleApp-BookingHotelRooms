@@ -432,4 +432,80 @@ public class ConsoleHostTests
             Assert.That(Screen, Is.EqualTo("> > "));
         });
     }
+
+    [Test]
+    public async Task InterruptJustAfterTheLineIsRead_CancelsIt()
+    {
+        var host = NoteHost();
+        var pressed = 0;
+        host.LineRead = () =>
+        {
+            // Ctrl+C lands once, as Enter is pressed: after ReadLine gave the line, before it became the typed line
+            if (Interlocked.Increment(ref pressed) == 1)
+                _interrupts.Press();
+        };
+        var run = host.RunAsync();
+        await Until(() => Prompts == 1, "the first prompt");
+
+        _typing.Type("Note(x)");
+        await Until(() => Prompts == 2, "the prompt again");
+        _typing.Type("Note(next)");
+        await Until(() => _sink.Outcomes.Count == 1, "the next line");
+        _typing.End();
+        await run.WaitAsync(Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_dispatcher.Sent, Is.EqualTo(new object[] { new NoteCommand("next") }), "the line did not run");
+            Assert.That(_sink.Outcomes[0].Result.Value, Is.EqualTo("noted next"), "it reached no sink");
+            Assert.That(_dispatcher.Tokens.Single().IsCancellationRequested, Is.False, "the next line runs normally");
+            Assert.That(Screen, Is.EqualTo("> > > "), "no message for that press");
+        });
+    }
+
+    [Test]
+    public async Task AnsweredIdlePress_DoesNotCancelTheNextLine()
+    {
+        var run = NoteHost().RunAsync();
+        await Until(() => Prompts == 1, "the first prompt");
+
+        _interrupts.Press();
+        await Until(() => Screen == "> " + PressAgain, "the message");
+        _typing.Type("Note(x)");
+        await Until(() => _sink.Outcomes.Count == 1, "the line's outcome");
+        _typing.End();
+        await run.WaitAsync(Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_sink.Outcomes[0].Result.Value, Is.EqualTo("noted x"));
+            Assert.That(_dispatcher.Tokens.Single().IsCancellationRequested, Is.False);
+        });
+    }
+
+    [Test]
+    public async Task TypedLines_ShareOnePressWaiter()
+    {
+        var host = NoteHost();
+        var run = host.RunAsync();
+        await Until(() => Prompts == 1, "the first prompt");
+
+        for (var i = 0; i < 50; i++)
+        {
+            _typing.Type($"Note({i})");
+            await Until(() => Prompts == i + 2, "the prompt after the line");
+        }
+
+        var started = host.PressWaitersStarted;
+        _interrupts.Press();
+        await Until(() => Screen.EndsWith(PressAgain, StringComparison.Ordinal), "the message");
+        _typing.End();
+        await run.WaitAsync(Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(started, Is.EqualTo(1), "one waiter for all the reads");
+            Assert.That(_sink.Outcomes.Count(o => o.Kind == OutcomeKind.Result), Is.EqualTo(50));
+        });
+    }
 }

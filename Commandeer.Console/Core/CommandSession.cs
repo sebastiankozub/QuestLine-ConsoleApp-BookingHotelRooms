@@ -219,8 +219,14 @@ internal sealed class CommandSession(
         catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
             // The dispatcher's exception behaviour already turns faults into failures; this guards an IDispatcher
-            // without it: the outer message, and only the caller's own cancellation passes through.
+            // without it: the outer message. A handler's own timeout is a fault; the caller's cancellation is not.
             result = Result.Failure<object>(Error.Unexpected(ex.Message));
+        }
+        catch (OperationCanceledException)
+        {
+            // an IDispatcher without the exception behaviour let the caller's own cancellation through while the line
+            // ran: it is still the line's outcome, re-worded below, so every sink gets it like any other
+            result = Result.Failure<object>(Error.Cancelled(string.Empty));
         }
 
         // the caller's own cancellation names the command as the user typed it, not its request type (D37); a handler's

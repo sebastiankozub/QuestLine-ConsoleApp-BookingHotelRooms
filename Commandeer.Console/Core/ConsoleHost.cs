@@ -58,6 +58,12 @@ internal sealed class ConsoleHost(
     private readonly Channel<bool> _idlePresses = Channel.CreateUnbounded<bool>();
 
     /// <summary>
+    /// The wait for the next idle press, shared by the reads until a press completes it: a read that wins leaves no
+    /// waiter of its own on the channel.
+    /// </summary>
+    private Task<bool>? _pressWaiter;
+
+    /// <summary>
     /// Windows ends a console read with null when Ctrl+C is pressed: right after a press it is not the end of input.
     /// </summary>
     private readonly bool _windowsConsole = OperatingSystem.IsWindows() && ReferenceEquals(input, System.Console.In);
@@ -74,6 +80,18 @@ internal sealed class ConsoleHost(
                 return _line is not null;
         }
     }
+
+    /// <summary>
+    /// For tests: called after <see cref="TextReader.ReadLine"/> gave a line and before it becomes the typed line, so a
+    /// test can press Ctrl+C in between, as a press that lands with Enter does. Null outside tests.
+    /// </summary>
+    internal Action? LineRead { get; set; }
+
+    /// <summary>
+    /// For tests: how many waits on the idle presses were started. The reads share one until a press completes it, so
+    /// typed lines leave no waiters behind on the channel.
+    /// </summary>
+    internal int PressWaitersStarted { get; private set; }
 
     /// <summary>
     /// Runs the prompt loop. The session turns parse, handler and sink faults into outcomes, so anything it throws
@@ -179,8 +197,7 @@ internal sealed class ConsoleHost(
                 var read = ReadInBackground();
                 while (!read.IsCompleted)
                 {
-                    var pressed = _idlePresses.Reader.WaitToReadAsync().AsTask();
-                    if (await Task.WhenAny(read, pressed) == read)
+                    if (await Task.WhenAny(read, PressWaiter()) == read)
                         break;
 
                     // a press at the idle prompt; a line from elsewhere finishes before the message is written
@@ -218,14 +235,20 @@ internal sealed class ConsoleHost(
 
                 if (line is not null)
                 {
-                    // from now on Ctrl+C cancels this line, also while it waits for its turn, and the presses start over
+                    LineRead?.Invoke();
+
+                    // from now on Ctrl+C cancels this line, also while it waits for its turn, and the presses start over;
+                    // a press still unanswered came with the line, after ReadLine gave it, so it cancels the line
                     lock (_interrupt)
                     {
                         _line = new CancellationTokenSource();
                         _firstPress = null;
+                        var pressed = false;
                         while (_idlePresses.Reader.TryRead(out _))
-                        {
-                        }
+                            pressed = true;
+
+                        if (pressed)
+                            _line.Cancel();
                     }
                 }
 
@@ -245,13 +268,26 @@ internal sealed class ConsoleHost(
         }
     }
 
+    // The shared wait for an idle press; one that completed was for a press already drained (or still queued, and then
+    // the new wait completes at once), so only then a new one starts.
+    private Task<bool> PressWaiter()
+    {
+        if (_pressWaiter is null || _pressWaiter.IsCompleted)
+        {
+            _pressWaiter = _idlePresses.Reader.WaitToReadAsync().AsTask();
+            PressWaitersStarted++;
+        }
+
+        return _pressWaiter;
+    }
+
     // ReadLine blocks, so it runs on a thread of its own and the loop can still answer Ctrl+C; a read left pending when
     // the host leaves ends with the process
     private Task<string?> ReadInBackground() =>
         Task.Factory.StartNew(input.ReadLine, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-    // Runs a typed line with its own token. A line cancelled before its turn came neither runs nor reaches a sink; the
-    // prompt is written again.
+    // Runs a typed line with its own token. A line cancelled before its turn came (also by a press that came with it)
+    // neither runs nor reaches a sink; the prompt is written again.
     private async Task ExecuteTypedAsync(string line)
     {
         CancellationTokenSource typed;
@@ -265,7 +301,7 @@ internal sealed class ConsoleHost(
         }
         catch (OperationCanceledException) when (typed.IsCancellationRequested)
         {
-            // cancelled while it waited for the session, or by a dispatcher that lets the caller's cancellation through
+            // cancelled while it waited for the session: the session refused it without an outcome
         }
         finally
         {

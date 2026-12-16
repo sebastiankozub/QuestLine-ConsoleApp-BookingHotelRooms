@@ -11,7 +11,7 @@
 | `Help()` | lists the commands |
 | `Exit()` | closes the session and leaves |
 | end of input (Ctrl+Z / Ctrl+D, or a script that ends) | leaves |
-| Ctrl+C while a line runs | cancels it: the handler's token is cancelled, the outputs show `Cancelled` "BookRoom was cancelled." (the command's name) and the prompt comes back; more presses are ignored until that line ends |
+| Ctrl+C while a line runs | cancels it: the handler's token is cancelled, the outputs show `Cancelled` "BookRoom was cancelled." (the command's name) and the prompt comes back; more presses are ignored until that line ends, so a handler that ignores its token cannot be ended with Ctrl+C (close the window or kill the process) |
 | Ctrl+C at an idle prompt | writes "Press Ctrl+C again to exit." and the prompt again; a second Ctrl+C within 2 s closes the session (the outputs get the exit outcome) and leaves with exit code 0; after 2 s, or after a line, it starts over |
 | an empty or blank line | nothing happens; the prompt is shown again |
 

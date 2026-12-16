@@ -31,7 +31,9 @@ public interface ICommandSession : IAsyncDisposable
     /// dispatcher, then passes the outcome to every attached <see cref="IOutputSink"/> (not for blank lines). A
     /// handler that throws, including one whose own timeout throws <see cref="OperationCanceledException"/>, gives a
     /// failed outcome. A line whose <paramref name="cancellationToken"/> is cancelled while its request runs gives a
-    /// <see cref="Error.CancelledCode"/> outcome that reaches the sinks like any other. A sink that throws gets the
+    /// <see cref="Error.CancelledCode"/> outcome that reaches the sinks like any other, also when the dispatcher lets
+    /// the caller's <see cref="OperationCanceledException"/> through, as one not built by <c>AddCommandeerCqrs</c> may.
+    /// A sink that throws gets the
     /// outcome again as <see cref="Error.Unexpected"/>, without the request; the other sinks and the caller get it
     /// unchanged. Once the request has run, its outcome reaches every sink and the caller even if
     /// <paramref name="cancellationToken"/> is cancelled meanwhile. The session stays open.
@@ -48,9 +50,7 @@ public interface ICommandSession : IAsyncDisposable
     /// <exception cref="InvalidOperationException">The session is closed, also when the line before this one closed it.</exception>
     /// <exception cref="OperationCanceledException">
     /// <paramref name="cancellationToken"/> was cancelled before the request started, including while the line waited
-    /// for the one before it; such a line reaches no sink. Also while the request runs, when the dispatcher lets the
-    /// caller's cancellation through instead of returning it as an <see cref="Error.CancelledCode"/> failure, as one not
-    /// built by <c>AddCommandeerCqrs</c> may.
+    /// for the one before it; such a line reaches no sink.
     /// </exception>
     Task<SessionOutcome> ExecuteAsync(string line, CancellationToken cancellationToken = default);
 

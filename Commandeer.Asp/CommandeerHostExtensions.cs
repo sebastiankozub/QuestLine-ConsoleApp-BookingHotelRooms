@@ -132,8 +132,12 @@ public static class CommandeerHostExtensions
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">As for <see cref="RunOrProcessAsync(IHost, string[])"/>.</exception>
     /// <exception cref="IOException">As for <see cref="RunOrProcessAsync(IHost, string[])"/>.</exception>
-    internal static Task<int> RunOrProcessAsync(IHost host, string[] args, TextWriter output, TextWriter error) =>
-        RunOrProcessAsync(host, args, output, error, new ConsoleInterruptSource());
+    internal static async Task<int> RunOrProcessAsync(IHost host, string[] args, TextWriter output, TextWriter error)
+    {
+        // disposed however the run ends, so it stops listening to the console's Ctrl+C
+        using var interrupts = new ConsoleInterruptSource();
+        return await RunOrProcessAsync(host, args, output, error, interrupts);
+    }
 
     /// <summary>
     /// <see cref="RunOrProcessAsync(IHost, string[], TextWriter, TextWriter)"/> with the source of Ctrl+C given, so tests

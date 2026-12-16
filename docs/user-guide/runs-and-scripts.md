@@ -78,7 +78,8 @@ run exits with the **first** failure's code; `Exit()` after a failed line keeps 
 
 Ctrl+C stops the run even with `--continue`: the running line's token is cancelled, so a handler that honours it ends
 with `Cancelled` "BookRoom was cancelled.", no further line runs, the outputs still get the exit outcome and the run
-exits 130. A script can tell a run you stopped from one that failed (1).
+exits 130. A script can tell a run you stopped from one that failed (1). A handler that ignores its token cannot be
+ended with Ctrl+C: later presses wait for it, so close the window or kill the process.
 
 Misuse (64): one of Commandeer's switches written with `=` (above), `-p` without a line or `--script <file>` (a line
 that starts with `-`, such as `-p "-Note(a)"`, counts as no line), `--script` without a file or not straight after a

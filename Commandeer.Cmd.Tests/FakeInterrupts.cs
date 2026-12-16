@@ -7,6 +7,7 @@ namespace Commandeer.Cmd.Tests;
 /// </summary>
 internal sealed class FakeInterrupts : IInterruptSource
 {
+    /// <inheritdoc />
     public event EventHandler? Interrupted;
 
     /// <summary>How many handlers listen.</summary>
@@ -15,6 +16,7 @@ internal sealed class FakeInterrupts : IInterruptSource
     /// <summary>One Ctrl+C.</summary>
     public void Press() => Interrupted?.Invoke(this, EventArgs.Empty);
 
+    /// <inheritdoc />
     public void Dispose()
     {
     }

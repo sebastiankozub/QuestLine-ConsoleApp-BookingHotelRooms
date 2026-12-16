@@ -216,15 +216,42 @@ public sealed class HostProcessTests
         });
     }
 
+    [Test]
+    public async Task Interrupt_TokenHonouringLine_ReadsCancelled()
+    {
+        // Hold(a) honours its token this time: the press ends it, and its line says so
+        string[] args = ["-p", "Hold(a)"];
+        var host = Build(args);
+        var gate = host.Services.GetRequiredService<HoldGate>();
+        gate.HonourToken = true;
+        var interrupts = new FakeInterrupts();
+
+        var run = CommandeerHostExtensions.RunOrProcessAsync(host, args, _out, _error, interrupts).WaitAsync(Wait.Patience);
+        await gate.Started.WaitAsync(Wait.Patience);
+        interrupts.Press();
+        var code = await run;
+
+        Assert.That(OutputLines, Has.Length.EqualTo(1), "Hold(a)'s line");
+        var error = JsonDocument.Parse(OutputLines[0]).RootElement.GetProperty("error");
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(130));
+            Assert.That(error.GetProperty("code").GetString(), Is.EqualTo("Cancelled"));
+            Assert.That(error.GetProperty("message").GetString(), Is.EqualTo("Hold was cancelled."));
+        });
+    }
+
     /// <summary>Ctrl+C for tests: <see cref="Press"/> raises the event as the console's source would.</summary>
     private sealed class FakeInterrupts : Commandeer.Console.Core.IInterruptSource
     {
+        /// <inheritdoc />
         public event EventHandler? Interrupted;
 
         public int Listeners => Interrupted?.GetInvocationList().Length ?? 0;
 
         public void Press() => Interrupted?.Invoke(this, EventArgs.Empty);
 
+        /// <inheritdoc />
         public void Dispose()
         {
         }

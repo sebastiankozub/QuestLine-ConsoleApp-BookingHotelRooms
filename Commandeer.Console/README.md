@@ -331,7 +331,9 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
   `-r` client (lines or prompt) stops waiting and exits 130 while its line runs on in the app. A session now words the
   caller's cancellation with the command's name ("Note was cancelled.", not "NoteCommand was cancelled.") for every
   host; a `Cancelled` failure a handler returns itself keeps its message. A handler honours Ctrl+C by passing its
-  token on.
+  token on. Since F29 a press that lands as Enter is pressed cancels that line instead of being lost, a dispatcher
+  that lets the caller's cancellation through still gives `Cancelled` (so a `-p` JSON run writes the line before
+  130), and the guide says that after the first press a handler ignoring its token cannot be ended with Ctrl+C.
 
 * Requests chain in code (C8, design 4.4): `await commands.SendAsync(a).BindAsync(id => queries.QueryAsync(new
   B(id)))` stops at the first failure, with `MapAsync` and `Ensure` beside it. A handler may also send a request

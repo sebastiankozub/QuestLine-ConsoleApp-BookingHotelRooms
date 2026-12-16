@@ -84,7 +84,9 @@ public class SearchHandler(IHotelService hotels) : IQueryHandler<SearchQuery, Se
 - **Honour the `CancellationToken`.** When the caller cancels, the `OperationCanceledException` you let
   through becomes a `Cancelled` error "<Name> was cancelled.". Passing the token on (to `Task.Delay`, a query, an
   `HttpClient`) is what makes Ctrl+C stop a long command at the prompt or in a `-p` run; a handler that ignores it
-  runs to its end, and further presses wait for it. A cancellation the handler causes itself,
+  runs to its end, and after the first press Ctrl+C cannot end it: at the prompt and in a `-p` run further presses
+  wait for it (close the window or kill the process instead), and an `-r` client leaves with 130 while the line
+  runs on in the app. A cancellation the handler causes itself,
   such as an `HttpClient` timeout, is reported as `Unexpected`, like any other fault.
 - **Registered by hand.** You can register a handler yourself in `app.Services` instead of relying on the
   scan. It counts toward the one-handler rule.

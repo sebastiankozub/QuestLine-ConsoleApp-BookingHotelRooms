@@ -293,7 +293,7 @@ app -r                                            # a prompt in this window (bel
 * **Ctrl+C** stops the client: it stops waiting, writes nothing more and exits 130. The line it sent runs on to its
   end in the running app, whose outputs and audit still get its outcome; the lines after it are not sent.
 * **Exit codes** are those of `-p`, read from each reply: 0, 1 (failed result), 2 (parse error, an unmapped
-  command included), 70 (unexpected). And:
+  command included), 70 (unexpected), 130 (Ctrl+C, above). And:
 
 | Code | Message on stderr |
 |---|---|

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Console;
+using Commandeer.Cqrs;
 using Commandeer.Cqrs.Abstractions;
 
 namespace Commandeer.Cmd.Tests;
@@ -771,6 +772,58 @@ public class ProcessRunTests
             Assert.That(code, Is.EqualTo(0));
             Assert.That(_sink.Outcomes.Select(o => o.Kind), Is.EqualTo(new[] { OutcomeKind.Exit }));
             Assert.That(_console.ToString(), Does.Contain("Press Ctrl+C again to exit."));
+        });
+    }
+
+    /// <summary>
+    /// Outside Commandeer's exception behaviour: lets the caller's cancellation through as an exception, so the
+    /// dispatcher the session sees throws it, as an <see cref="IDispatcher"/> without that behaviour does.
+    /// </summary>
+    private sealed class LettingCancellationThrough<TRequest, TResponse> : IPipelineBehavior<TRequest, TResponse>
+        where TRequest : IRequest<TResponse>
+    {
+        public int Order => -500;
+
+        public async Task<Result<TResponse>> HandleAsync(
+            TRequest request, Func<Task<Result<TResponse>>> next, CancellationToken cancellationToken)
+        {
+            var result = await next();
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
+        }
+    }
+
+    [Test]
+    public async Task DispatcherLettingCancellationThrough_WritesACancelledLineAnd130()
+    {
+        var interrupts = new FakeInterrupts();
+        var log = new HandlerLog();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        log.BeforeNote = async _ =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, log.NoteToken);
+        };
+        var app = CreateTextApp("-p", "Note(a)", "-p", "Note(b)", "--continue", "--output", "json");
+        app.Interrupts = interrupts;
+        app.Services.AddSingleton(log);
+        app.Services.AddCommandeerBehavior(typeof(LettingCancellationThrough<,>));
+        app.AddOutput(_sink);
+
+        var run = Run(app);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        interrupts.Press();
+        var code = await run.WaitAsync(TimeSpan.FromSeconds(10));
+        var lines = ConsoleLines();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(130));
+            Assert.That(lines, Has.Length.EqualTo(1));
+            Assert.That(lines[0], Does.Contain("\"line\":\"Note(a)\"")
+                .And.Contain("\"error\":{\"code\":\"Cancelled\"").And.Contain("Note was cancelled."));
+            Assert.That(log.Entries, Is.EqualTo(new[] { "start a" }), "Note(b) did not run");
+            Assert.That(_sink.Outcomes.Select(o => o.Kind), Is.EqualTo(new[] { OutcomeKind.Result, OutcomeKind.Exit }), "closed");
         });
     }
 }
