@@ -44,10 +44,7 @@ internal sealed class SettingsFilesProvider : ConfigurationProvider
     /// <exception cref="InvalidDataException">The file is not valid JSON.</exception>
     internal void Add(JsonConfigurationSource source, IConfigurationBuilder builder)
     {
-        source.EnsureDefaults(builder);
-        var file = new SettingsFile(source);
-        file.Load();
-        foreach (var (key, value) in file.Values)
+        foreach (var (key, value) in Read(source, builder))
         {
             _files[key] = value;
             Data[key] = value;
@@ -61,6 +58,29 @@ internal sealed class SettingsFilesProvider : ConfigurationProvider
     /// read again.
     /// </summary>
     public override void Load() => Data = new Dictionary<string, string?>(_files, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Reads the JSON file of <paramref name="source"/> once, with .NET's own JSON provider, so a file that cannot be
+    /// read throws before it goes anywhere. Used by <see cref="Add"/> and by <see cref="AppBuilder.AddSettingsFile"/>
+    /// when the app removed <see cref="SettingsFilesSource"/>.
+    /// </summary>
+    /// <remarks>
+    /// The JSON provider made here, and the <see cref="Microsoft.Extensions.FileProviders.PhysicalFileProvider"/> that
+    /// <see cref="FileConfigurationSource.ResolveFileProvider"/> made for the source, are not disposed: the file is read
+    /// once with reload off, so no watcher runs and no file stays open. Turning reload on would need disposing them.
+    /// </remarks>
+    /// <param name="source">The file's source, its file provider already resolved.</param>
+    /// <param name="builder">The configuration the file goes into, for its file defaults.</param>
+    /// <returns>The file's values, by configuration key; none for a missing optional file.</returns>
+    /// <exception cref="FileNotFoundException">The file is missing and not optional.</exception>
+    /// <exception cref="InvalidDataException">The file is not valid JSON.</exception>
+    internal static IDictionary<string, string?> Read(JsonConfigurationSource source, IConfigurationBuilder builder)
+    {
+        source.EnsureDefaults(builder);
+        var file = new SettingsFile(source);
+        file.Load();
+        return file.Values;
+    }
 
     /// <summary>One JSON file, read by .NET's own JSON provider, with its values open to
     /// <see cref="SettingsFilesProvider"/>.</summary>

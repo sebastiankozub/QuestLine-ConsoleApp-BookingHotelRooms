@@ -588,7 +588,14 @@ public class CommandeerAppTests
         public int Width { get; set; } = 40;
     }
 
-    /// <summary>Asks for the width a handler reads from its options; public, so the scan makes it a command.</summary>
+    /// <summary>
+    /// Asks for the width a handler reads from its options. Public on purpose, as the lesson "Test assemblies are
+    /// scanned as apps" allows for a request a test sends as a command:
+    /// <c>Handler_gets_options_bound_with_Options</c> sends it as <c>Width()</c>, and the scan makes commands only of
+    /// exported types (<c>GetExportedTypes</c>). Its handler,
+    /// <see cref="WidthQueryHandler"/>, is in the same assembly, so every other scan of this assembly finds it too and
+    /// no test needs an orphan handler for it.
+    /// </summary>
     public record WidthQuery : IQuery<int>;
 
     /// <summary>Answers <see cref="WidthQuery"/> from the <see cref="WidthOptions"/> it takes.</summary>

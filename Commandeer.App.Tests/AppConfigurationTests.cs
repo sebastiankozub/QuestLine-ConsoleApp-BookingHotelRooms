@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -184,6 +185,72 @@ public sealed class AppConfigurationTests
                 Throws.InstanceOf<FileNotFoundException>().With.Message.Contains("missing-p8.json"));
         });
     }
+
+    [Test]
+    public void Settings_file_goes_after_the_command_line_when_the_app_removed_the_settings_source()
+    {
+        var file = WriteSettings("""{"UserInterface":{"Width":60}}""");
+        var app = AppBuilder.Create(["--UserInterface:Width", "80"]);
+        RemoveSettingsSource(app);
+        app.Configuration["Commandeer:Attach:Enabled"] = "false";
+
+        app.AddSettingsFile(file);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(app.Configuration["UserInterface:Width"], Is.EqualTo("60"));
+            Assert.That(app.Configuration["Commandeer:Attach:Enabled"], Is.EqualTo("false"));
+            Assert.That(app.Configuration.Sources[^1], Is.InstanceOf<JsonConfigurationSource>()
+                .With.Property(nameof(JsonConfigurationSource.Path)).EqualTo(Path.GetFileName(file)));
+        });
+    }
+
+    [Test]
+    public void Bad_file_refused_on_the_fallback_keeps_values_set_in_code()
+    {
+        var bad = WriteSettings("""{"UserInterface":{"Title":""");
+        var good = WriteSettings("""{"UserInterface":{"Width":60}}""");
+        var app = AppBuilder.Create([]);
+        RemoveSettingsSource(app);
+        app.Configuration["UserInterface:Title"] = "Code";
+        var sourcesBefore = app.Configuration.Sources.Count;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(() => app.AddSettingsFile(bad), Throws.InstanceOf<InvalidDataException>());
+            Assert.That(app.Configuration["UserInterface:Title"], Is.EqualTo("Code"));
+            Assert.That(app.Configuration.Sources, Has.Count.EqualTo(sourcesBefore));
+            Assert.That(() => app.Configuration["X"] = "y", Throws.Nothing);
+            Assert.That(() => app.AddSettingsFile(good), Throws.Nothing);
+            Assert.That(app.Configuration["UserInterface:Width"], Is.EqualTo("60"));
+        });
+    }
+
+    [Test]
+    public void Missing_file_on_the_fallback_adds_nothing_or_throws()
+    {
+        var app = AppBuilder.Create([]);
+        RemoveSettingsSource(app);
+        app.Configuration["UserInterface:Title"] = "Code";
+        var sourcesBefore = app.Configuration.Sources.Count;
+
+        app.AddSettingsFile("missing-f31.json", optional: true);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(app.Configuration.Sources, Has.Count.EqualTo(sourcesBefore));
+            Assert.That(() => app.AddSettingsFile("missing-f31.json"),
+                Throws.InstanceOf<FileNotFoundException>().With.Message.Contains("missing-f31.json"));
+            Assert.That(app.Configuration.Sources, Has.Count.EqualTo(sourcesBefore));
+            Assert.That(app.Configuration["UserInterface:Title"], Is.EqualTo("Code"));
+        });
+    }
+
+    /// <summary>Takes Commandeer's settings source out of the app's configuration, as an app that rearranges the
+    /// sources would.</summary>
+    /// <param name="app">The builder whose source to remove.</param>
+    private static void RemoveSettingsSource(AppBuilder app) =>
+        app.Configuration.Sources.Remove(app.Configuration.Sources.OfType<SettingsFilesSource>().Single());
 
     [Test]
     public async Task Missing_section_binds_defaults()

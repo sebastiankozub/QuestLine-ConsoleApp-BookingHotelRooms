@@ -156,6 +156,9 @@ a later file winning over an earlier one, then the command line, so `--Orders:Pa
 "PageSize": 50 }` in any file. A source added to `app.Configuration` directly (`AddJsonFile`) goes after the command
 line and wins over it. A value set in code, such as `app.Configuration["Orders:PageSize"] = "20"`, wins over the
 files and the command line, also when a settings file is added after it; a source added directly after it wins over it.
+An app that clears or rearranges `app.Configuration.Sources` removes the settings files' place; a file added after
+that goes last, after the command line, as `AddJsonFile` would, so it wins over the command line and over values set
+in code before it; a file refused there (missing or not valid JSON) changes nothing.
 Commandeer itself reads only `Logging:LogLevel` from the configuration.
 
 `app.Options<T>("Orders")` binds the section `Orders` to `T`, so a handler or service takes `IOptions<T>`; it

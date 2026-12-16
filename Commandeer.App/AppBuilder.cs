@@ -93,11 +93,15 @@ public class AppBuilder // open for inheritance
     public string Environment { get; }
 
     /// <summary>
-    /// Adds a JSON settings file to <see cref="Configuration"/>, before the command line, so
+    /// Adds a JSON settings file to <see cref="Configuration"/>, normally before the command line, so
     /// <c>--Section:Key value</c> overrides it; among files a later one wins. The file is read now and not reloaded
-    /// when it changes. A value set in code through <see cref="Configuration"/>'s indexer, before or after this call,
-    /// stays and wins over the file.
+    /// when it changes. Normally a value set in code through <see cref="Configuration"/>'s indexer, before or after
+    /// this call, stays and wins over the file; the remarks give the exception.
     /// </summary>
+    /// <remarks>When the app removed Commandeer's settings source from <see cref="Configuration"/>'s sources, the file
+    /// goes last instead, after the command line, as <c>AddJsonFile</c> would, so it wins over the command line and
+    /// over values set in code before it. On either path a file that is refused (missing, or not valid JSON) changes
+    /// nothing, and a missing optional file adds no source.</remarks>
     /// <param name="path">The file's path; a relative path is found next to the app (against
     /// <see cref="AppContext.BaseDirectory"/>), not in the current directory.</param>
     /// <param name="optional">Whether a missing file is no error; then it adds nothing.</param>
@@ -113,6 +117,7 @@ public class AppBuilder // open for inheritance
         if (!optional && !File.Exists(fullPath))
             throw new FileNotFoundException($"The settings file '{path}' was not found at '{fullPath}'.", fullPath);
 
+        // not disposed: read once with reload off, so nothing is watched or held open (see SettingsFilesProvider.Read)
         var source = new JsonConfigurationSource { Path = fullPath, Optional = optional, ReloadOnChange = false };
         source.ResolveFileProvider();
 
@@ -122,17 +127,12 @@ public class AppBuilder // open for inheritance
             return this;
         }
 
-        // the app removed the settings files' place: add the file last, as AddJsonFile would
-        try
-        {
+        // the app removed the settings files' place: add the file last, as AddJsonFile would. Read it first, so a bad
+        // file throws before the sources change; Sources.Add then loads only the new provider and keeps the others'
+        // values, those set through the indexer included, where Sources.Remove would rebuild them all.
+        SettingsFilesProvider.Read(source, Configuration);
+        if (File.Exists(fullPath)) // false only for a missing optional file: a required one threw above
             Configuration.Sources.Add(source);
-        }
-        catch
-        {
-            // a file that cannot be read must not stay and fail every later change to the configuration
-            Configuration.Sources.Remove(source);
-            throw;
-        }
 
         return this;
     }

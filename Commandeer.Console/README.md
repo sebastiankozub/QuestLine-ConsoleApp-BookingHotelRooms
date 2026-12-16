@@ -316,6 +316,11 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
 
 ### Changed (December 2026)
 
+* Settings files on the fallback (F31): when an app removed Commandeer's settings source from
+  `app.Configuration.Sources`, `app.AddSettingsFile` still adds the file last, after the command line, as
+  `AddJsonFile` would, and now a file refused there (missing or not valid JSON) changes nothing: values set through
+  `app.Configuration[...]` stay.
+
 * Startup-argument validation (P9, design D50): an `AbstractValidator<T>` for the record bound with
   `app.Arguments<T>()`, or for an options class bound with `app.Options<T>(section)`, runs when the app is built,
   before any `OnStart` work, in `BuildAsync` and in every console build. Every refused value comes in one
