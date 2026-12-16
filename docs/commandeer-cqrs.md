@@ -150,6 +150,11 @@ only. Saving after each successful command is one example; it belongs to the app
 * ✅ A command nested in another command leaves its events to the outer one: they are published with its events,
   only after it succeeds; a nested command that fails drops its own (C8). A command sent from an event handler
   publishes its own events once it succeeds.
+* ✅ Each call of the `next` an app behaviour receives is an attempt: a retried or swallowed attempt that failed
+  drops the events it raised (nested commands' included), so a retrying behaviour publishes the successful
+  attempt's events once. Events may be raised from parallel tasks of the handler's flow. An app's own
+  `IEventCollector` registration is refused with `Unexpected`, a handler that cannot be built is logged as
+  `IEventHandler<A>`, and a logging provider that throws on the failure entry never changes the reply (F27, D47).
 * What events are for (projections, notifications, audit) is up to the app.
 
 ### 3.3 Chaining requests in code (C8, done)

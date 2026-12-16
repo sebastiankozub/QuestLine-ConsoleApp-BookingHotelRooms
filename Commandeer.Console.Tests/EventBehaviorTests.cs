@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Commandeer.Cqrs;
 using Commandeer.Cqrs.Abstractions;
@@ -32,12 +33,14 @@ public sealed class EventBehaviorTests
         logs.Dispose();
     }
 
-    private ServiceProvider Build(bool logging = true, Action<IServiceCollection>? configure = null)
+    private ServiceProvider Build(
+        bool logging = true, Action<IServiceCollection>? configure = null, Action<IServiceCollection>? before = null)
     {
         var services = new ServiceCollection()
             .AddSingleton(probe)
-            .AddScoped<UnitOfWork>()
-            .AddCommandeerCqrs(typeof(EventBehaviorTests).Assembly);
+            .AddScoped<UnitOfWork>();
+        before?.Invoke(services);
+        services.AddCommandeerCqrs(typeof(EventBehaviorTests).Assembly);
         if (logging)
             services.AddSingleton<ILoggerFactory>(logs);
         configure?.Invoke(services);
@@ -250,6 +253,158 @@ public sealed class EventBehaviorTests
         });
     }
 
+    [Test]
+    public async Task Retrying_behaviour_publishes_the_successful_attempts_events_once()
+    {
+        using var services = Build(configure: s => s.AddCommandeerBehavior<RetryBehavior<AttemptCommand>>());
+
+        var result = await services.GetRequiredService<ICommandDispatcher>().SendAsync(new AttemptCommand(AttemptMode.Conflict));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(probe.Calls, Is.EqualTo(new[] { "handler:1", "handler:2", "First:A(2)", "Second:A(2)" }));
+        });
+    }
+
+    [Test]
+    public async Task Attempt_that_threw_drops_its_events()
+    {
+        using var services = Build(configure: s => s.AddCommandeerBehavior<RetryBehavior<AttemptCommand>>());
+
+        var result = await services.GetRequiredService<ICommandDispatcher>().SendAsync(new AttemptCommand(AttemptMode.Throw));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(probe.Calls, Is.EqualTo(new[] { "handler:1", "handler:2", "First:A(2)", "Second:A(2)" }));
+        });
+    }
+
+    [Test]
+    public async Task Swallowed_failed_attempt_publishes_nothing()
+    {
+        using var services = Build(configure: s => s.AddCommandeerBehavior<SwallowBehavior<AttemptCommand>>());
+
+        var result = await services.GetRequiredService<ICommandDispatcher>().SendAsync(new AttemptCommand(AttemptMode.Conflict));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(probe.Calls, Is.EqualTo(new[] { "handler:1" }), "no event handler ran");
+        });
+    }
+
+    [Test]
+    public async Task Attempt_failed_by_an_inner_behaviour_drops_its_events()
+    {
+        using var services = Build(configure: s => s
+            .AddCommandeerBehavior<RetryBehavior<AttemptCommand>>()
+            .AddCommandeerBehavior<FailFirstBehavior<AttemptCommand>>());
+
+        var result = await services.GetRequiredService<ICommandDispatcher>().SendAsync(new AttemptCommand(AttemptMode.Succeed));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(probe.Calls, Is.EqualTo(new[] { "handler:1", "handler:2", "First:A(2)", "Second:A(2)" }));
+        });
+    }
+
+    [Test]
+    public async Task Nested_command_in_a_failed_attempt_loses_its_events()
+    {
+        using var services = Build(configure: s => s.AddCommandeerBehavior<RetryBehavior<AttemptCommand>>());
+
+        var result = await services.GetRequiredService<ICommandDispatcher>().SendAsync(new AttemptCommand(AttemptMode.Nested));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(probe.Calls, Is.EqualTo(new[] { "handler:1", "handler:2", "First:A(2)", "Second:A(2)" }));
+        });
+    }
+
+    [Test]
+    public async Task Events_raised_from_parallel_tasks_are_all_published()
+    {
+        using var services = Build();
+
+        var result = await services.GetRequiredService<ICommandDispatcher>().SendAsync(new ParallelCommand(1000));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(probe.Parallel, Has.Count.EqualTo(1000));
+            Assert.That(probe.Parallel.Distinct().Count(), Is.EqualTo(1000), "each event once");
+        });
+    }
+
+    [Test]
+    public async Task Unresolvable_handlers_are_named_with_their_event_type()
+    {
+        // FirstAHandler takes UnitOfWork, so without it no handler of A can be built
+        using var services = Build(configure: s => s.RemoveAll<UnitOfWork>());
+
+        var result = await services.GetRequiredService<ICommandDispatcher>().SendAsync(new RaiseOneCommand());
+
+        var line = Lines.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True);
+            Assert.That(line.Level, Is.EqualTo(LogLevel.Error));
+            Assert.That(line.Exception, Is.TypeOf<InvalidOperationException>());
+            Assert.That(line.Exception!.Message, Does.Contain(nameof(UnitOfWork)));
+            Assert.That(ValueOf(line.State, "EventHandler"), Is.EqualTo("IEventHandler<A>"));
+            Assert.That(line.Message, Is.EqualTo($"IEventHandler<A> failed handling A raised by {nameof(RaiseOneCommand)}."));
+        });
+    }
+
+    [Test]
+    public async Task Throwing_provider_on_the_failure_entry_keeps_the_success_reply()
+    {
+        probe.FirstAThrows = true;
+        var recording = new RecordingLoggerProvider();
+        using var factory = new LoggerFactory([new ThrowingLoggerProvider(Category), recording]);
+        await using var services = new ServiceCollection()
+            .AddSingleton(probe)
+            .AddScoped<UnitOfWork>()
+            .AddSingleton<ILoggerFactory>(factory)
+            .AddCommandeerCqrs(typeof(EventBehaviorTests).Assembly)
+            .BuildServiceProvider();
+
+        var result = await services.GetRequiredService<ICommandDispatcher>().SendAsync(new RaiseTwoCommand());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True, result.IsFailure ? result.Error.Message : "");
+            Assert.That(probe.Calls, Is.EqualTo(new[] { "handler", "Second:A(1)", "B(2)" }));
+            Assert.That(recording.Entries.Where(e => e.Category == "Commandeer.Cqrs.ExceptionBehavior"), Is.Empty);
+        });
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task App_registered_event_collector_is_refused(bool beforeCqrs)
+    {
+        Action<IServiceCollection> register = s => s.AddScoped<IEventCollector, MyCollector>();
+        using var services = beforeCqrs ? Build(before: register) : Build(configure: register);
+
+        var result = await services.GetRequiredService<ICommandDispatcher>().SendAsync(new RaiseOneCommand());
+
+        var fault = logs.Entries.Single(e => e.Category == "Commandeer.Cqrs.ExceptionBehavior");
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Error.Code, Is.EqualTo(Error.UnexpectedCode));
+            Assert.That(fault.Exception, Is.TypeOf<InvalidOperationException>());
+            Assert.That(fault.Exception!.Message, Is.EqualTo(
+                "IEventCollector is registered by the app as MyCollector, so its events would never be published; " +
+                "remove that registration: AddCommandeerCqrs registers the collector."));
+            Assert.That(probe.Calls, Is.Empty, "no handler ran");
+        });
+    }
+
     public enum FailMode
     {
         Conflict,
@@ -273,6 +428,10 @@ public sealed class EventBehaviorTests
         public List<(string Who, UnitOfWork Unit)> UnitsSeen { get; } = [];
 
         public List<CancellationToken> TokensSeen { get; } = [];
+
+        public int Attempts { get; set; }
+
+        public List<int> Parallel { get; } = [];
     }
 
     /// <summary>A scoped service the command handler and an event handler both take.</summary>
@@ -434,6 +593,127 @@ public sealed class EventBehaviorTests
             events.Raise(new A(1));
             await probe.Caller.CancelAsync();
             return Unit.Value;
+        }
+    }
+
+    public enum AttemptMode
+    {
+        Conflict,
+        Throw,
+        Succeed,
+        Nested,
+    }
+
+    private sealed record C(int N) : IEvent;
+
+    private sealed record AttemptCommand(AttemptMode Mode) : ICommand;
+
+    private sealed record NestedRaiseCommand(int N) : ICommand;
+
+    private sealed record ParallelCommand(int Count) : ICommand;
+
+    /// <summary>
+    /// Raises <see cref="A"/> with its attempt number (or has a nested command raise it) and, unless the mode is
+    /// <see cref="AttemptMode.Succeed"/>, fails its first attempt.
+    /// </summary>
+    private sealed class AttemptHandler(Probe probe, IEventCollector events, ICommandDispatcher commands)
+        : ICommandHandler<AttemptCommand>
+    {
+        public async Task<Result<Unit>> HandleAsync(AttemptCommand command, CancellationToken cancellationToken = default)
+        {
+            var n = ++probe.Attempts;
+            if (command.Mode == AttemptMode.Nested)
+                await commands.SendAsync(new NestedRaiseCommand(n), cancellationToken);
+            else
+                events.Raise(new A(n));
+            probe.Calls.Add($"handler:{n}");
+            if (n > 1 || command.Mode == AttemptMode.Succeed)
+                return Unit.Value;
+            if (command.Mode == AttemptMode.Throw)
+                throw new InvalidOperationException("attempt broke");
+            return Error.Conflict("busy");
+        }
+    }
+
+    private sealed class NestedRaiseHandler(IEventCollector events) : ICommandHandler<NestedRaiseCommand>
+    {
+        public Task<Result<Unit>> HandleAsync(NestedRaiseCommand command, CancellationToken cancellationToken = default)
+        {
+            events.Raise(new A(command.N));
+            return Task.FromResult<Result<Unit>>(Unit.Value);
+        }
+    }
+
+    private sealed class ParallelHandler(IEventCollector events) : ICommandHandler<ParallelCommand>
+    {
+        public async Task<Result<Unit>> HandleAsync(ParallelCommand command, CancellationToken cancellationToken = default)
+        {
+            await Task.WhenAll(Enumerable.Range(1, command.Count).Select(i => Task.Run(() => events.Raise(new C(i)))));
+            return Unit.Value;
+        }
+    }
+
+    private sealed class CHandler(Probe probe) : IEventHandler<C>
+    {
+        public Task HandleAsync(C @event, CancellationToken cancellationToken = default)
+        {
+            probe.Parallel.Add(@event.N);
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Order 0: calls <c>next</c> again when the first attempt fails or throws, up to 2 attempts.</summary>
+    private sealed class RetryBehavior<TRequest> : IPipelineBehavior<TRequest, Unit> where TRequest : IRequest<Unit>
+    {
+        public async Task<Result<Unit>> HandleAsync(
+            TRequest request, Func<Task<Result<Unit>>> next, CancellationToken cancellationToken)
+        {
+            try
+            {
+                var first = await next();
+                if (first.IsSuccess)
+                    return first;
+            }
+            catch (InvalidOperationException)
+            {
+                // retried below
+            }
+
+            return await next();
+        }
+    }
+
+    /// <summary>Order 0: turns a failed attempt into a success.</summary>
+    private sealed class SwallowBehavior<TRequest> : IPipelineBehavior<TRequest, Unit> where TRequest : IRequest<Unit>
+    {
+        public async Task<Result<Unit>> HandleAsync(
+            TRequest request, Func<Task<Result<Unit>>> next, CancellationToken cancellationToken)
+        {
+            await next();
+            return Unit.Value;
+        }
+    }
+
+    /// <summary>Order 10: turns the first attempt's success into a failure.</summary>
+    private sealed class FailFirstBehavior<TRequest> : IPipelineBehavior<TRequest, Unit> where TRequest : IRequest<Unit>
+    {
+        private int _calls;
+
+        public int Order => 10;
+
+        public async Task<Result<Unit>> HandleAsync(
+            TRequest request, Func<Task<Result<Unit>>> next, CancellationToken cancellationToken)
+        {
+            var result = await next();
+            return ++_calls == 1 ? Error.Conflict("save failed") : result;
+        }
+    }
+
+    /// <summary>An app's own collector, which <c>AddCommandeerCqrs</c> refuses.</summary>
+    private sealed class MyCollector : IEventCollector
+    {
+        public void Raise(IEvent @event)
+        {
         }
     }
 

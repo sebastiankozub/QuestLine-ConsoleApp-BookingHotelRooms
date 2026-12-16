@@ -16,12 +16,17 @@ namespace Commandeer.Cqrs;
 /// <remarks>
 /// It runs inside <see cref="ValidationBehavior{TRequest, TResponse}"/> and outside the app's behaviours, so events are
 /// published only when the result leaving those behaviours and the handler is a success; a failure or an exception
-/// drops them with the request's <see cref="EventCollector.Segment"/>. A command nested in another command, directly
-/// or through a query, leaves its events to that command, so they wait for its success (design 4.4). Events go out
-/// in raise order, each to its handlers in registration order, resolved from the request's scope and called with
-/// <see cref="CancellationToken.None"/>, since the command's change has already happened. An exception of an event
-/// handler is logged at <see cref="LogLevel.Error"/> under <see cref="Category"/> and does not stop the other
-/// handlers or change the command's result. A query's events are never published.
+/// drops them with the request's <see cref="EventCollector.Segment"/>, and an attempt of an app behaviour that failed
+/// (a retry, or a failure the behaviour swallowed) drops its own (<see cref="EventCollector.AttemptAsync{T}"/>). A
+/// command nested in another command, directly or through a query, leaves its events to that command, so they wait
+/// for its success (design 4.4). Events go out in raise order, each to its handlers in registration order, resolved
+/// from the request's scope and called with <see cref="CancellationToken.None"/>, since the command's change has
+/// already happened. An exception of an event handler is logged at <see cref="LogLevel.Error"/> under
+/// <see cref="Category"/> and does not stop the other handlers or change the command's result; a logging provider
+/// that throws on that entry is ignored (D46). A query's events are never published. An <see cref="IEventCollector"/>
+/// the app registered itself would never be published, so every request then fails with an
+/// <see cref="InvalidOperationException"/>, which <see cref="ExceptionBehavior{TRequest, TResponse}"/> turns into
+/// <see cref="Error.UnexpectedCode"/>.
 /// </remarks>
 /// <typeparam name="TRequest">The request type.</typeparam>
 /// <typeparam name="TResponse">The handler's response type.</typeparam>
@@ -58,9 +63,15 @@ internal sealed class EventBehavior<TRequest, TResponse>(
     /// <param name="next">The app's behaviours and the handler.</param>
     /// <param name="cancellationToken">The caller's token; not passed on to event handlers.</param>
     /// <returns>What <paramref name="next"/> returned.</returns>
+    /// <exception cref="InvalidOperationException">The app registered its own <see cref="IEventCollector"/>.</exception>
     public async Task<Result<TResponse>> HandleAsync(
         TRequest request, Func<Task<Result<TResponse>>> next, CancellationToken cancellationToken)
     {
+        var collector = services.GetService<IEventCollector>();
+        if (!ReferenceEquals(collector, events))
+            throw new InvalidOperationException(
+                $"IEventCollector is registered by the app as {collector?.GetType().Name}, so its events would never be published; remove that registration: AddCommandeerCqrs registers the collector.");
+
         var segment = events.Open(IsCommand);
         try
         {
@@ -79,14 +90,40 @@ internal sealed class EventBehavior<TRequest, TResponse>(
         }
     }
 
-    /// <summary>Logs one event handler's failure, if the app has logging.</summary>
-    /// <param name="handler">The type of the handler that threw.</param>
+    /// <summary>
+    /// Logs one event handler's failure, if the app has logging; a provider that throws is ignored, so it never
+    /// changes the command's reply (D46).
+    /// </summary>
+    /// <param name="handler">The type of the handler that threw, or <see cref="IEventHandler{TEvent}"/> when the
+    /// handlers could not be resolved.</param>
     /// <param name="event">The event it was handling.</param>
     /// <param name="exception">What it threw.</param>
     private void Report(Type handler, IEvent @event, Exception exception)
     {
-        if (_logger is not null)
-            LogFailure(_logger, handler.Name, @event.GetType().Name, typeof(TRequest).Name, exception);
+        if (_logger is null)
+            return;
+
+        try
+        {
+            LogFailure(_logger, ReadableName(handler), @event.GetType().Name, typeof(TRequest).Name, exception);
+        }
+        catch (Exception)
+        {
+            // a broken logging provider has nowhere else to be reported (D46)
+        }
+    }
+
+    /// <summary>A type's name as C# writes it: <c>IEventHandler&lt;A&gt;</c> rather than <c>IEventHandler`1</c>.</summary>
+    /// <param name="type">The type to name.</param>
+    /// <returns>The plain name of a non-generic type; the name with its type arguments otherwise.</returns>
+    private static string ReadableName(Type type)
+    {
+        if (!type.IsGenericType)
+            return type.Name;
+
+        var name = type.Name;
+        var tick = name.IndexOf('`');
+        return $"{(tick < 0 ? name : name[..tick])}<{string.Join(", ", type.GetGenericArguments().Select(ReadableName))}>";
     }
 }
 

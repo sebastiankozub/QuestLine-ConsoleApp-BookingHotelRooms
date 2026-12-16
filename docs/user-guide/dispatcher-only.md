@@ -156,10 +156,19 @@ internal sealed class OrderTotals(ITotalsStore totals) : IEventHandler<OrderPlac
 ```
 
 - `AddCommandeerCqrs` finds every `IEventHandler<T>` in the scanned assemblies; an event may have any number
-  of them. `IEventCollector` is registered for you, one per request's scope.
+  of them. `IEventCollector` is registered for you, one per request's scope. Do **not** register your own: its
+  events would never be published, so every request then fails with `Unexpected`, and the logged
+  `InvalidOperationException` reads "IEventCollector is registered by the app as MyCollector, so its events
+  would never be published; remove that registration: AddCommandeerCqrs registers the collector."
 - Commandeer's `EventBehavior` at `Order` -100 publishes the events **after the command succeeded and its
   result passed your behaviours** (which run inside it, at 0): an app behaviour that saves after the command
   has saved before any event handler runs, and if it returns a failure the events are dropped.
+- Each call of the `next` your behaviour gets is an **attempt**. An attempt that fails or throws drops the
+  events raised in it, those of the commands nested in it included, even when your behaviour then retries it
+  or turns the failure into a success: a retrying behaviour publishes only the events of the attempt that
+  succeeded, once, and one that swallows a failed attempt publishes nothing.
+- A handler may raise events from tasks it runs in parallel (`Task.WhenAll`, `Parallel.ForEachAsync`) and
+  awaits before it returns; every event is kept.
 - Events go out in the order they were raised, each to its handlers in registration order. Only handlers of
   the event's **exact type** run: an `IEventHandler<IEvent>` does not receive every event.
 - Event handlers run in the **command's DI scope**, so they share its scoped services (a unit of work, a
@@ -169,7 +178,9 @@ internal sealed class OrderTotals(ITotalsStore totals) : IEventHandler<OrderPlac
   events still run. With an `ILoggerFactory` the exception is logged at Error, category
   `Commandeer.Cqrs.EventBehavior`: "OrderTotals failed handling OrderPlaced raised by PlaceOrderCommand."
   (template `{EventHandler} failed handling {EventName} raised by {RequestName}.`). When the event's handlers
-  cannot be built (a missing dependency), that is logged the same way and none of that event's handlers run.
+  cannot be built (a missing dependency), that is logged the same way, naming `IEventHandler<OrderPlaced>`, and
+  none of that event's handlers run. A logging provider that throws on this entry is ignored: the reply stays
+  the command's.
 - A command that fails, whether its handler returns a failure or throws, publishes nothing. Events raised
   while a **query** is handled are never published.
 - Raising an event from an event handler is refused: `Raise` throws `InvalidOperationException`, which is
@@ -250,7 +261,7 @@ failure.
 |---|---|
 | `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher` | one singleton behind all three |
 | handlers, event handlers, validators | transient, resolved in the request's scope |
-| `IEventCollector` | scoped: one per top-level request, shared by the requests nested in it |
+| `IEventCollector` | scoped: one per top-level request, shared by the requests nested in it; registered by `AddCommandeerCqrs` only, an app's own is refused |
 | behaviours (`AddCommandeerBehavior`) | scoped: new instances per request, resolved in its scope |
 | `CqrsOptions` | one singleton instance per service collection |
 

@@ -40,8 +40,11 @@ public static class CqrsServiceCollectionExtensions
     /// one <see cref="Error.ValidationCode"/> failure before any behaviour with a higher order or the handler runs. The
     /// event behaviour runs inside that, at <see cref="BehaviorOrder.Event"/>: once a command's result leaving the
     /// app's behaviours is a success, the events its handler raised are published in raise order to their handlers,
-    /// and a handler that throws is logged without changing the command's result. A second call adds none of the
-    /// built-ins again.
+    /// and a handler that throws is logged without changing the command's result; each call of the <c>next</c> an app
+    /// behaviour receives is an attempt, and one that fails or throws drops its events even when the behaviour retries
+    /// or swallows it. The collector is this call's to register: an <see cref="IEventCollector"/> the app registers
+    /// itself, before or after this call, makes every request fail with <see cref="Error.UnexpectedCode"/>. A second
+    /// call adds none of the built-ins again.
     /// </remarks>
     /// <param name="services">The collection to add to.</param>
     /// <param name="assemblies">Where to look for handlers, event handlers and validators; duplicates are

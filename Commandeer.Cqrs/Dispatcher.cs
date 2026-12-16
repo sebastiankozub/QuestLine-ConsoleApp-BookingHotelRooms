@@ -173,9 +173,16 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory, CqrsOptions?
 
     private sealed class Invoker<TRequest, TResponse> : Invoker<TResponse> where TRequest : IRequest<TResponse>
     {
+        /// <summary>
+        /// Builds the pipeline and runs it. The <c>next</c> each behaviour inside
+        /// <see cref="BehaviorOrder.Event"/> receives is wrapped in <see cref="EventCollector.AttemptAsync{T}"/>, so
+        /// every call of it is an attempt whose events are dropped when it fails (F27); without a registered
+        /// <see cref="EventCollector"/> it is passed on as it is.
+        /// </summary>
         public override async Task<Result<TResponse>> InvokeAsync(IRequest<TResponse> request, IServiceProvider services, CancellationToken cancellationToken)
         {
             var typedRequest = (TRequest)request;
+            var collector = services.GetService<EventCollector>();
 
             Func<Task<Result<TResponse>>> next = () => CallHandlerAsync(typedRequest, services, cancellationToken);
 
@@ -183,7 +190,10 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory, CqrsOptions?
             var behaviors = services.GetServices<IPipelineBehavior<TRequest, TResponse>>().OrderBy(b => b.Order);
             foreach (var behavior in behaviors.Reverse())
             {
-                var inner = next;
+                var step = next;
+                Func<Task<Result<TResponse>>> inner = collector is not null && behavior.Order > BehaviorOrder.Event
+                    ? () => collector.AttemptAsync(step)
+                    : step;
                 next = () => behavior.HandleAsync(typedRequest, inner, cancellationToken);
             }
 
