@@ -12,9 +12,10 @@ namespace Commandeer.Cqrs;
 public static class CqrsServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the dispatcher, the built-in <see cref="ExceptionBehavior{TRequest, TResponse}"/> and
-    /// <see cref="ValidationBehavior{TRequest, TResponse}"/>, and every handler and FluentValidation validator found in
-    /// <paramref name="assemblies"/>. A request may have one handler only.
+    /// Registers the dispatcher, the built-in <see cref="ExceptionBehavior{TRequest, TResponse}"/>,
+    /// <see cref="LoggingBehavior{TRequest, TResponse}"/> and <see cref="ValidationBehavior{TRequest, TResponse}"/>, and
+    /// every handler and FluentValidation validator found in <paramref name="assemblies"/>. A request may have one
+    /// handler only.
     /// </summary>
     /// <remarks>
     /// One singleton dispatcher is registered behind <see cref="ICommandDispatcher"/>,
@@ -30,10 +31,12 @@ public static class CqrsServiceCollectionExtensions
     /// exception behaviour wraps every request at <see cref="BehaviorOrder.Exception"/>: a fault becomes an
     /// <see cref="Error.UnexpectedCode"/> failure with an id that is logged with the exception through the app's
     /// <c>ILoggerFactory</c>, if it registers one, and the caller's cancellation becomes an
-    /// <see cref="Error.CancelledCode"/> failure. The validation behaviour runs inside it, at
+    /// <see cref="Error.CancelledCode"/> failure. The logging behaviour runs inside it, at
+    /// <see cref="BehaviorOrder.Logging"/>: with an <c>ILoggerFactory</c>, each request ends with one line naming the
+    /// request, its outcome code and its duration, never its fields. The validation behaviour runs inside that, at
     /// <see cref="BehaviorOrder.Validation"/>: every validator of the request runs, and all their failures come back in
     /// one <see cref="Error.ValidationCode"/> failure before any behaviour with a higher order or the handler runs. A
-    /// second call adds neither built-in again.
+    /// second call adds none of the built-ins again.
     /// </remarks>
     /// <param name="services">The collection to add to.</param>
     /// <param name="assemblies">Where to look for handlers and validators; duplicates are ignored.</param>
@@ -46,6 +49,7 @@ public static class CqrsServiceCollectionExtensions
         services.AddSingleton<ICommandDispatcher>(provider => provider.GetRequiredService<Dispatcher>());
         services.AddSingleton<IQueryDispatcher>(provider => provider.GetRequiredService<Dispatcher>());
         services.TryAddEnumerable(ServiceDescriptor.Scoped(typeof(IPipelineBehavior<,>), typeof(ExceptionBehavior<,>)));
+        services.TryAddEnumerable(ServiceDescriptor.Scoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>)));
         services.TryAddEnumerable(ServiceDescriptor.Scoped(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>)));
 
         var types = assemblies

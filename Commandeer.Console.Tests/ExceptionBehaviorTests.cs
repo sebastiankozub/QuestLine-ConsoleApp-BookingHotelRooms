@@ -83,7 +83,7 @@ public sealed class ExceptionBehaviorTests
         var result = await services.GetRequiredService<IQueryDispatcher>().QueryAsync(new FaultQuery());
 
         var id = IdOf(result);
-        var entry = logs.Entries.Single(e => e.Level == LogLevel.Error);
+        var entry = logs.Entries.Single(e => e.Category == ExceptionBehavior<FaultQuery, int>.Category && e.Level == LogLevel.Error);
         Assert.Multiple(() =>
         {
             Assert.That(entry.Exception, Is.SameAs(probe.Thrown));
@@ -181,7 +181,8 @@ public sealed class ExceptionBehaviorTests
         var result = await services.GetRequiredService<IQueryDispatcher>().QueryAsync(new FaultQuery());
 
         IdOf(result);
-        Assert.That(logs.Entries.Count(e => e.Level == LogLevel.Error), Is.EqualTo(1));
+        Assert.That(logs.Entries.Count(e => e.Category == ExceptionBehavior<FaultQuery, int>.Category && e.Level == LogLevel.Error),
+            Is.EqualTo(1));
     }
 
     [Test]
@@ -236,14 +237,14 @@ public sealed class ExceptionBehaviorTests
     }
 
     private sealed record LogEntry(
-        LogLevel Level, string Message, IReadOnlyList<KeyValuePair<string, object?>> State, Exception? Exception);
+        string Category, LogLevel Level, string Message, IReadOnlyList<KeyValuePair<string, object?>> State, Exception? Exception);
 
     /// <summary>Records every entry of every logger it creates; Logging Abstractions only.</summary>
     private sealed class RecordingLoggerFactory : ILoggerFactory
     {
         public List<LogEntry> Entries { get; } = [];
 
-        public ILogger CreateLogger(string categoryName) => new RecordingLogger(Entries);
+        public ILogger CreateLogger(string categoryName) => new RecordingLogger(Entries, categoryName);
 
         public void AddProvider(ILoggerProvider provider)
         {
@@ -254,7 +255,7 @@ public sealed class ExceptionBehaviorTests
         }
     }
 
-    private sealed class RecordingLogger(List<LogEntry> entries) : ILogger
+    private sealed class RecordingLogger(List<LogEntry> entries, string category) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -265,7 +266,7 @@ public sealed class ExceptionBehaviorTests
         {
             var pairs = state as IReadOnlyList<KeyValuePair<string, object?>> ?? [];
             lock (entries)
-                entries.Add(new LogEntry(logLevel, formatter(state, exception), pairs.ToList(), exception));
+                entries.Add(new LogEntry(category, logLevel, formatter(state, exception), pairs.ToList(), exception));
         }
     }
 

@@ -67,6 +67,25 @@ public sealed class TestHostProcessTests
         });
     }
 
+    /// <summary>
+    /// The built-in logging behaviour (C5) logs each request through the host's default logging; the test host sends
+    /// its console logs to stderr, as hosting.md tells an app whose stdout a script parses.
+    /// </summary>
+    [Test]
+    public async Task P_run_logs_each_request_to_stderr()
+    {
+        var counted = await RunAsync("-p", "Count()");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(counted.Code, Is.EqualTo(0), counted.Error);
+            var lines = counted.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            Assert.That(lines, Has.Length.EqualTo(1), "stdout is the JSON line");
+            Assert.That(JsonDocument.Parse(lines[0]).RootElement.GetProperty("value").GetInt32(), Is.EqualTo(1));
+            Assert.That(counted.Error, Does.Contain("CountQuery ended with Succeeded"));
+        });
+    }
+
     /// <summary>The account the app runs under in R11's test, and the operators group its pipe admits (design
     /// D35).</summary>
     private const string AppAccount = "commandeer-app";

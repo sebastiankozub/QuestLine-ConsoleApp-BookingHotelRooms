@@ -28,7 +28,7 @@ State as of December 2026.
 | Rules run before the handler | ✅ | FluentValidation's `AbstractValidator<T>`, found by the scan, run by the built-in `ValidationBehavior`; all failures at once (C4) |
 | Handlers know nothing about the console | ✅ | the session sends; the app's shell only displays |
 | Handlers depend on ports the app defines | ✅ | any service registered in DI |
-| Cross-cutting behaviour written once | 🟡 | an app's `IPipelineBehavior<TRequest, TResponse>`, registered with `AddCommandeerBehavior` (C2); exceptions and cancellation in the built-in `ExceptionBehavior` (C3); validation in the built-in `ValidationBehavior` (C4); logging still to come (C5) |
+| Cross-cutting behaviour written once | 🟡 | an app's `IPipelineBehavior<TRequest, TResponse>`, registered with `AddCommandeerBehavior` (C2); exceptions and cancellation in the built-in `ExceptionBehavior` (C3); validation in the built-in `ValidationBehavior` (C4); one log line per request in the built-in `LoggingBehavior` (C5) |
 | Commands can announce what happened | ❌ | no events (C6) |
 
 ### 1.2 Left to the application
@@ -129,7 +129,9 @@ request → Exception → Logging → Validation → [app's own behaviours] → 
   found by scanning runs, and all failures come back in one `Error.Validation` whose details name each
   field (C4). Commandeer's own `IValidator<T>` is removed; the booking validators and `BookingRules`
   became `AbstractValidator<T>` classes.
-* `LoggingBehavior` records request name, outcome and duration (C5).
+* ✅ `LoggingBehavior` at -300 logs one line per request with its name, outcome code and duration, at
+  Information on success, Warning for an expected failure and Error for `Unexpected`, never with the request's
+  fields (C5).
 
 Behaviours see whether a request is a command or a query, so an app's own behaviour can act on commands
 only. Saving after each successful command is one example; it belongs to the app, not the framework.

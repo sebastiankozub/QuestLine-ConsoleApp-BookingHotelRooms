@@ -60,6 +60,15 @@ All three are **the same singleton**, so the pipeline below is identical whichev
   run outside, -399 or higher to run inside.
 - Validation runs inside `ExceptionBehavior`, so an exception thrown by a validator (in a rule or its
   constructor) is `Unexpected` too.
+- When the app registers an `ILoggerFactory` (a generic host always does), Commandeer's `LoggingBehavior` at
+  `Order` -300 logs **one line per request**, category `Commandeer.Cqrs.LoggingBehavior`:
+  "BookRoom ended with NotFound in 3 ms." (template `{RequestName} ended with {Outcome} in {DurationMs} ms.`,
+  written inside a scope holding the same three properties). `Outcome` is `Succeeded` or the error's code;
+  the line is at Information on success, Error for `Unexpected` and Warning for any other failure, your own
+  codes included. It never logs the request's fields or the error's message, since a message may quote a
+  field. A fault gives this Error line and `ExceptionBehavior`'s entry, which carries the exception and its
+  id. Without an `ILoggerFactory` nothing is logged. To quieten it, set the `Commandeer.Cqrs` category to
+  Warning in your logging configuration.
 - A request with no handler gives an `Unexpected` failure. `AddCommandeerCqrs` throws at registration if a
   request has two handlers; calling it again with the same assembly changes nothing.
 
@@ -95,7 +104,8 @@ services
 - `Order` decides where it runs: lower runs further outside. It defaults to 0, which is inside Commandeer's
   own behaviours (exceptions, logging, validation, events, all below 0), so your behaviour sees only valid
   requests. A behaviour below -200 runs outside validation: it also sees invalid requests and their
-  `Validation` failures. Declare `public int Order => -500;` in your class to run outside them all. Equal
+  `Validation` failures. One between -400 and -300 runs outside logging: what it returns without calling
+  `next` is not logged. Declare `public int Order => -500;` in your class to run outside them all. Equal
   orders run in registration order.
 - A closed behaviour applies to its own request type only: `IPipelineBehavior<IAuditable, Unit>` does not
   wrap a request that implements `IAuditable`. To wrap a family of requests, write an open generic with a

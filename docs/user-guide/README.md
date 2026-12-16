@@ -55,7 +55,7 @@ A library that only declares requests and handlers needs `Commandeer.Cqrs.Abstra
  ConsoleCommands        name lookup (ignoring case, aliases too) → arguments bound to the constructor
         │               → new SearchQuery("H1", 30, "SGL")
         ▼
- IDispatcher            new DI scope → behaviours, validation among them (-200) → the one handler
+ IDispatcher            new DI scope → behaviours: exceptions (-400), logging (-300), validation (-200) → the one handler
         │               → Result<SearchResponse>
         ▼
  SessionOutcome         line, kind, request, Result<object> with the handler's C# value

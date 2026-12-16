@@ -155,8 +155,17 @@ await app.RunOrProcessAsync(args);
 
 ## Logging in a `-p` run
 
-The generic host's default console logger writes to stdout. A handler that logs during a `-p` run puts its log lines
-between the JSON lines. If a script parses stdout, send logging elsewhere in your app's logging setup.
+The generic host's default console logger writes to stdout. Commandeer itself logs one Information line per request
+("CountQuery ended with Succeeded in 2 ms.", see [dispatcher-only.md](dispatcher-only.md)), and a handler that logs
+adds its own, so during a `-p` run these lines land between the JSON lines. If a script parses stdout, send the
+console logger to stderr:
+
+```csharp
+builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);   // every level to stderr
+```
+
+or in appsettings.json `"Logging": { "Console": { "LogToStandardErrorThreshold": "Trace" } }`. To drop only
+Commandeer's per-request lines instead, raise the category: `"Logging": { "LogLevel": { "Commandeer.Cqrs": "Warning" } }`.
 
 ## Not yet
 

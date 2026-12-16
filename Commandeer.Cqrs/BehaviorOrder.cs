@@ -14,7 +14,10 @@ internal static class BehaviorOrder
     /// </summary>
     public const int Exception = -400;
 
-    /// <summary>Logs each request and its outcome (C5).</summary>
+    /// <summary>
+    /// <see cref="LoggingBehavior{TRequest, TResponse}"/>: logs one line per request with its name, outcome code and
+    /// duration; inside the exception behaviour, so it sees faults as exceptions.
+    /// </summary>
     public const int Logging = -300;
 
     /// <summary>
