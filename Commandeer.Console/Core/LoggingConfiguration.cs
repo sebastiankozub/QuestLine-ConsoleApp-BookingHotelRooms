@@ -40,7 +40,11 @@ internal sealed class LoggingConfiguration(IConfiguration configuration) : IConf
         }
     }
 
-    /// <summary>Reads one level by name, ignoring case; numbers and combinations are not levels.</summary>
+    /// <summary>
+    /// Reads one level by name, ignoring case and the spaces around it. Numbers such as "2" are refused on purpose,
+    /// although .NET's own configuration accepts them (owner's decision, design D45); the message quotes the trimmed
+    /// value, the text that was compared.
+    /// </summary>
     /// <param name="setting">The setting under <see cref="Section"/>.</param>
     /// <returns>The level it names.</returns>
     /// <exception cref="InvalidOperationException">The value is not the name of a <see cref="LogLevel"/>.</exception>
@@ -51,6 +55,6 @@ internal sealed class LoggingConfiguration(IConfiguration configuration) : IConf
             return Enum.Parse<LogLevel>(name);
 
         throw new InvalidOperationException(
-            $"{setting.Path} is '{setting.Value}', which is not a log level ({string.Join(", ", LevelNames)}).");
+            $"{setting.Path} is '{value}', which is not a log level ({string.Join(", ", LevelNames)}).");
     }
 }

@@ -149,9 +149,10 @@ Levels can also come from `app.Configuration`, under `Logging:LogLevel`, read wh
 ```
 
 `Default` is for every category, any other key for the categories it starts, and the longer key wins. Level names
-ignore case. A filter added in code wins over configuration at the same category. Provider sections such as
-`Logging:Console` are not read: set provider options in code. `app.Services.AddLogging(...)` configures the same
-logging as `app.Logging`.
+ignore case and the spaces around them. Levels are names only: a number such as "2", which a generic host accepts,
+stops the app at startup, so change numbers to names in a config.json copied from such an app. A filter added in code
+wins over configuration at the same category. Provider sections such as `Logging:Console` are not read: set provider
+options in code. `app.Services.AddLogging(...)` configures the same logging as `app.Logging`.
 
 ## What fails at startup
 
@@ -162,7 +163,8 @@ logging as `app.Logging`.
 - an alias in `app.Aliases` names a command that doesn't exist
 - a request has more than one public constructor, or a constructor parameter can't be bound from text
 - a command has no handler (the message names the interface to implement) or has two handlers
-- a value under `Logging:LogLevel` in `app.Configuration` is not a log level name (`Trace` to `Critical`, or `None`)
+- a value under `Logging:LogLevel` in `app.Configuration` is not a log level name (`Trace` to `Critical`, or `None`);
+  a number such as "2" is refused too, on purpose, and the message quotes the value without the spaces around it
 
 Catch the exception in `Main`, print it and return a non-zero exit code, as the sample app's
 `ConsoleBookingAppEntry` does.

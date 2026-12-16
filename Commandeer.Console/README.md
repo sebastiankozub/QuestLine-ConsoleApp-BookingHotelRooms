@@ -322,7 +322,9 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
   (`AddFilter`, which wins at the same category) or from `Logging:LogLevel` in `app.Configuration`, read when the app
   is built: `Default` for every category, other keys for the categories they start, names ignoring case. A value that
   is not a level stops `RunAsync`, `BuildSessionAsync` and a `-p` run with an `InvalidOperationException` before `OnStart`.
-  Provider sections such as `Logging:Console` are not read. The booking sample logs its warnings to stderr.
+  Provider sections such as `Logging:Console` are not read. The booking sample logs its warnings to stderr. Since F30
+  the message quotes the value without the spaces around it, and a number such as "2", which a generic host accepts,
+  is refused on purpose (names only).
 
 * Ctrl+C (A2, design D37): at the prompt it cancels the running line, whose outputs show `Cancelled` "BookRoom was
   cancelled.", and the prompt comes back; at an idle prompt the first press writes "Press Ctrl+C again to exit." and a
@@ -566,7 +568,7 @@ of the first four ends in a sample you can run:
    sample, an ordinary minimal API that gains Commandeer in a few lines and shares its singletons with the handlers
    (done, W1), with a chart page fed by `GET /api/forecast` through the same handler (done, W2), and driven by `-r`
    and `-p` from real processes in tests (done, W3).
-5. Then the pipeline behaviours (M5), startup configuration in `Commandeer.App` (M6), richer command parameters
+5. Then the pipeline behaviours (done, M5), startup configuration in `Commandeer.App` (M6), richer command parameters
    (M7), NuGet packages and a template (M8), events with `-r --watch` (M9), and a polished booking console
    (M10). Optional: live views that redraw the console (`Watch`, `Tail`, an app's own view, A12).
 6. Outside the milestones: Hotel California, a second console sample in docker compose where a background

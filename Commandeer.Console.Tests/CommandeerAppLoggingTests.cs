@@ -225,6 +225,57 @@ public sealed class CommandeerAppLoggingTests
     }
 
     [Test]
+    public void Unknown_level_message_quotes_the_trimmed_value()
+    {
+        var app = CreateApp("Note(x)");
+        Configure(app, ("Logging:LogLevel:Default", " Loud "));
+
+        var failure = Assert.ThrowsAsync<InvalidOperationException>(() => Run(app));
+
+        Assert.That(failure!.Message, Is.EqualTo(
+            "Logging:LogLevel:Default is 'Loud', which is not a log level (Trace, Debug, Information, Warning, Error, Critical, None)."));
+    }
+
+    [Test]
+    public async Task Level_with_spaces_around_it_is_read()
+    {
+        var app = CreateApp("Note(x)", "MissingHotel()");
+        app.Logging.AddProvider(_provider);
+        Configure(app, ("Logging:LogLevel:Default", " Warning "));
+
+        await Run(app);
+
+        Assert.That(_provider.Lines.Single().Message, Does.Match(Pattern(nameof(MissingHotelQuery), "NotFound")));
+    }
+
+    [TestCase("Default", "2")]
+    [TestCase(Category, "4")]
+    public void Numeric_level_fails_at_startup(string key, string level)
+    {
+        var message = $"Logging:LogLevel:{key} is '{level}', which is not a log level " +
+            "(Trace, Debug, Information, Warning, Error, Critical, None).";
+        var started = 0;
+
+        var prompt = CreateApp("Note(x)");
+        Configure(prompt, ($"Logging:LogLevel:{key}", level));
+        prompt.OnStart(_ => Task.FromResult(started++));
+        var embedded = CreateApp();
+        Configure(embedded, ($"Logging:LogLevel:{key}", level));
+        embedded.OnStart(_ => Task.FromResult(started++));
+
+        var promptFailure = Assert.ThrowsAsync<InvalidOperationException>(() => Run(prompt));
+        var embeddedFailure = Assert.ThrowsAsync<InvalidOperationException>(
+            () => embedded.BuildSessionAsync(typeof(CommandeerAppLoggingTests).Assembly));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(promptFailure!.Message, Is.EqualTo(message));
+            Assert.That(embeddedFailure!.Message, Is.EqualTo(message));
+            Assert.That(started, Is.Zero, "no OnStart action ran");
+        });
+    }
+
+    [Test]
     public async Task Services_AddLogging_and_Logging_share_one_factory()
     {
         var app = CreateApp("Note(x)");

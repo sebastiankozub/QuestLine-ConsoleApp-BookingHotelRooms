@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Console;
 using Commandeer.Cqrs;
@@ -393,6 +394,29 @@ public class ProcessRunTests
                 Is.EqualTo("--app-account works only with -r: -r \"Command(...)\" --app-account <name>."));
             Assert.That(started, Is.False, "OnStart ran");
             Assert.That(_sink.Outcomes, Is.Empty);
+        });
+    }
+
+    [TestCase("-p", "Note(x)")]
+    [TestCase("-p", "Note(x)", "--output", "json")]
+    public void BadLogLevel_FailsAtStartupBeforeOnStart(params string[] args)
+    {
+        var app = CreateApp(args);
+        app.AddOutput(_sink);
+        app.Configuration.AddInMemoryCollection([new KeyValuePair<string, string?>("Logging:LogLevel:Default", "Loud")]);
+        var started = false;
+        app.OnStart(_ => { started = true; return Task.CompletedTask; });
+
+        var failure = Assert.ThrowsAsync<InvalidOperationException>(() => Run(app));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure!.Message, Is.EqualTo(
+                "Logging:LogLevel:Default is 'Loud', which is not a log level (Trace, Debug, Information, Warning, Error, Critical, None)."));
+            Assert.That(started, Is.False, "OnStart ran");
+            Assert.That(_sink.Outcomes, Is.Empty);
+            Assert.That(_console.ToString(), Is.Empty, "a JSON consumer reads no line");
+            Assert.That(_error.ToString(), Is.Empty);
         });
     }
 
