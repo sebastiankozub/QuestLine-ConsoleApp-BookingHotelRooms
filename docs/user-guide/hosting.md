@@ -166,7 +166,8 @@ builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
 ```
 
 or in appsettings.json `"Logging": { "Console": { "LogToStandardErrorThreshold": "Trace" } }`. To drop only
-Commandeer's per-request lines instead, raise the category: `"Logging": { "LogLevel": { "Commandeer.Cqrs": "Warning" } }`.
+Commandeer's per-request lines instead, raise their category:
+`"Logging": { "LogLevel": { "Commandeer.Cqrs.LoggingBehavior": "Warning" } }`.
 
 ## Not yet
 

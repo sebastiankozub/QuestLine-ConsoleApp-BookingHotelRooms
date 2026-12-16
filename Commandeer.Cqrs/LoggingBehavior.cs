@@ -21,7 +21,9 @@ namespace Commandeer.Cqrs;
 /// fields nor the error's message are logged, since a message may quote a field. A fault or the caller's
 /// cancellation arrives here as an exception: the line names it <see cref="Error.UnexpectedCode"/> or
 /// <see cref="Error.CancelledCode"/> with <see cref="ExceptionBehavior{TRequest, TResponse}"/>'s filter, and the
-/// exception is rethrown without being attached, so the exception behaviour still logs it and makes the reply.
+/// exception is rethrown without being attached, so the exception behaviour still logs it and makes the reply. The
+/// outcome is worked out first and the line written once after it; a logging provider that throws is ignored
+/// (design D46), so a request that succeeded still replies with its success and gives no second line.
 /// </remarks>
 /// <typeparam name="TRequest">The request type.</typeparam>
 /// <typeparam name="TResponse">The handler's response type.</typeparam>
@@ -67,29 +69,34 @@ internal sealed class LoggingBehavior<TRequest, TResponse>(ILoggerFactory? logge
             return await next();
 
         var start = Stopwatch.GetTimestamp();
+        Result<TResponse> result;
         try
         {
-            var result = await next();
-            Write(_logger, result.IsSuccess ? null : result.Error.Code, start);
-            return result;
+            result = await next();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            Write(_logger, Error.CancelledCode, start);
+            TryWrite(_logger, Error.CancelledCode, start);
             throw;
         }
         catch (Exception)
         {
-            Write(_logger, Error.UnexpectedCode, start);
+            TryWrite(_logger, Error.UnexpectedCode, start);
             throw;
         }
+
+        TryWrite(_logger, result.IsSuccess ? null : result.Error.Code, start);
+        return result;
     }
 
-    /// <summary>Writes the request's one line, inside a scope holding its three values.</summary>
+    /// <summary>
+    /// Writes the request's one line, inside a <see cref="RequestLogScope"/> holding its three values. A logging
+    /// provider that throws, from the scope or the line, is ignored, so the request's reply never depends on it.
+    /// </summary>
     /// <param name="logger">The behaviour's logger.</param>
     /// <param name="errorCode">The failure's code; null when the request succeeded.</param>
     /// <param name="start">The <see cref="Stopwatch.GetTimestamp"/> taken before the request ran.</param>
-    private static void Write(ILogger logger, string? errorCode, long start)
+    private static void TryWrite(ILogger logger, string? errorCode, long start)
     {
         var name = typeof(TRequest).Name;
         var durationMs = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
@@ -101,12 +108,34 @@ internal sealed class LoggingBehavior<TRequest, TResponse>(ILoggerFactory? logge
             _ => LogWarning,
         };
 
-        using var scope = logger.BeginScope(new KeyValuePair<string, object?>[]
+        IDisposable? scope = null;
+        try
         {
-            new("RequestName", name),
-            new("Outcome", outcome),
-            new("DurationMs", durationMs),
-        });
-        log(logger, name, outcome, durationMs, null);
+            scope = logger.BeginScope(new RequestLogScope(name, outcome, durationMs));
+        }
+        catch (Exception)
+        {
+            // a broken provider has no other channel to be reported on; the line is still written below
+        }
+
+        try
+        {
+            log(logger, name, outcome, durationMs, null);
+        }
+        catch (Exception)
+        {
+            // as above: the reply stays what the pipeline produced (F26)
+        }
+        finally
+        {
+            try
+            {
+                scope?.Dispose();
+            }
+            catch (Exception)
+            {
+                // as above
+            }
+        }
     }
 }

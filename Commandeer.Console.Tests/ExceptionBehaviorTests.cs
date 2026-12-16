@@ -225,6 +225,30 @@ public sealed class ExceptionBehaviorTests
         });
     }
 
+    [Test]
+    public async Task Throwing_provider_on_the_fault_entry_keeps_the_unexpected_reply()
+    {
+        var recording = new RecordingLoggerProvider();
+        using var factory = new LoggerFactory(
+            [new ThrowingLoggerProvider(ExceptionBehavior<FaultQuery, int>.Category), recording]);
+        await using var services = new ServiceCollection()
+            .AddSingleton(probe)
+            .AddSingleton<ILoggerFactory>(factory)
+            .AddCommandeerCqrs(typeof(ExceptionBehaviorTests).Assembly)
+            .BuildServiceProvider();
+
+        var result = await services.GetRequiredService<IQueryDispatcher>().QueryAsync(new FaultQuery());
+
+        IdOf(result);
+        var lines = recording.Entries.Where(e => e.Category == LoggingBehavior<FaultQuery, int>.Category).ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(lines, Has.Count.EqualTo(1));
+            Assert.That(lines.Select(l => l.Level), Has.All.EqualTo(LogLevel.Error));
+            Assert.That(lines.Select(l => l.Message), Has.All.Contains(Error.UnexpectedCode));
+        });
+    }
+
     /// <summary>What the handlers and behaviours below share with the test.</summary>
     private sealed class Probe
     {

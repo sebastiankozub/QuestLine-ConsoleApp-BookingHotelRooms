@@ -67,13 +67,17 @@ All three are **the same singleton**, so the pipeline below is identical whichev
 - When the app registers an `ILoggerFactory` (a generic host always does), Commandeer's `LoggingBehavior` at
   `Order` -300 logs **one line per request**, category `Commandeer.Cqrs.LoggingBehavior`:
   "BookRoom ended with NotFound in 3 ms." (template `{RequestName} ended with {Outcome} in {DurationMs} ms.`,
-  written inside a scope holding the same three properties). `Outcome` is `Succeeded` or the error's code;
-  the line is at Information on success, Error for `Unexpected` and Warning for any other failure, your own
-  codes included. It never logs the request's fields or the error's message, since a message may quote a
-  field. A fault gives this Error line and `ExceptionBehavior`'s entry, which carries the exception and its
-  id. Without an `ILoggerFactory` nothing is logged. To quieten it, set the `Commandeer.Cqrs` category to
-  Warning in your logging configuration. A `CommandeerApp` always has an `ILoggerFactory`, with no provider
-  until it adds one to `app.Logging`, and reads its levels from `Logging:LogLevel` in `app.Configuration`.
+  written inside a scope holding the same three properties, which the console logger with `IncludeScopes`
+  prints as "=> BookRoom NotFound 3 ms"). `Outcome` is `Succeeded` or the error's code; the line is at
+  Information on success, Error for `Unexpected` and Warning for any other failure, your own codes included.
+  It never logs the request's fields or the error's message, since a message may quote a field. A fault
+  gives this Error line and `ExceptionBehavior`'s entry, which carries the exception and its id. Without an
+  `ILoggerFactory` nothing is logged. A logging provider that throws never changes a request's reply: its
+  exception is ignored and the caller gets what the handler produced. To quieten the line, set the
+  `Commandeer.Cqrs.LoggingBehavior` category to Warning in your logging configuration (raising all of
+  `Commandeer.Cqrs` would also hide other Commandeer entries). A `CommandeerApp` always has an
+  `ILoggerFactory`, with no provider until it adds one to `app.Logging`, and reads its levels from
+  `Logging:LogLevel` in `app.Configuration`.
 - A request with no handler gives an `Unexpected` failure. `AddCommandeerCqrs` throws at registration if a
   request has two handlers; calling it again with the same assembly changes nothing.
 

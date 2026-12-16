@@ -272,6 +272,189 @@ public sealed class LoggingBehaviorTests
         });
     }
 
+    /// <summary>
+    /// A real <see cref="LoggerFactory"/> with a provider that throws on the given category and one that records,
+    /// so Microsoft's <see cref="AggregateException"/> wrapping is what the pipeline meets (F26).
+    /// </summary>
+    private (ServiceProvider Services, LoggerFactory Factory) BuildWithBrokenProvider(
+        RecordingLoggerProvider recording, string brokenCategory, bool throwOnScope = false)
+    {
+        var factory = new LoggerFactory([new ThrowingLoggerProvider(brokenCategory, throwOnScope), recording]);
+        var services = new ServiceCollection()
+            .AddSingleton(probe)
+            .AddSingleton<ILoggerFactory>(factory)
+            .AddCommandeerCqrs(typeof(LoggingBehaviorTests).Assembly)
+            .BuildServiceProvider();
+        return (services, factory);
+    }
+
+    [Test]
+    public async Task Throwing_provider_on_the_success_line_keeps_the_success_reply()
+    {
+        var recording = new RecordingLoggerProvider();
+        var (services, factory) = BuildWithBrokenProvider(recording, Category);
+        using var _ = factory;
+        await using var __ = services;
+
+        var query = await services.GetRequiredService<IQueryDispatcher>().QueryAsync(new OkQuery());
+        var command = await services.GetRequiredService<ICommandDispatcher>().SendAsync(new OkCommand());
+
+        var lines = recording.Entries.Where(e => e.Category == Category).ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(query.IsSuccess, Is.True, query.IsFailure ? query.Error.Message : "");
+            Assert.That(command.IsSuccess, Is.True, command.IsFailure ? command.Error.Message : "");
+            Assert.That(lines, Has.Count.EqualTo(2));
+            Assert.That(lines[0].Message, Does.Match($@"^{nameof(OkQuery)} ended with Succeeded in \d+ ms\.$"));
+            Assert.That(lines[1].Message, Does.Match($@"^{nameof(OkCommand)} ended with Succeeded in \d+ ms\.$"));
+            Assert.That(lines.Select(l => l.Message), Has.None.Contains(Error.UnexpectedCode));
+            Assert.That(recording.Entries.Where(e => e.Category == ExceptionCategory), Is.Empty);
+        });
+    }
+
+    [Test]
+    public async Task Throwing_provider_on_a_failure_line_keeps_the_failure_reply()
+    {
+        var recording = new RecordingLoggerProvider();
+        var (services, factory) = BuildWithBrokenProvider(recording, Category);
+        using var _ = factory;
+        await using var __ = services;
+
+        var result = await services.GetRequiredService<IQueryDispatcher>().QueryAsync(new NotFoundQuery());
+
+        var line = recording.Entries.Single(e => e.Category == Category);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Error, Is.EqualTo(Error.NotFound("no such room")));
+            Assert.That(line.Level, Is.EqualTo(LogLevel.Warning));
+            Assert.That(ValueOf(line.State, "Outcome"), Is.EqualTo(Error.NotFoundCode));
+        });
+    }
+
+    [Test]
+    public async Task Throwing_provider_on_a_fault_line_keeps_the_unexpected_reply()
+    {
+        var recording = new RecordingLoggerProvider();
+        var (services, factory) = BuildWithBrokenProvider(recording, Category);
+        using var _ = factory;
+        await using var __ = services;
+
+        var result = await services.GetRequiredService<IQueryDispatcher>().QueryAsync(new FaultQuery());
+
+        var line = recording.Entries.Single(e => e.Category == Category);
+        var exceptionEntry = recording.Entries.Single(e => e.Category == ExceptionCategory);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Error.Code, Is.EqualTo(Error.UnexpectedCode));
+            Assert.That(result.Error.Message, Does.Match(IdMessage));
+            Assert.That(line.Level, Is.EqualTo(LogLevel.Error));
+            Assert.That(ValueOf(line.State, "Outcome"), Is.EqualTo(Error.UnexpectedCode));
+            Assert.That(exceptionEntry.Exception, Is.SameAs(probe.Thrown));
+            Assert.That(result.Error.Message, Does.Contain((string)ValueOf(exceptionEntry.State, "ErrorId")!));
+        });
+    }
+
+    [Test]
+    public async Task Throwing_provider_on_a_cancelled_line_keeps_the_cancelled_reply()
+    {
+        var recording = new RecordingLoggerProvider();
+        var (services, factory) = BuildWithBrokenProvider(recording, Category);
+        using var _ = factory;
+        await using var __ = services;
+
+        var result = await services.GetRequiredService<IQueryDispatcher>()
+            .QueryAsync(new SlowQuery(), new CancellationToken(canceled: true));
+
+        var line = recording.Entries.Single(e => e.Category == Category);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Error, Is.EqualTo(Error.Cancelled("SlowQuery was cancelled.")));
+            Assert.That(line.Level, Is.EqualTo(LogLevel.Warning));
+            Assert.That(ValueOf(line.State, "Outcome"), Is.EqualTo(Error.CancelledCode));
+        });
+    }
+
+    [Test]
+    public async Task Throwing_scope_keeps_the_reply()
+    {
+        var recording = new RecordingLoggerProvider();
+        var (services, factory) = BuildWithBrokenProvider(recording, Category, throwOnScope: true);
+        using var _ = factory;
+        await using var __ = services;
+
+        var result = await services.GetRequiredService<IQueryDispatcher>().QueryAsync(new OkQuery());
+
+        var lines = recording.Entries.Where(e => e.Category == Category).ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.True, result.IsFailure ? result.Error.Message : "");
+            Assert.That(lines, Has.Count.EqualTo(1));
+            Assert.That(lines.Select(l => l.Message),
+                Has.One.Matches<string>(m => System.Text.RegularExpressions.Regex.IsMatch(
+                    m, $@"^{nameof(OkQuery)} ended with Succeeded in \d+ ms\.$")));
+            Assert.That(lines.Select(l => l.Message), Has.None.Contains(Error.UnexpectedCode));
+            Assert.That(recording.Entries.Where(e => e.Category == ExceptionCategory), Is.Empty);
+        });
+    }
+
+    [Test]
+    public void Scope_reads_as_request_outcome_and_duration()
+    {
+        var scope = new RequestLogScope(nameof(NotFoundQuery), Error.NotFoundCode, 3);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(scope.ToString(), Is.EqualTo("NotFoundQuery NotFound 3 ms"));
+            Assert.That(scope, Is.InstanceOf<IReadOnlyList<KeyValuePair<string, object?>>>());
+            Assert.That(scope, Has.Count.EqualTo(3));
+            Assert.That(scope.ToList(), Is.EqualTo(new KeyValuePair<string, object?>[]
+            {
+                new("RequestName", nameof(NotFoundQuery)),
+                new("Outcome", Error.NotFoundCode),
+                new("DurationMs", 3L),
+            }));
+            Assert.That(scope[2], Is.EqualTo(new KeyValuePair<string, object?>("DurationMs", 3L)));
+        });
+    }
+
+    [Test]
+    [NonParallelizable]
+    public async Task Simple_console_formatter_prints_the_scope_as_text()
+    {
+        var original = System.Console.Out;
+        using var written = new StringWriter();
+        ILoggerFactory? factory = null;
+        System.Console.SetOut(written);
+        try
+        {
+            // Disposed in the finally, before Out is restored, so the console logger flushes to the swapped writer
+            // and never outlives it, even when the query throws.
+            factory = LoggerFactory.Create(b => b.AddSimpleConsole(o =>
+            {
+                o.IncludeScopes = true;
+                o.ColorBehavior = Microsoft.Extensions.Logging.Console.LoggerColorBehavior.Disabled;
+            }));
+            await using var services = new ServiceCollection()
+                .AddSingleton(probe)
+                .AddSingleton<ILoggerFactory>(factory)
+                .AddCommandeerCqrs(typeof(LoggingBehaviorTests).Assembly)
+                .BuildServiceProvider();
+            await services.GetRequiredService<IQueryDispatcher>().QueryAsync(new NotFoundQuery());
+        }
+        finally
+        {
+            factory?.Dispose();
+            System.Console.SetOut(original);
+        }
+
+        var text = written.ToString();
+        Assert.Multiple(() =>
+        {
+            Assert.That(text, Does.Match(@"=> NotFoundQuery NotFound \d+ ms"));
+            Assert.That(text, Does.Not.Contain("KeyValuePair"));
+        });
+    }
+
     /// <summary>What the handlers below share with the test.</summary>
     private sealed class Probe
     {
@@ -366,6 +549,8 @@ public sealed class LoggingBehaviorTests
 
     private sealed record SlowQuery : IQuery<int>;
 
+    private sealed record NotFoundQuery : IQuery<int>;
+
     private sealed record SecretQuery(string Guest, int Pin) : IQuery<int>;
 
     private sealed record RejectedSecretQuery(string Guest, int Pin) : IQuery<int>;
@@ -446,6 +631,12 @@ public sealed class LoggingBehaviorTests
             await Task.Delay(50, cancellationToken);
             return Result.Success(1);
         }
+    }
+
+    private sealed class NotFoundHandler : IQueryHandler<NotFoundQuery, int>
+    {
+        public Task<Result<int>> HandleAsync(NotFoundQuery query, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Result.Failure<int>(Error.NotFound("no such room")));
     }
 
     private sealed class SecretHandler : IQueryHandler<SecretQuery, int>

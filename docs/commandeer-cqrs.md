@@ -131,7 +131,9 @@ request → Exception → Logging → Validation → Event → [app's own behavi
   became `AbstractValidator<T>` classes.
 * ✅ `LoggingBehavior` at -300 logs one line per request with its name, outcome code and duration, at
   Information on success, Warning for an expected failure and Error for `Unexpected`, never with the request's
-  fields (C5).
+  fields (C5). A logging provider that throws is ignored by `LoggingBehavior` and `ExceptionBehavior`, so it never
+  changes a request's reply or adds a line, and the line's scope reads "BookRoom NotFound 3 ms" with the console
+  logger's `IncludeScopes` (F26, D46).
 
 Behaviours see whether a request is a command or a query, so an app's own behaviour can act on commands
 only. Saving after each successful command is one example; it belongs to the app, not the framework.

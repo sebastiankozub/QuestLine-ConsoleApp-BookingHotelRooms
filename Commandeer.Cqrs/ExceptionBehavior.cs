@@ -17,7 +17,8 @@ namespace Commandeer.Cqrs;
 /// The user sees "An unexpected error occurred (id 3f2a9c1b)." and never the exception's message; the full exception
 /// is logged at <see cref="LogLevel.Error"/> with the same id as <c>ErrorId</c>, so the id a user reports finds the
 /// entry. Only an <see cref="OperationCanceledException"/> while the caller's token is cancelled is
-/// <see cref="Error.Cancelled"/>; a handler's own timeout is a fault like any other.
+/// <see cref="Error.Cancelled"/>; a handler's own timeout is a fault like any other. A logging provider that throws
+/// on the entry is ignored (design D46): the reply with the id is returned either way.
 /// </remarks>
 /// <typeparam name="TRequest">The request type.</typeparam>
 /// <typeparam name="TResponse">The handler's response type.</typeparam>
@@ -56,7 +57,15 @@ internal sealed class ExceptionBehavior<TRequest, TResponse>(ILoggerFactory? log
         catch (Exception ex)
         {
             var id = RandomNumberGenerator.GetHexString(8, lowercase: true);
-            _logger?.LogError(ex, "{RequestName} failed with an unexpected error (id {ErrorId}).", typeof(TRequest).Name, id);
+            try
+            {
+                _logger?.LogError(ex, "{RequestName} failed with an unexpected error (id {ErrorId}).", typeof(TRequest).Name, id);
+            }
+            catch (Exception)
+            {
+                // a broken logging provider has no other channel; the reply with the id is returned anyway (F26)
+            }
+
             return Result.Failure<TResponse>(Error.Unexpected($"An unexpected error occurred (id {id})."));
         }
     }
