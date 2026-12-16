@@ -54,7 +54,8 @@ All three are **the same singleton**, so the pipeline below is identical whichev
 - An exception thrown by a behaviour or a handler comes back as an `Unexpected` failure "An unexpected error
   occurred (id 3f2a9c1b).", never with the exception's message. The full exception is logged at Error under
   the same id (`ErrorId`) through the app's `ILoggerFactory`, so the id a user reports finds the log entry;
-  without logging the reply still carries an id.
+  without logging the reply still carries an id. A console app adds its providers to `app.Logging`
+  ([Logging](getting-started.md#logging)).
 - When **your own** token is cancelled, the request comes back as a `Cancelled` failure "<Name> was
   cancelled." (the request type's name) instead of throwing. A handler's own timeout stays `Unexpected`.
 - Commandeer's `ExceptionBehavior` does this at `Order` -400, and `AddCommandeerCqrs` always registers it. A
@@ -71,7 +72,8 @@ All three are **the same singleton**, so the pipeline below is identical whichev
   codes included. It never logs the request's fields or the error's message, since a message may quote a
   field. A fault gives this Error line and `ExceptionBehavior`'s entry, which carries the exception and its
   id. Without an `ILoggerFactory` nothing is logged. To quieten it, set the `Commandeer.Cqrs` category to
-  Warning in your logging configuration.
+  Warning in your logging configuration. A `CommandeerApp` always has an `ILoggerFactory`, with no provider
+  until it adds one to `app.Logging`, and reads its levels from `Logging:LogLevel` in `app.Configuration`.
 - A request with no handler gives an `Unexpected` failure. `AddCommandeerCqrs` throws at registration if a
   request has two handlers; calling it again with the same assembly changes nothing.
 

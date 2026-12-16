@@ -226,9 +226,9 @@ line. A leading UTF-8 byte order mark on the connection's first request, as Wind
 ## The audit
 
 Every request that comes through the pipe is logged through the app's `ILogger`, refused ones included, before
-its reply is sent: register an `ILoggerFactory` in `app.Services` (for example with `services.AddLogging(...)`)
-to receive it. Without one, nothing is logged. Lines typed into the session directly are not audited. A
-connection that sends nothing (closed when idle) writes no event.
+its reply is sent: add a provider to `app.Logging` (for example `app.Logging.AddConsole()`, see
+[Logging](getting-started.md#logging)) to receive it. Without a provider, nothing is written. Lines typed into the
+session directly are not audited. A connection that sends nothing (closed when idle) writes no event.
 
 | Field | Value |
 |---|---|

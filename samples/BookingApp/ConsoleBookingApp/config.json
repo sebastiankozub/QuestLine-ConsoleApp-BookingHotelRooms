@@ -27,5 +27,11 @@
       "Availability": "Availa"
     },
     "CommandPrompt": ">>"
+  },
+
+  "Logging": {
+    "LogLevel": {
+      "Default": "Warning"
+    }
   }
 }

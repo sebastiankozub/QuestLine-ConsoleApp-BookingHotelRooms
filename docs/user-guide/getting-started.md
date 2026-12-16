@@ -124,20 +124,45 @@ Bye
 var file = app.RequiredArgument("orders");        // from: OrdersConsole --orders orders.json; throws when missing
 
 app.Configuration.AddJsonFile("config.json");     // the app's own settings (package Microsoft.Extensions.Configuration.Json);
-                                                   // Commandeer reads nothing from them
+                                                   // Commandeer reads only Logging:LogLevel from them
 
 app.OnStart(async services =>                      // runs before the first prompt, in the order added
     await services.GetRequiredService<IOrderStore>().LoadAsync(file));
 ```
 
+### Logging
+
+`app.Logging` is an `ILoggingBuilder` over `app.Services`. Commandeer's own entries go through it: one line per
+request ("BookRoom ended with NotFound in 3 ms."), handler faults, failing event handlers and the attach audit. It
+has no provider by default, so nothing is written until the app adds one:
+
+```csharp
+// package Microsoft.Extensions.Logging.Console; stderr for every level keeps a -p run's stdout the outcomes only
+app.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
+app.Logging.AddFilter("Commandeer.Cqrs.LoggingBehavior", LogLevel.Information);   // levels in code, if wanted
+```
+
+Levels can also come from `app.Configuration`, under `Logging:LogLevel`, read when the app is built:
+
+```json
+{ "Logging": { "LogLevel": { "Default": "Warning", "Commandeer.Cqrs.LoggingBehavior": "Information" } } }
+```
+
+`Default` is for every category, any other key for the categories it starts, and the longer key wins. Level names
+ignore case. A filter added in code wins over configuration at the same category. Provider sections such as
+`Logging:Console` are not read: set provider options in code. `app.Services.AddLogging(...)` configures the same
+logging as `app.Logging`.
+
 ## What fails at startup
 
-`RunAsync` throws an `InvalidOperationException` before any `OnStart` work runs when:
+`RunAsync` (and `BuildSessionAsync`, and a `-p` run through `RunOrProcessAsync`) throws an
+`InvalidOperationException` before any `OnStart` work runs when:
 
 - two commands share a name, or a name and an alias clash (names compare ignoring case)
 - an alias in `app.Aliases` names a command that doesn't exist
 - a request has more than one public constructor, or a constructor parameter can't be bound from text
 - a command has no handler (the message names the interface to implement) or has two handlers
+- a value under `Logging:LogLevel` in `app.Configuration` is not a log level name (`Trace` to `Critical`, or `None`)
 
 Catch the exception in `Main`, print it and return a non-zero exit code, as the sample app's
 `ConsoleBookingAppEntry` does.

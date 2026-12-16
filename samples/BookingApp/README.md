@@ -49,6 +49,10 @@ one, 64 for misused switches. Add `--output json` for one JSON line per line ins
 `SmokeScriptTests` runs the same script with a fixed clock and compares its output with
 `scripts/smoke.expected.txt`, so the check runs with `dotnet test` in CI.
 
+Log lines (`app.Logging.AddConsole(...)` in `ConsoleBookingAppEntry`) go to stderr, so stdout stays the outcomes only;
+`Logging:LogLevel:Default` in `config.json` is `Warning`, so a run shows a warning for each failed line, such as
+"SearchQuery ended with NotFound in 3 ms.", and nothing for the lines that succeed.
+
 ## From another window
 
 While the console runs with its prompt open, a second terminal can drive it. Run it from the same folder with
