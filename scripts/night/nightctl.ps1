@@ -5,6 +5,13 @@
 
 .DESCRIPTION
   start   [-Branch b]          Check the tree is clean, go to the night branch, switch night mode on.
+  next    [-Milestone M] [-Since sha]
+                               Pick the next slice from the plan, without an agent: an open slice folder
+                               ("continue"), else the first unticked slice (of -Milestone, in its order; or
+                               of the milestones in order, without M11) whose dependencies are ticked
+                               ("new"). "none" when nothing is left, "blocked" when BLOCKED.md exists or a
+                               dependency outside -Milestone is open. addedOvernight: the plan at -Since has
+                               no row for the slice.
   gate    [-Linux]             dotnet build (0 warnings), dotnet test and scripts/night/style.ps1 on the added
                                lines; with -Linux also Commandeer.Ci.slnf's tests in WSL (see Linux below).
                                Writes .claude/night/gate.txt.
@@ -21,9 +28,11 @@
 #>
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('start', 'gate', 'commit', 'fail', 'finish')]
+    [ValidateSet('start', 'next', 'gate', 'commit', 'fail', 'finish')]
     [string]$Verb,
     [string]$Branch,
+    [string]$Milestone,
+    [string]$Since,
     [string]$Slice,
     [string]$Reason = 'stopped',
     [switch]$Linux
@@ -71,6 +80,76 @@ switch ($Verb) {
         $sha = (git rev-parse --short HEAD).Trim()
         Write-NightLog "START on $Branch at $sha"
         Out-Result $true @{ branch = $Branch; sha = $sha; message = "Night mode on, branch $Branch at $sha." }
+    }
+
+    'next' {
+        $planPath = 'docs/commandeer-implementation-plan.md'
+        $plan = Get-Content $planPath -Encoding utf8
+        $idPattern = '^[A-Z]\d+[a-z]?$'
+        $cells = { param($line) @($line.Trim().Trim('|') -split '\|' | ForEach-Object { $_.Trim() }) }
+        $result = { param($action, $id, $ms, $why, $added)
+            Out-Result $true @{ action = $action; slice = $id; milestone = $ms; reason = $why; addedOvernight = [bool]$added } }
+
+        if (Test-Path (Join-Path $night 'BLOCKED.md')) { & $result 'blocked' '' '' '.claude/night/BLOCKED.md exists.' $false }
+
+        # Slice rows (section 3): | <id> <name> | content | size | depends on | done when |
+        $rows = @{}
+        foreach ($line in $plan) {
+            if ($line -notmatch '^\| ([A-Z]\d+[a-z]?) ') { continue }
+            $c = & $cells $line
+            if ($c.Count -lt 5) { continue }
+            $id = $Matches[1]
+            if ($rows.ContainsKey($id)) { continue }
+            $deps = @($c[3] -split '[,\s]+' | Where-Object { $_ -match $idPattern })
+            $rows[$id] = @{ name = $c[0]; deps = $deps; done = $c[0] -match '\(done\)' }
+        }
+        # Checklist (section 7): - [x] <id> ...
+        $ticked = @{}
+        foreach ($line in $plan) {
+            if ($line -match '^- \[([ xX])\] ([A-Z]\d+[a-z]?)\b') { $ticked[$Matches[2]] = $Matches[1] -ne ' ' }
+        }
+        $isDone = { param($id) ($ticked.ContainsKey($id) -and $ticked[$id]) -or ($rows.ContainsKey($id) -and $rows[$id].done) }
+        # Milestones (section 4): | M5 | name | direction | slices, in order | check |
+        $milestones = [ordered]@{}
+        foreach ($line in $plan) {
+            if ($line -notmatch '^\| (M\d+) \|') { continue }
+            $m = $Matches[1]
+            $c = & $cells $line
+            $milestones[$m] = @($c[3] -split ',' | ForEach-Object { ($_.Trim() -split '\s+')[0] } | Where-Object { $_ -match $idPattern })
+        }
+        $milestoneOf = { param($id) foreach ($m in $milestones.Keys) { if ($milestones[$m] -contains $id) { return $m } }; '' }
+        $added = { param($id)
+            if (-not $Since) { return $false }
+            $old = git show "${Since}:$planPath" 2>$null
+            -not ($old -match "^\| $([regex]::Escape($id)) ") }
+
+        $open = @(Get-ChildItem docs/slices -Directory -ErrorAction SilentlyContinue | Where-Object Name -ne 'archive')
+        if ($open.Count -gt 1) { & $result 'blocked' '' '' "More than one slice folder is open: $($open.Name -join ', ')." $false }
+        if ($open.Count -eq 1) {
+            $id = $open[0].Name
+            & $result 'continue' $id (& $milestoneOf $id) "The slice folder docs/slices/$id is open." (& $added $id)
+        }
+
+        if ($Milestone) {
+            if (-not $milestones.Contains($Milestone)) { Out-Result $false @{ message = "No milestone $Milestone in section 4." } }
+            $order = $milestones[$Milestone]
+        } else {
+            $order = @($milestones.Keys | Where-Object { $_ -ne 'M11' } | ForEach-Object { $milestones[$_] })
+        }
+        foreach ($id in $order) {
+            if (& $isDone $id) { continue }
+            if (-not $rows.ContainsKey($id)) { & $result 'blocked' $id (& $milestoneOf $id) "$id has no row in section 3." $false }
+            $missing = @($rows[$id].deps | Where-Object { -not (& $isDone $_) })
+            if (-not $missing) {
+                & $result 'new' $id (& $milestoneOf $id) "$id is the first open slice$(if ($Milestone) { " of $Milestone" }) with every dependency ticked." (& $added $id)
+            }
+            $outside = @($missing | Where-Object { $order -notcontains $_ })
+            if ($Milestone -and $outside) {
+                & $result 'blocked' $id $Milestone "$id depends on $($outside -join ', '), which is outside $Milestone and not ticked." $false
+            }
+        }
+        $why = if ($Milestone) { "$Milestone done" } else { 'No open slice has every dependency ticked.' }
+        & $result 'none' '' $Milestone $why $false
     }
 
     'gate' {

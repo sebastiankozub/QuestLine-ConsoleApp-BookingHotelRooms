@@ -50,9 +50,12 @@ function Invoke-Ctl([string[]]$CtlArgs) {
     ($out | Select-Object -Last 1) | ConvertFrom-Json
 }
 
+# The one preamble every agent gets, as in the /night workflow; the rules live in .claude/autonomous.md.
+$preamble = 'This is a night run: nobody is at the keyboard. Read .claude/autonomous.md first and follow it in place of asking the owner.'
+
 function Invoke-Agent([string]$Phase, [string]$Prompt) {
     Write-Log "  $Phase ..."
-    $agentArgs = @('-p', $Prompt, '--permission-mode', 'acceptEdits', '--allowedTools', $tools, '--max-turns', $MaxTurns)
+    $agentArgs = @('-p', "$preamble`n$Prompt", '--permission-mode', 'acceptEdits', '--allowedTools', $tools, '--max-turns', $MaxTurns)
     if ($Model) { $agentArgs += @('--model', $Model) }
     $started = Get-Date
     "`n===== $Phase  $(Get-Date -Format s) =====" | Add-Content -Path (Join-Path $night 'agents.log') -Encoding utf8
@@ -84,24 +87,10 @@ try {
     for ($n = 1; $n -le $MaxSlices; $n++) {
         if ($deadline -and (Get-Date) -gt $deadline) { $stopReason = "past $Until"; break }
 
-        # 1. Plan: an agent picks the slice; nothing else.
-        $next = Join-Path $night 'next.json'
-        Remove-Item -Force -ErrorAction SilentlyContinue $next
-        Invoke-Agent 'plan' @"
-You are the night run's planner. Do not change any file except .claude/night/next.json.
-Read docs/commandeer-implementation-plan.md (section 4 milestones and their slice order, section 3 rows
-for dependencies, section 7 checklist) and list docs/slices/.
-- A slice folder other than archive is open: choose it, action "continue".
-- Otherwise choose the first slice, taking the milestones in order (skip M11 optional slices), that is not
-  ticked in section 7 and whose dependencies are all ticked: action "new".
-- Nothing eligible: action "none".
-- If .claude/night/BLOCKED.md exists: action "blocked".
-$(if ($Milestone) { "Only slices of milestone $Milestone (its ""Slices, in order"" cell in section 4), in that order. When every one of them is ticked: action ""none"", reason ""$Milestone done"". A slice of $Milestone whose dependency outside $Milestone is not ticked: action ""blocked""." })
-Write only this JSON to .claude/night/next.json:
-{"action":"new|continue|none|blocked","slice":"<id>","milestone":"<M#>","reason":"<one sentence>"}
-"@
-        if (-not (Test-Path $next)) { $stopReason = 'the planner wrote no next.json'; break }
-        $pick = Get-Content $next -Raw | ConvertFrom-Json
+        # 1. Plan: nightctl next picks the slice from the plan, the same way as the /night workflow.
+        $milestoneArgs = if ($Milestone) { @('-Milestone', $Milestone) } else { @() }
+        $pick = Invoke-Ctl (@('next') + $milestoneArgs + @('-Since', $start.sha))
+        if (-not $pick.ok) { $stopReason = "planner: $($pick.message)"; break }
         Write-Log "Slice $n : $($pick.action) $($pick.slice) ($($pick.milestone)) - $($pick.reason)"
         if ($pick.action -in 'none', 'blocked') { $stopReason = "planner: $($pick.action) - $($pick.reason)"; break }
         $id = $pick.slice
@@ -109,7 +98,7 @@ Write only this JSON to .claude/night/next.json:
 
         # 2. New slice: shaped and approved by the owner stand-in.
         if ($pick.action -eq 'new') {
-            Invoke-Agent "slice-new $id" "/slice-new $id"
+            Invoke-Agent "slice-new $id" "/slice-new $id`nFollow the skill's Night run section."
             if (Test-Blocked) { Stop-Slice $id 'blocked in slice-new'; $stopReason = 'blocked'; break }
             if (-not (Test-Path (Join-Path $folder 'slice.md'))) { Stop-Slice $id 'slice-new wrote no slice.md'; $stopReason = 'slice-new failed'; break }
         }
@@ -119,7 +108,7 @@ Write only this JSON to .claude/night/next.json:
         Remove-Item -Force -ErrorAction SilentlyContinue $review
         $passed = $false
         for ($try = 1; $try -le $MaxTries; $try++) {
-            Invoke-Agent "implement $id #$try" '/slice-implement all'
+            Invoke-Agent "implement $id #$try" "/slice-implement all`nThe open slice is $id. Follow the skill's Night run section; if .claude/night/review.md exists, fix every finding in it first."
             if (Test-Blocked) { break }
 
             $gate = Invoke-Ctl @('gate', '-Linux')
@@ -138,7 +127,8 @@ Review the uncommitted change (git diff HEAD and the untracked files) against do
 (goal, examples, approach, out of scope, docs) and CLAUDE.md's conventions (narrowest access, sealed,
 XML docs on every public and internal member, docs/user-guide updated when public behaviour changes).
 Use the code-review skill at level high for correctness. Look for tests that were bent to pass.
-The build and tests are already green; do not rerun them.
+The build and tests are already green; do not rerun them. slice-close comes next and does the closing docs
+itself (the design D row, status lines, the plan's tick, the archive): don't report those as missing.
 Write .claude/night/review.md: line 1 is exactly "STATUS: PASS" or "STATUS: FAIL", then one line per
 finding that must be fixed (file:line, what is wrong, what to do). Nits that don't block: list them under
 "Notes for the owner" and still PASS.
@@ -155,18 +145,30 @@ finding that must be fixed (file:line, what is wrong, what to do). Nits that don
         $ownerNotes = Get-Content $review -Raw
 
         # 4. Close and commit.
-        Invoke-Agent "slice-close $id" '/slice-close'
+        Invoke-Agent "slice-close $id" "/slice-close`nThe slice is $id. Follow the skill's Night run section."
         if (Test-Blocked) { Stop-Slice $id 'blocked in slice-close'; $stopReason = 'blocked'; break }
         if (Test-Path $folder) { Stop-Slice $id 'slice-close did not archive the slice'; $stopReason = 'slice-close failed'; break }
+        # Red after close: rerun once (a flaky test), then one fix by an implement agent, then park.
         $gate = Invoke-Ctl @('gate', '-Linux')
+        if (-not $gate.green) { Write-Log '  red after slice-close, running the gate again'; $gate = Invoke-Ctl @('gate', '-Linux') }
+        if (-not $gate.green) {
+            Invoke-Agent "fix $id after close" @"
+Slice $id is closed and archived, but the runner's gate is red. Fix the code (not the tests) so it is green.
+$($gate.summary)
+Full output: .claude/night/gate.txt
+If a failing test is outside this slice's change and passes when run alone, it is flaky: make it reliable
+without weakening what it checks, and add a line about it to the archived slice's Notes.
+Before you finish, run: pwsh scripts/night/nightctl.ps1 gate. It must report green.
+"@
+            if (-not (Test-Blocked)) { $gate = Invoke-Ctl @('gate', '-Linux') }
+        }
         if (-not $gate.green) { Stop-Slice $id 'red after slice-close'; $stopReason = 'red after close'; break }
 
         $commit = Invoke-Ctl @('commit', '-Slice', $id)
         if (-not $commit.ok) { Stop-Slice $id $commit.message; $stopReason = 'commit failed'; break }
         $archived = Get-ChildItem docs/slices/archive -Directory | Where-Object Name -like "*-$id" | Select-Object -Last 1
-        $open = if ($archived) { Select-String -Path (Join-Path $archived.FullName 'slice.md') -Pattern 'Open manual check|Decided overnight' | ForEach-Object { "  - $($_.Line.Trim())" } }
-        $wasPlanned = (git show "$($start.sha):docs/commandeer-implementation-plan.md" 2>$null) -match "^\| $([regex]::Escape($id)) "
-        $addedNote = if ($wasPlanned) { '' } else { ' **added overnight**: review the decision that filed it' }
+        $open = if ($archived) { Select-String -Path (Join-Path $archived.FullName 'slice.md') -Pattern 'Open manual check|Decided overnight|Owner decides' | ForEach-Object { "  - $($_.Line.Trim())" } }
+        $addedNote = if ($pick.addedOvernight) { ' **added overnight**: review the decision that filed it' } else { '' }
         "- **$id** ($($pick.milestone)): $($commit.sha), $try tries, linux $($gate.linux)$addedNote" | Add-Content -Path $report -Encoding utf8
         if ($open) { $open | Add-Content -Path $report -Encoding utf8 }
         $notes = ($ownerNotes -split "Notes for the owner:?", 2)[1]

@@ -30,7 +30,10 @@ stayed open under **Notes**.
 4. cqrs slices: update the tables in `docs/commandeer-cqrs.md`.
 5. `Commandeer.Console/README.md`: usage, "Current status" and "Changed" sections for new or changed public API.
 6. Follow-ups left out of scope and still wanted: add them to the plan as new slices or to an existing
-   row. Defects found on the way: add them to the fixes track.
+   row. Defects found on the way: add them to the fixes track. A fixes slice for this slice's review
+   leftovers belongs to the same milestone: add its id to the end of that milestone's "Slices, in order"
+   cell (section 4) and its checklist line under that milestone (section 7), so the milestone is not done
+   until its leftovers are.
 7. `docs/lessons.md`: add an entry only for something that cost real time and can happen again. Create
    the file if missing. Over ~3 KB: merge or drop entries that no longer bite.
 8. `git mv` the folder to `docs/slices/archive/<yyyy-mm-dd>-<id>/` (plain `mv` if untracked).
@@ -45,6 +48,9 @@ While `.claude/night/active` exists, follow `.claude/autonomous.md`:
 - Verify steps 1, 2 and 4 as usual. Step 3: manual checks you could not run stay open under **Notes**
   (`Open manual check (overnight): ...`) and do not stop the close. Step 5: the runner has already
   reviewed the diff, so skip it.
+- A question only the owner can answer that does not stop the close (a choice you made provisionally,
+  or one a reviewer raised): write it under **Notes** as `Owner decides (overnight): <question, options,
+  what you chose for now>` and return it in `ownerDecisions`, not among the manual checks.
 - Anything else failing: block instead of closing.
 - Do not commit. Write the commit message to `.claude/night/commit-msg.txt` in the history's style: a
   plain sentence subject saying what the slice delivered and why, then the details. The runner commits.

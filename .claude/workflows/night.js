@@ -15,8 +15,8 @@ const MAX_SLICES = (args && args.maxSlices) || (MILESTONE ? 12 : 4)
 const MAX_TRIES = (args && args.maxTries) || 3
 const BRANCH = (args && args.branch) || ''
 
-const NIGHT = 'This is a night run: nobody is at the keyboard. Follow .claude/autonomous.md in place of asking the owner. ' +
-  'The runner owns git: never commit, switch branches, merge or push.'
+// The one preamble every working agent gets; the rules themselves live in .claude/autonomous.md (no hook adds them).
+const NIGHT = 'This is a night run: nobody is at the keyboard. Read .claude/autonomous.md first and follow it in place of asking the owner.'
 const CTL = 'pwsh -NoProfile -File scripts/night/nightctl.ps1'
 
 const CTL_RESULT = {
@@ -25,24 +25,18 @@ const CTL_RESULT = {
     ok: { type: 'boolean' }, message: { type: 'string' }, branch: { type: 'string' }, sha: { type: 'string' },
     parked: { type: 'string' }, green: { type: 'boolean' }, warnings: { type: 'number' }, summary: { type: 'string' },
     style: { type: 'boolean' }, linux: { type: 'string' },
+    action: { type: 'string' }, slice: { type: 'string' }, milestone: { type: 'string' }, reason: { type: 'string' },
+    addedOvernight: { type: 'boolean' },
   },
   required: ['ok'],
-}
-const NEXT = {
-  type: 'object',
-  properties: {
-    action: { type: 'string', enum: ['new', 'continue', 'none', 'blocked'] },
-    slice: { type: 'string' }, milestone: { type: 'string' }, reason: { type: 'string' },
-    addedOvernight: { type: 'boolean', description: 'true when the slice has no row in the plan as it was when the run started' },
-  },
-  required: ['action', 'reason'],
 }
 const STEP = {
   type: 'object',
   properties: {
     blocked: { type: 'boolean', description: 'true if you wrote .claude/night/BLOCKED.md' },
     summary: { type: 'string', description: 'what you did, in two or three sentences' },
-    openManualChecks: { type: 'array', items: { type: 'string' } },
+    openManualChecks: { type: 'array', items: { type: 'string' }, description: 'things a person must look at or click' },
+    ownerDecisions: { type: 'array', items: { type: 'string' }, description: 'questions only the owner can answer, left open or decided provisionally' },
   },
   required: ['blocked', 'summary'],
 }
@@ -56,9 +50,10 @@ const REVIEW = {
   required: ['pass', 'findings'],
 }
 
+// A command step: a small model only runs the command (the workflow has no shell of its own).
 const ctl = (verb, label, phase) => agent(
-  `Run exactly this command from the repository root and return the JSON object on its last line of output, unchanged:\n${CTL} ${verb}\nDo nothing else.`,
-  { schema: CTL_RESULT, label, phase, effort: 'low' })
+  `Run exactly this command from the repository root, in the foreground with a timeout of 600000 ms (the gate takes several minutes), and return the JSON object on its last line of output, unchanged:\n${CTL} ${verb}\nDo nothing else.`,
+  { schema: CTL_RESULT, label, phase, model: 'haiku', effort: 'low' })
 
 phase('Start')
 const start = await ctl(`start${BRANCH ? ` -Branch ${BRANCH}` : ''}`, 'start', 'Start')
@@ -76,20 +71,10 @@ const park = async (id, why) => {
 
 phase('Slices')
 for (let n = 1; n <= MAX_SLICES; n++) {
-  const next = await agent(
-    `You are the night run's planner. Change no files.
-Read docs/commandeer-implementation-plan.md (section 4 milestones and their slice order, section 3 rows for
-dependencies, section 7 checklist) and list docs/slices/.
-- A slice folder other than archive is open: that slice, action "continue".
-- Otherwise the first slice, taking the milestones in order (skip M11 optional slices), not ticked in
-  section 7 and with every dependency ticked: action "new".
-- Nothing eligible: action "none". .claude/night/BLOCKED.md exists: action "blocked".
-- For the slice you pick, set addedOvernight: run \`git show ${start.sha}:docs/commandeer-implementation-plan.md\`
-  (the plan when this run started) and answer true when it has no row for the slice, false otherwise.` +
-    (MILESTONE ? `\nOnly slices of milestone ${MILESTONE} (its "Slices, in order" cell in section 4), in that order. When every one of them is ticked: action "none", reason "${MILESTONE} done". A slice of ${MILESTONE} whose dependency outside ${MILESTONE} is not ticked: action "blocked".` : ''),
-    { schema: NEXT, label: `plan ${n}`, phase: 'Slices', effort: 'low' })
-  if (!next || next.action === 'none' || next.action === 'blocked') {
-    stopped = next ? `planner: ${next.action} - ${next.reason}` : 'planner failed'
+  // The planner is nightctl next: the same rules for every entry point, read from the plan without an agent.
+  const next = await ctl(`next${MILESTONE ? ` -Milestone ${MILESTONE}` : ''} -Since ${start.sha}`, `plan ${n}`, 'Slices')
+  if (!next || !next.ok || next.action === 'none' || next.action === 'blocked') {
+    stopped = !next ? 'planner failed' : next.ok ? `planner: ${next.action} - ${next.reason}` : `planner: ${next.message}`
     break
   }
   const id = next.slice
@@ -130,6 +115,9 @@ dependencies, section 7 checklist) and list docs/slices/.
       `You are a night-run reviewer for slice ${id}. Change no files. The build and tests are green; don't rerun them.
 Review the uncommitted change (git diff HEAD and the untracked files) against docs/slices/${id}/slice.md.
 Your lens: ${lens}.
+slice-close comes next and does the closing docs itself: the design D row for the overnight decisions, the status
+lines, the plan's tick and "Done so far" row, the archive. Don't report those as missing, and a cref or link to the
+D row that slice-close adds is fine.
 pass is false only for findings that must be fixed before the slice closes; put nits in notes.`,
       { schema: REVIEW, label: `review ${id} #${t}.${i + 1}`, phase: 'Slices' })))
     const valid = reviews.filter(Boolean)
@@ -145,17 +133,28 @@ pass is false only for findings that must be fixed before the slice closes; put 
   if (!passed) { await park(id, `not green and reviewed after ${tries} tries`); break }
 
   const closed = await agent(
-    `${NIGHT}\nRead .claude/skills/slice-close/SKILL.md and follow it for slice ${id}, including its "Night run" section (write the commit message to .claude/night/commit-msg.txt; do not commit).` +
+    `${NIGHT}\nRead .claude/skills/slice-close/SKILL.md and follow it for slice ${id}, including its "Night run" section (write the commit message to .claude/night/commit-msg.txt; do not commit). Return what a person must check in openManualChecks and what only the owner can decide in ownerDecisions.` +
     (notes.length ? `\nReviewers' notes for the owner; record the ones still true under Notes in slice.md before archiving:\n${notes.map(x => `- ${x}`).join('\n')}` : ''),
     { schema: STEP, label: `slice-close ${id}`, phase: 'Slices' })
   if (!closed || closed.blocked) { await park(id, 'blocked in slice-close'); break }
 
-  const gate = await ctl('gate -Linux', `gate ${id} after close`, 'Slices')
+  // Red after close: rerun once (a flaky test), then one fix by an implement agent, then park.
+  let gate = await ctl('gate -Linux', `gate ${id} after close`, 'Slices')
+  if (!gate || !gate.green) {
+    log(`${id}: red after slice-close, running the gate again`)
+    gate = await ctl('gate -Linux', `gate ${id} after close, again`, 'Slices')
+  }
+  if (!gate || !gate.green) {
+    const fixed = await agent(
+      `${NIGHT}\nSlice ${id} is closed and archived, but the runner's gate is red. Fix the code (not the tests) so it is green; the closed slice's docs stay as they are unless the fix changes what they say.\n${gate ? gate.summary : 'no gate result'}\nFull output: .claude/night/gate.txt\nIf a failing test is outside this slice's change and passes when run alone, it is flaky: make it reliable without weakening what it checks, and add a line about it to the archived slice's Notes.\nBefore you finish, run: ${CTL} gate. It must report green.`,
+      { schema: STEP, label: `fix ${id} after close`, phase: 'Slices' })
+    if (fixed && !fixed.blocked) gate = await ctl('gate -Linux', `gate ${id} after fix`, 'Slices')
+  }
   if (!gate || !gate.green) { await park(id, 'red after slice-close'); break }
   const commit = await ctl(`commit -Slice ${id}`, `commit ${id}`, 'Slices')
   if (!commit || !commit.ok) { await park(id, `commit failed: ${commit && commit.message}`); break }
 
-  done.push({ slice: id, milestone: next.milestone, addedOvernight: added, sha: commit.sha, tries, linux: gate.linux || 'not run', openManualChecks: closed.openManualChecks || [], notes })
+  done.push({ slice: id, milestone: next.milestone, addedOvernight: added, sha: commit.sha, tries, linux: gate.linux || 'not run', openManualChecks: closed.openManualChecks || [], ownerDecisions: closed.ownerDecisions || [], notes })
   log(`${id} done as ${commit.sha}${added ? ' (added overnight: the owner reviews the decision that filed it)' : ''}`)
 }
 

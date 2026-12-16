@@ -1,5 +1,17 @@
 # Night run: owner stand-in rules
 
+## Start here
+
+Every night agent reads this file first; the runner's prompt is the only other thing it gets (no hook adds
+context). In short:
+
+- Nobody is at the keyboard: decide as below in place of asking, or block.
+- The runner owns git. Never commit, switch branches, stash, merge, reset, clean or push.
+- Your prompt names the slice. Its state is in `docs/slices/<id>/slice.md`; the runner's scratch files are
+  in `.claude/night/`: `review.md` (findings to fix first), `gate.txt` (the last gate's full output),
+  `night.log` (the runner's steps) and `BLOCKED.md` (when it exists, the night is stopping).
+- Check your work with `pwsh scripts/night/nightctl.ps1 gate` before you finish.
+
 These rules apply while `.claude/night/active` exists: a night run is going (`scripts/night/night.ps1` or
 the `/night` workflow) and nobody is at the keyboard. They replace every "ask the user" and "wait for
 approval" step in `slice-new`, `slice-implement` and `slice-close`. Everything else in those skills, in
@@ -17,6 +29,11 @@ approval" step in `slice-new`, `slice-implement` and `slice-close`. Everything e
   so `[Platform("Linux")]` tests count; run `gate -Linux` yourself when the slice touches Linux code.
 - **The agents** do one phase each and hand over through files: `docs/slices/<id>/slice.md` (the slice
   itself, as in a day run) and `.claude/night/` (the runner's scratch folder, not in git).
+- **The planner** is `nightctl.ps1 next`, not an agent: it reads the plan (section 4's slice order, section
+  3's dependencies, section 7's checklist) and both runners use it, so the order is the same whatever
+  started the night.
+- **The owner** may edit files while a run goes. `nightctl commit` takes the whole tree (`git add -A`),
+  so such an edit lands in the next slice's commit; the commit message should say so when it is there.
 
 ## Deciding in the owner's place
 
@@ -26,6 +43,9 @@ approval" step in `slice-new`, `slice-implement` and `slice-close`. Everything e
   `Decided overnight: <decision>, because <source>.` so the owner can check it in the morning.
 - A slice of size L: go on only if its plan row already accepts the size. Otherwise block (below); do not
   split it yourself.
+- A question for the owner that doesn't stop the slice (a reviewer's "keep it or change it"): take the
+  option the docs lean to, and record it as `Owner decides (overnight): ...` under **Notes** so the
+  morning report lists it.
 - Never decide a question that only the owner can answer: a new dependency or licence, a public API
   name the docs don't give, dropping something the plan promises, or anything the design doc lists as an
   open question for the owner without a recommendation. Block instead.
