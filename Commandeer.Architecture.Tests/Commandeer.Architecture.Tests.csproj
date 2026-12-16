@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Commandeer.App\Commandeer.App.csproj" />
     <ProjectReference Include="..\Commandeer.Cqrs.Abstractions\Commandeer.Cqrs.Abstractions.csproj" />
     <ProjectReference Include="..\Commandeer.Cqrs\Commandeer.Cqrs.csproj" />
     <ProjectReference Include="..\Commandeer.Console\Commandeer.Console.csproj" />

@@ -63,8 +63,12 @@ public class SmokeScriptTests
     /// <summary>Runs the smoke script as <c>Main</c> would, with the extra switches given.</summary>
     private async Task<int> RunAsync(params string[] switches)
     {
-        string[] args = ["--hotels", "hotels.json", "--bookings", "bookings.json", "-p", "--script", Script, .. switches];
-        var app = ConsoleBookingAppEntry.CreateApp(args, "dev", _output);
+        string[] args =
+        [
+            "--hotels", "hotels.json", "--bookings", "bookings.json", "--environment", "Development",
+            "-p", "--script", Script, .. switches,
+        ];
+        var app = ConsoleBookingAppEntry.CreateApp(args, _output);
 
         // after the app's own registration, so this one wins
         app.Services.AddSingleton<TimeProvider>(new FakeTimeProvider(Now, TimeSpan.Zero));

@@ -1,18 +1,18 @@
 using System.Reflection;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
+using Commandeer.App;
 using Commandeer.Console.Core;
 
 namespace Commandeer.Console;
 
 /// <summary>
 /// Builds and runs an app: startup arguments, services, CQRS handlers, and the prompt loop or a session of its own.
+/// It is <c>Commandeer.App</c>'s <see cref="AppBuilder"/> with text commands on top, so a console app starts the way
+/// any App tool does (design D50).
 /// </summary>
 /// <remarks>
 /// Typical use: <c>var app = CommandeerApp.CreateBuilder(args);</c>, register services in
-/// <see cref="Services"/>, add work with <see cref="OnStart"/>, attach outputs with <see cref="AddTextOutput"/>,
+/// <see cref="AppBuilder.Services"/>, add work with <see cref="OnStart"/>, attach outputs with <see cref="AddTextOutput"/>,
 /// <see cref="AddJsonOutput"/> or <see cref="AddOutput"/> (none: JSON on the console), then <c>await app.RunAsync();</c>
 /// for the prompt, or <c>return await app.RunOrProcessAsync();</c> from <c>Commandeer.Cmd</c> for the prompt and
 /// <c>-p</c> runs alike.
@@ -21,40 +21,43 @@ namespace Commandeer.Console;
 /// registration as
 /// <see cref="CommandeerServiceCollectionExtensions.AddCommandeer(IServiceCollection, Assembly[])"/>; every
 /// outcome goes to each attached <see cref="IOutputSink"/>.
+/// Handlers and validators are added to <see cref="AppBuilder.Services"/> when the app starts; a handler registered
+/// there by hand counts too, but a second one for the same request is an error.
+/// Start a console app with <see cref="RunAsync"/>, <see cref="BuildSessionAsync"/> or <c>RunOrProcessAsync</c>, not
+/// with the inherited <see cref="AppBuilder.BuildAsync"/>: that builds the services without the commands, their
+/// handlers and the hooks' checks, and uses up the builder's one build, so a later <see cref="RunAsync"/> fails.
 /// </remarks>
-public sealed class CommandeerApp
+public sealed class CommandeerApp : AppBuilder
 {
-    private readonly IConfiguration _arguments;
-    private readonly List<Func<IServiceProvider, Task>> _startup = [];
     private readonly List<IOutputSink> _outputs = [];
     private readonly List<ISessionHook> _hooks = [];
-    private bool _built;
 
+    /// <summary>
+    /// Starts building: <see cref="AppBuilder"/>'s setup, and the raw command line kept for <c>Commandeer.Cmd</c>.
+    /// </summary>
+    /// <param name="args">The process's command-line arguments.</param>
     private CommandeerApp(string[] args)
+        : base(args)
     {
-        Arguments = [.. args];
-        _arguments = new ConfigurationBuilder().AddCommandLine(CommandeerSwitches.RemoveFrom(args)).Build();
-
-        // configuration's levels first, so the app's own filters win at the same category, as in a generic host
-        Services.AddSingleton<IConfigureOptions<LoggerFilterOptions>>(new LoggingConfiguration(Configuration));
-        Services.AddLogging();
-        Logging = new AppLoggingBuilder(Services);
+        CommandLine = [.. args];
     }
 
     /// <summary>
     /// Starts building an app. <paramref name="args"/> are read as <c>--name value</c> pairs, available through
-    /// <see cref="RequiredArgument"/>. Commandeer's own switches (<c>-p</c>, <c>-r</c>, <c>--script</c>,
-    /// <c>--continue</c>, <c>--output</c>, <c>--pid</c>) and their values are left out of them.
+    /// <see cref="AppBuilder.RequiredArgument"/>. Commandeer's own switches (<c>-p</c>, <c>-r</c>, <c>--script</c>,
+    /// <c>--continue</c>, <c>--output</c>, <c>--pid</c>, <c>--timeout</c>, <c>--app-account</c>, also written with
+    /// <c>=</c>) and their values are left out of them.
     /// </summary>
     /// <param name="args">The process's command-line arguments.</param>
     /// <returns>A builder to configure and then <see cref="RunAsync"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="args"/> is null.</exception>
     public static CommandeerApp CreateBuilder(string[] args) => new(args);
 
     /// <summary>
     /// The command-line arguments as given to <see cref="CreateBuilder"/>, Commandeer's switches included, for
     /// <c>Commandeer.Cmd</c> to parse.
     /// </summary>
-    internal IReadOnlyList<string> Arguments { get; }
+    internal IReadOnlyList<string> CommandLine { get; }
 
     /// <summary>The outputs attached so far, in order, for <c>Commandeer.Cmd</c> to build a session with.</summary>
     internal IReadOnlyList<IOutputSink> Outputs => _outputs;
@@ -71,31 +74,6 @@ public sealed class CommandeerApp
         ArgumentNullException.ThrowIfNull(hook);
         _hooks.Add(hook);
     }
-
-    /// <summary>
-    /// The app's own services. Handlers and validators are added by <see cref="RunAsync"/>; a handler
-    /// registered here by hand counts too, but a second one for the same request is an error.
-    /// </summary>
-    public IServiceCollection Services { get; } = new ServiceCollection();
-
-    /// <summary>For the app's own settings files, such as <c>config.json</c>; Commandeer itself reads only
-    /// <c>Logging:LogLevel</c> from it, for <see cref="Logging"/>.</summary>
-    public ConfigurationManager Configuration { get; } = new();
-
-    /// <summary>
-    /// The app's logging over <see cref="Services"/>: add providers here, for example
-    /// <c>app.Logging.AddConsole()</c>, and set levels in code or under <c>Logging:LogLevel</c> in
-    /// <see cref="Configuration"/>. With no provider added nothing is written. Commandeer's request lines, fault entries,
-    /// event handler failures and the attach audit go through it (design D37, D45).
-    /// </summary>
-    /// <remarks>
-    /// <c>Logging:LogLevel</c> is read when the app is built: <c>Default</c> for every category, any other key for the
-    /// categories it starts, the longer one winning. A filter added here wins over configuration at the same category.
-    /// A value that is not a level name fails <see cref="RunAsync"/>, <see cref="BuildSessionAsync"/> and a <c>-p</c> run
-    /// before the <see cref="OnStart"/> actions. <c>Services.AddLogging(...)</c> configures the same one
-    /// <see cref="ILoggerFactory"/>.
-    /// </remarks>
-    public ILoggingBuilder Logging { get; }
 
     /// <summary>
     /// Command name to alias. <c>Help</c> and <c>Exit</c> can be aliased too. Adds to the aliases declared with
@@ -177,24 +155,17 @@ public sealed class CommandeerApp
         return output;
     }
 
-    /// <summary>The value of <c>--name value</c> on the command line; throws when it is missing.</summary>
-    /// <param name="name">The argument's name without the leading dashes.</param>
-    /// <returns>The non-empty value.</returns>
-    /// <exception cref="ArgumentException">The argument is missing or empty.</exception>
-    public string RequiredArgument(string name) =>
-        _arguments[name] is { Length: > 0 } value
-            ? value
-            : throw new ArgumentException($"Missing required argument --{name} <value>.");
-
     /// <summary>
     /// Work to finish before the first prompt, such as loading data. Actions run in the order added, after the
-    /// service provider is built.
+    /// service provider is built. The same list as <see cref="AppBuilder.OnStart"/>; this one returns the
+    /// <see cref="CommandeerApp"/> for chaining.
     /// </summary>
     /// <param name="action">Called with the app's root <see cref="IServiceProvider"/>.</param>
     /// <returns>This builder, for chaining.</returns>
-    public CommandeerApp OnStart(Func<IServiceProvider, Task> action)
+    /// <exception cref="ArgumentNullException"><paramref name="action"/> is null.</exception>
+    public new CommandeerApp OnStart(Func<IServiceProvider, Task> action)
     {
-        _startup.Add(action);
+        base.OnStart(action);
         return this;
     }
 
@@ -266,8 +237,8 @@ public sealed class CommandeerApp
         await host.RunAsync();
     }
 
-    // One setup for every host: the AddCommandeer registration and RunMode, the provider, the hooks' checks, OnStart,
-    // then a session that owns the provider, and the hooks started with it (not for -p).
+    // One setup for every host: AppBuilder's build with the AddCommandeer registration and RunMode, the hooks' checks
+    // and OnStart, then a session that owns the provider, and the hooks started with it (not for -p).
     private async Task<CommandSession> StartAsync(
         Assembly[] assemblies, IReadOnlyList<IOutputSink> outputs, RunMode mode,
         Func<Func<Task<SessionOutcome>>, CancellationToken, Task<SessionOutcome>>? runElsewhere = null)
@@ -275,37 +246,33 @@ public sealed class CommandeerApp
         // captured at build time: lines from a hook's server run where the host runs its own (a form's UI thread, D30)
         var context = SynchronizationContext.Current;
 
-        if (_built)
-            throw new InvalidOperationException(
-                "The app was already built: a builder makes one session, with BuildSessionAsync or RunAsync. Create another builder for another session.");
-        _built = true;
+        ConsoleCommands? commands = null;
+        var provider = await BuildCoreAsync(
+            "The app was already built: a builder makes one session, with BuildSessionAsync or RunAsync. Create another builder for another session.",
+            services =>
+            {
+                if (assemblies.Length == 0)
+                    assemblies = [Assembly.GetEntryAssembly()
+                        ?? throw new InvalidOperationException("There is no entry assembly: pass the assemblies to scan.")];
 
-        if (assemblies.Length == 0)
-            assemblies = [Assembly.GetEntryAssembly()
-                ?? throw new InvalidOperationException("There is no entry assembly: pass the assemblies to scan.")];
+                services.AddSingleton(typeof(RunMode), mode);
+                CommandeerServiceCollectionExtensions.AddCommandeerWithAliases(services, assemblies, new Dictionary<string, string>(Aliases));
+            },
+            built =>
+            {
+                commands = built.GetRequiredService<ConsoleCommands>();
+                foreach (var hook in _hooks)
+                    hook.Check(commands);
+            });
 
-        Services.AddSingleton(typeof(RunMode), mode);
-        CommandeerServiceCollectionExtensions.AddCommandeerWithAliases(Services, assemblies, new Dictionary<string, string>(Aliases));
-
-        var provider = Services.BuildServiceProvider();
         CommandSession? session = null;
         try
         {
-            // a level in configuration that is not one fails here, not at the first log line
-            _ = provider.GetRequiredService<IOptionsMonitor<LoggerFilterOptions>>().CurrentValue;
-
-            var commands = provider.GetRequiredService<ConsoleCommands>();
-            foreach (var hook in _hooks)
-                hook.Check(commands);
-
-            foreach (var action in _startup)
-                await action(provider);
-
             session = provider.GetRequiredService<CommandSessionFactory>().Create(outputs, owned: provider);
 
             if (mode != RunMode.Process)
             {
-                var hosted = new HostedSession(session, provider, context, commands, mode,
+                var hosted = new HostedSession(session, provider, context, commands!, mode,
                     runElsewhere ?? ((run, _) => run()), session.ExecuteAsync);
 
                 foreach (var hook in _hooks)
@@ -326,13 +293,5 @@ public sealed class CommandeerApp
                 await provider.DisposeAsync();
             throw;
         }
-    }
-
-    /// <summary>The <see cref="ILoggingBuilder"/> behind <see cref="Logging"/>: the app's own services.</summary>
-    /// <param name="services">The app's <see cref="Services"/>.</param>
-    private sealed class AppLoggingBuilder(IServiceCollection services) : ILoggingBuilder
-    {
-        /// <inheritdoc />
-        public IServiceCollection Services => services;
     }
 }

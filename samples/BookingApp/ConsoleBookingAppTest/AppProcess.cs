@@ -41,7 +41,7 @@ internal sealed class AppProcess : IDisposable
     /// <param name="args">The command-line arguments.</param>
     /// <param name="environment">The value of <c>DOTNET_ENVIRONMENT</c>; not set when null.</param>
     /// <returns>The running process.</returns>
-    public static AppProcess Start(IEnumerable<string> args, string? environment = "dev")
+    public static AppProcess Start(IEnumerable<string> args, string? environment = "Development")
     {
         var folder = TestContext.CurrentContext.TestDirectory;
         var start = new ProcessStartInfo("dotnet")

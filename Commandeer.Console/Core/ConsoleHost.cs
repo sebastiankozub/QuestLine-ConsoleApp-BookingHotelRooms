@@ -94,6 +94,19 @@ internal sealed class ConsoleHost(
     internal int PressWaitersStarted { get; private set; }
 
     /// <summary>
+    /// For tests: makes the next prompt's wait on the idle presses one the test completes, with no press on the channel.
+    /// This is what happens when the channel completes a wait late, on the pool, after a typed line already took its
+    /// press (<see cref="WaitForLineAsync"/> must not answer it). Call before <see cref="RunAsync"/>.
+    /// </summary>
+    /// <returns>The source that completes the wait.</returns>
+    internal TaskCompletionSource<bool> UseLatePressWait()
+    {
+        var late = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pressWaiter = late.Task;
+        return late;
+    }
+
+    /// <summary>
     /// Runs the prompt loop. The session turns parse, handler and sink faults into outcomes, so anything it throws
     /// is a fault of the framework and ends the loop.
     /// </summary>
@@ -204,9 +217,22 @@ internal sealed class ConsoleHost(
                     await _writing.WaitAsync();
                     held = true;
 
+                    var pressed = false;
                     var leave = false;
                     while (_idlePresses.Reader.TryRead(out var exit))
+                    {
+                        pressed = true;
                         leave |= exit;
+                    }
+
+                    // the channel completes its waiters later, on the pool: a wait can complete after a line already
+                    // took its press, and then there is nothing left to answer
+                    if (!pressed)
+                    {
+                        _writing.Release();
+                        held = false;
+                        continue;
+                    }
 
                     if (leave)
                     {

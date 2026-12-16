@@ -1,4 +1,5 @@
 using System.Reflection;
+using Commandeer.App;
 using Commandeer.Cqrs.Abstractions;
 
 namespace Commandeer.Console.Commands;
@@ -144,7 +145,7 @@ internal sealed class CommandRegistry
             throw new InvalidOperationException($"Command '{name}': {type.Name} needs exactly one public constructor.");
 
         var parameters = isDefaultStruct ? [] : constructors[0].GetParameters();
-        var unsupported = parameters.FirstOrDefault(p => !ArgumentBinder.CanBind(p.ParameterType));
+        var unsupported = parameters.FirstOrDefault(p => !ValueBinder.CanBind(p.ParameterType));
         if (unsupported is not null)
             throw new InvalidOperationException(
                 $"Command '{name}': parameter '{unsupported.Name}' has type {unsupported.ParameterType.Name}, which is not IParsable<T>.");

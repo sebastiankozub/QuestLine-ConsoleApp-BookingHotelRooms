@@ -35,25 +35,56 @@ public class DependencyRuleTests
     }
 
     [Test]
-    public void Only_cqrs_references_fluentvalidation()
+    public void App_references_only_abstractions()
     {
-        static IEnumerable<string> ReferencesOf(Type type) =>
-            type.Assembly.GetReferencedAssemblies().Select(r => r.Name!);
+        var assembly = typeof(Commandeer.App.AppBuilder).Assembly;
 
         Assert.Multiple(() =>
         {
-            Assert.That(ReferencesOf(typeof(Commandeer.Cqrs.CqrsServiceCollectionExtensions)), Has.One.EqualTo("FluentValidation"));
-            Assert.That(ReferencesOf(typeof(Commandeer.Cqrs.Abstractions.Result)), Has.None.EqualTo("FluentValidation"));
+            Assert.That(assembly.GetName().Name, Is.EqualTo("Commandeer.App"));
+            Assert.That(DependencyRule.Allowed["Commandeer.App"], Is.EqualTo(new[] { "Commandeer.Cqrs.Abstractions" }));
+            Assert.That(DependencyRule.Check(GraphOf(assembly)), Is.Empty);
+            Assert.That(assembly.GetReferencedAssemblies().Select(r => r.Name), Has.None.EqualTo("Commandeer.Cqrs"));
         });
     }
 
     [Test]
-    public void Console_references_only_cqrs_and_abstractions()
+    public void App_must_not_reference_cqrs()
+    {
+        var violations = DependencyRule.Check(Graph(("Commandeer.App", ["Commandeer.Cqrs.Abstractions", "Commandeer.Cqrs"])));
+
+        Assert.That(violations, Is.EqualTo(new[] { "Commandeer.App must not reference Commandeer.Cqrs" }));
+    }
+
+    /// <summary>
+    /// FluentValidation is allowed in Cqrs (the validation behaviour) and App (startup validators, P9); App may take
+    /// the package without using it yet, so only Cqrs is required to reference it.
+    /// </summary>
+    [Test]
+    public void Only_cqrs_and_app_reference_fluentvalidation()
+    {
+        static IEnumerable<string> ReferencesOf(System.Reflection.Assembly assembly) =>
+            assembly.GetReferencedAssemblies().Select(r => r.Name!);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ReferencesOf(typeof(Commandeer.Cqrs.CqrsServiceCollectionExtensions).Assembly), Has.One.EqualTo("FluentValidation"));
+            foreach (var name in new[] { "Commandeer.Cqrs.Abstractions", "Commandeer.Console", "Commandeer.Cmd", "Commandeer.Asp" })
+                Assert.That(ReferencesOf(System.Reflection.Assembly.Load(name)), Has.None.EqualTo("FluentValidation"), name);
+        });
+    }
+
+    [Test]
+    public void Console_references_only_app_cqrs_and_abstractions()
     {
         var assembly = typeof(Commandeer.Console.CommandeerApp).Assembly;
 
-        Assert.That(assembly.GetName().Name, Is.EqualTo("Commandeer.Console"));
-        Assert.That(DependencyRule.Check(GraphOf(assembly)), Is.Empty);
+        Assert.Multiple(() =>
+        {
+            Assert.That(assembly.GetName().Name, Is.EqualTo("Commandeer.Console"));
+            Assert.That(assembly.GetReferencedAssemblies().Select(r => r.Name), Has.One.EqualTo("Commandeer.App"));
+            Assert.That(DependencyRule.Check(GraphOf(assembly)), Is.Empty);
+        });
     }
 
     [Test]
@@ -127,7 +158,7 @@ public class DependencyRuleTests
     public void Cmd_may_reference_console_and_below()
     {
         var violations = DependencyRule.Check(Graph(
-            ("Commandeer.Cmd", ["Commandeer.Console", "Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"])));
+            ("Commandeer.Cmd", ["Commandeer.Console", "Commandeer.App", "Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"])));
 
         Assert.That(violations, Is.Empty);
     }
@@ -145,7 +176,7 @@ public class DependencyRuleTests
     public void Asp_may_reference_cmd_and_below()
     {
         var violations = DependencyRule.Check(Graph(
-            ("Commandeer.Asp", ["Commandeer.Cmd", "Commandeer.Console", "Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"])));
+            ("Commandeer.Asp", ["Commandeer.Cmd", "Commandeer.Console", "Commandeer.App", "Commandeer.Cqrs", "Commandeer.Cqrs.Abstractions"])));
 
         Assert.That(violations, Is.Empty);
     }

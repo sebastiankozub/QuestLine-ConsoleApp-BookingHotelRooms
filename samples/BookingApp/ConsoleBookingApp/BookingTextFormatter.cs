@@ -2,6 +2,8 @@ using BookingApp.Service;
 using ConsoleBookingApp.Handlers;
 using Commandeer.Console;
 using Commandeer.Cqrs.Abstractions;
+using ConsoleBookingApp.Configuration;
+using Microsoft.Extensions.Options;
 
 namespace ConsoleBookingApp;
 
@@ -10,13 +12,15 @@ namespace ConsoleBookingApp;
 /// value for a success (a short value on the same line, a table or list on the lines below), <c>✗</c> and the error
 /// for a failure, nothing on exit. <see cref="BookingConsole"/> attaches it and writes <see cref="Banner"/> once.
 /// </summary>
-/// <param name="aliases">Command name to alias, shown next to each command in help.</param>
-internal sealed class BookingTextFormatter(IReadOnlyDictionary<string, string>? aliases = null) : IOutputFormatter
+/// <param name="options">The user interface settings; their command aliases are shown next to each command in help.
+/// None when null.</param>
+internal sealed class BookingTextFormatter(IOptions<UserInterfaceOptions>? options = null) : IOutputFormatter
 {
     private const string Done = "✓";
     private const string Failed = "✗";
 
-    private readonly IReadOnlyDictionary<string, string> _aliases = aliases ?? new Dictionary<string, string>();
+    private readonly IReadOnlyDictionary<string, string> _aliases =
+        new Dictionary<string, string>(options?.Value.CommandsAliases ?? []);
 
     /// <summary>Written once, before the first prompt.</summary>
     public static readonly string Banner = Lines(

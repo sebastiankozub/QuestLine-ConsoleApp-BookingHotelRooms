@@ -26,9 +26,9 @@ public static class AttachExtensions
     /// Turns the attach pipe on: when the app builds its session for the prompt (<see cref="CommandeerApp.RunAsync"/>)
     /// or for a host of its own (<see cref="CommandeerApp.BuildSessionAsync"/>), a local pipe named after the app and its
     /// process id starts with it and stops when the session closes; a <c>-p</c> run opens none.
-    /// <c>Commandeer:Attach:Enabled = false</c> in <see cref="CommandeerApp.Configuration"/> switches it off again;
-    /// configuration never switches it on. Only <c>Help()</c> and <c>Exit()</c> are reachable until requests are mapped
-    /// with <see cref="MapAttach{T}"/>, <see cref="MapAttachQueries"/> or <see cref="MapAttachAll"/>.
+    /// <c>Commandeer:Attach:Enabled = false</c> in <see cref="Commandeer.App.AppBuilder.Configuration"/> switches it
+    /// off again; configuration never switches it on. Only <c>Help()</c> and <c>Exit()</c> are reachable until requests
+    /// are mapped with <see cref="MapAttach{T}"/>, <see cref="MapAttachQueries"/> or <see cref="MapAttachAll"/>.
     /// </summary>
     /// <param name="app">The app, not yet built.</param>
     /// <param name="configure">Changes the <see cref="AttachOptions"/>, such as the app's name, the operators group or the limits; none when null.</param>

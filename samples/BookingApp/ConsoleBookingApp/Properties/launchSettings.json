@@ -5,7 +5,7 @@
       "commandName": "Project",
       "commandLineArgs": " sfsd --wer ",
       "environmentVariables": {
-        "DOTNET_ENVIRONMENT": "dev"
+        "DOTNET_ENVIRONMENT": "Development"
       }
     },
 
@@ -13,7 +13,7 @@
       "commandName": "Project",
       "commandLineArgs": " --hotels hotels.json --bookings bookings.json   ",
       "environmentVariables": {
-        "DOTNET_ENVIRONMENT": "dev"
+        "DOTNET_ENVIRONMENT": "Development"
       }
     }
   }

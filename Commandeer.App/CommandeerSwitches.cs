@@ -1,9 +1,9 @@
-namespace Commandeer.Console.Core;
+namespace Commandeer.App;
 
 /// <summary>
 /// The command-line switches Commandeer owns (<c>-p</c>, <c>-r</c>, <c>--script</c> and the rest, design 6.3), shared by
-/// <see cref="CommandeerApp.CreateBuilder"/>, which leaves them out of the app's arguments, and <c>Commandeer.Cmd</c>,
-/// which parses them.
+/// <see cref="AppBuilder"/> (<see cref="AppBuilder.Create"/> and Console's <c>CommandeerApp.CreateBuilder</c>), which
+/// leaves them out of the app's arguments, and <c>Commandeer.Cmd</c>, which parses them.
 /// </summary>
 internal static class CommandeerSwitches
 {

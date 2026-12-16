@@ -1,4 +1,5 @@
 using System.Reflection;
+using Commandeer.App;
 using Commandeer.Console;
 using Commandeer.Console.Core;
 
@@ -30,7 +31,9 @@ public static class CommandeerAppExtensions
     /// <returns>
     /// The exit code: 0, 1, 2 or 70 from the lines, 130 when Ctrl+C stopped a <c>-p</c> run (its line is cancelled and no
     /// further line runs, even with <c>--continue</c>), or 64 when Commandeer's switches are misused (a message is
-    /// written to <see cref="System.Console.Error"/> and nothing is built, <see cref="CommandeerApp.OnStart"/> included).
+    /// written to <see cref="System.Console.Error"/> and nothing is built, <see cref="CommandeerApp.OnStart"/> included)
+    /// or when starting the app throws a <see cref="StartupException"/> (its message is written to
+    /// <see cref="System.Console.Error"/> and no line runs, at the prompt or with <c>-p</c>; design D50).
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="app"/> is null.</exception>
     /// <exception cref="InvalidOperationException">As for <see cref="CommandeerApp.RunAsync"/>: the app cannot be built.</exception>
@@ -42,7 +45,7 @@ public static class CommandeerAppExtensions
     /// can read it.
     /// </summary>
     /// <param name="app">The app, configured and not yet built.</param>
-    /// <param name="error">Where the message for misused switches goes.</param>
+    /// <param name="error">Where the message for misused switches or a <see cref="StartupException"/> goes.</param>
     /// <param name="assemblies">Where requests, handlers and validators are.</param>
     /// <returns>The exit code.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="app"/> or <paramref name="error"/> is null.</exception>
@@ -54,29 +57,55 @@ public static class CommandeerAppExtensions
         // a handler may take the caller: here always the process's own user (D32)
         Attach.Caller.Register(app.Services);
 
-        var arguments = ProcessArguments.Parse(app.Arguments);
+        var arguments = ProcessArguments.Parse(app.CommandLine);
 
         if (arguments.Misuse is not null)
-        {
-            await error.WriteLineAsync(arguments.Misuse);
-            await error.FlushAsync();
-            return ExitCodes.Usage;
-        }
+            return await UsageAsync(error, arguments.Misuse);
 
         if (!arguments.IsProcess)
         {
-            await app.RunAsync(assemblies);
+            try
+            {
+                await app.RunAsync(assemblies);
+            }
+            catch (StartupException ex)
+            {
+                // the session catches what a line throws, so this came from startup, before the first prompt (D50)
+                return await UsageAsync(error, ex.Message);
+            }
+
             return ExitCodes.Success;
         }
 
         var outputs = ProcessOutputs(app.Console.Output, app.Outputs, arguments.OutputJson);
 
-        await using var session = await app.BuildHostSessionAsync(RunMode.Process, outputs, assemblies);
+        ICommandSession built;
+        try
+        {
+            built = await app.BuildHostSessionAsync(RunMode.Process, outputs, assemblies);
+        }
+        catch (StartupException ex)
+        {
+            return await UsageAsync(error, ex.Message);
+        }
+
+        await using var session = built;
         var lines = arguments.Items.SelectMany(item => item.Lines());
 
         // Ctrl+C cancels the running line and stops the run with 130 (D37)
         using var interrupt = new InterruptToken(app.Interrupts);
         return await ProcessRunner.RunAsync(session, lines, arguments.ContinueOnFailure, interrupt.Token);
+    }
+
+    /// <summary>Writes the message for a misused command line to <paramref name="error"/>, for exit code 64.</summary>
+    /// <param name="error">The error writer, stderr in an app.</param>
+    /// <param name="message">The message: misused switches, or a <see cref="StartupException"/>'s.</param>
+    /// <returns><see cref="ExitCodes.Usage"/>.</returns>
+    private static async Task<int> UsageAsync(TextWriter error, string message)
+    {
+        await error.WriteLineAsync(message);
+        await error.FlushAsync();
+        return ExitCodes.Usage;
     }
 
     /// <summary>

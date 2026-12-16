@@ -508,4 +508,29 @@ public class ConsoleHostTests
             Assert.That(_sink.Outcomes.Count(o => o.Kind == OutcomeKind.Result), Is.EqualTo(50));
         });
     }
+
+    [Test]
+    public async Task PressWaitCompletingLate_WithNoPressLeft_IsNotAnswered()
+    {
+        var host = NoteHost();
+        var late = host.UseLatePressWait();
+        var run = host.RunAsync();
+        await Until(() => Prompts == 1, "the first prompt");
+
+        // the wait completes after a line took its press: the loop wakes and finds the channel empty
+        late.SetResult(true);
+        await Until(() => host.PressWaitersStarted == 1, "a new wait for the next press");
+        var screenAfterLateWait = Screen;
+
+        _interrupts.Press();
+        await Until(() => Screen.EndsWith(PressAgain, StringComparison.Ordinal), "the message for a real press");
+        _typing.End();
+        await run.WaitAsync(Patience);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(screenAfterLateWait, Is.EqualTo("> "), "no message and no prompt for a press already used");
+            Assert.That(Screen, Is.EqualTo("> " + PressAgain), "a real press afterwards is still answered");
+        });
+    }
 }

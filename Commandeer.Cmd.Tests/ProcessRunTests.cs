@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Commandeer.App;
 using Commandeer.Console;
 using Commandeer.Cqrs;
 using Commandeer.Cqrs.Abstractions;
@@ -279,6 +280,56 @@ public class ProcessRunTests
             Assert.That(_error.ToString().TrimEnd(), Is.EqualTo(message));
             Assert.That(started, Is.False, "OnStart ran");
             Assert.That(_sink.Outcomes, Is.Empty);
+            Assert.That(_console.ToString(), Is.Empty);
+        });
+    }
+
+    // a startup check that fails (P9's validators), at the prompt and in a -p run
+    [TestCase("-p")]
+    [TestCase("prompt")]
+    public async Task StartupException_ExitsWithUsageAndTheMessage(string mode)
+    {
+        var app = CreateApp(mode == "-p" ? ["-p", "Note(a)"] : []);
+        app.AddOutput(_sink);
+        var failure = new StartupException(["--orders is missing."], "Usage: orders --orders <orders>");
+        app.OnStart(_ => throw failure);
+
+        var code = await Run(app);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString(), Is.EqualTo(failure.Message + Environment.NewLine));
+            Assert.That(_sink.Outcomes, Is.Empty, "no line ran");
+            Assert.That(_console.ToString(), Is.Empty);
+        });
+    }
+
+    /// <summary>
+    /// Options bound with <c>Options&lt;T&gt;</c>, whose page size can be given badly on the command line.
+    /// </summary>
+    private sealed class PageOptions
+    {
+        public int PageSize { get; set; } = 20;
+    }
+
+    // a setting the binder cannot convert is a startup problem (F33), not Microsoft's InvalidOperationException
+    [Test]
+    public async Task UnconvertibleOption_ExitsWith64()
+    {
+        var app = CreateApp(["--Orders:PageSize", "abc", "-p", "Note(a)"]);
+        app.AddOutput(_sink);
+        app.Options<PageOptions>("Orders");
+        var usage = "Usage: " + System.Reflection.Assembly.GetEntryAssembly()!.GetName().Name;
+        var expected = new StartupException(["Orders: 'abc' is not a valid whole number for PageSize."], usage);
+
+        var code = await Run(app);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(64));
+            Assert.That(_error.ToString(), Is.EqualTo(expected.Message + Environment.NewLine));
+            Assert.That(_sink.Outcomes, Is.Empty, "no line ran");
             Assert.That(_console.ToString(), Is.Empty);
         });
     }

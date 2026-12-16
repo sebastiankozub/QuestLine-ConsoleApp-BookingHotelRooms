@@ -70,7 +70,7 @@ CancelOrder(1001)
 | 1 | a line's handler or validator returned a failed result (`NotFound`, `Validation`, `Cancelled`, ...) |
 | 2 | a line did not parse (unknown command, wrong arguments) |
 | 70 | an unexpected failure, such as a handler that threw |
-| 64 | Commandeer's switches were misused; a message goes to stderr and nothing is built (no services, no `OnStart`) |
+| 64 | Commandeer's switches were misused, or the app's startup arguments or settings are not valid (a `StartupException`, also from a validator of the record or of options bound with `Options<T>`); a message goes to stderr; for misused switches nothing is built (no services, no `OnStart`), for bad startup arguments or settings no line runs |
 | 130 | Ctrl+C stopped the run (130 is the shells' code for SIGINT) |
 
 Lines stop at the first failure and the run exits with its code. With `--continue` every line runs and the
@@ -92,7 +92,13 @@ without `-r`. These switch names are Commandeer's: an app cannot read its own `-
 instead, and `-r` alone opens a prompt there ([Attaching from another window](attach.md#from-the-terminal--r)); an app
 without `if (await CommandeerAttach.TryRunClientAsync(args)) return;` first in `Main` exits 64 on `-r`.
 
-An exception while building the app (a command without a handler, a failing `OnStart`) is thrown from
+Bad startup arguments are misuse too: a `StartupException` thrown while `RunOrProcessAsync` starts the app (at the
+prompt or with `-p`), also when a validator refuses the record or a setting (`--UserInterface:CommandPrompt=`), is
+written to stderr and the run returns 64 without running a line. `app.Arguments<T>()` throws it while the app is
+configured, before `RunOrProcessAsync`, so `Main` catches it and returns 64 itself, as the booking
+sample does ([What fails at startup](getting-started.md#what-fails-at-startup)).
+
+Any other exception while building the app (a command without a handler, a failing `OnStart`) is thrown from
 `RunOrProcessAsync` as from `RunAsync`; catch it in `Main` and return your own code, as the booking sample
 returns 1.
 
