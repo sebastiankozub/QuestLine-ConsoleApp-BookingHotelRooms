@@ -17,7 +17,8 @@ public static class CommandeerServiceCollectionExtensions
     /// <summary>
     /// Registers the commands found in <paramref name="assemblies"/> (their public request types, plus <c>Help</c>
     /// and <c>Exit</c>), the dispatcher with every handler and validator there
-    /// (<see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs"/>), and an <see cref="ICommandSessionFactory"/>.
+    /// (<see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, Assembly[])"/>), and an
+    /// <see cref="ICommandSessionFactory"/>.
     /// </summary>
     /// <remarks>
     /// Checks right away that every command has exactly one handler, so a handler the app registers itself must be

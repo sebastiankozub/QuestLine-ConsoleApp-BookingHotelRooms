@@ -85,7 +85,9 @@ public interface IQueryHandler<in TQuery, TResponse> : IRequestHandler<TQuery, T
 /// as <see cref="IQueryDispatcher"/> and <see cref="IDispatcher"/>; the pipeline (the registered
 /// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s around the handler, among them error handling and the
 /// request's FluentValidation validators (<c>AbstractValidator&lt;T&gt;</c>), DI scope per request) is identical for
-/// all three.
+/// all three. A request sent from inside a handler runs nested, in the caller's DI scope, and is refused with an
+/// <see cref="Error.UnexpectedCode"/> failure past a nesting depth limit; chain requests at the call site with
+/// <see cref="ResultTaskExtensions.BindAsync"/> where you can (design 4.4).
 /// </remarks>
 public interface ICommandDispatcher
 {

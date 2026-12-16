@@ -22,7 +22,9 @@ public interface IEvent;
 /// not receive its subtypes. A handler runs in the command's DI scope, so it shares the command handler's scoped
 /// services. An exception thrown here is logged with the handler, event and command names; it does not undo the
 /// command, change its reply or stop the other handlers and events. Raising a further event from here through
-/// <see cref="IEventCollector"/> is refused with an <see cref="InvalidOperationException"/>.
+/// <see cref="IEventCollector"/> is refused with an <see cref="InvalidOperationException"/>; a command sent from here
+/// through <see cref="ICommandDispatcher"/> runs nested in the same scope and publishes its own events once it
+/// succeeds.
 /// </remarks>
 /// <typeparam name="TEvent">The event this handler reacts to.</typeparam>
 public interface IEventHandler<in TEvent> where TEvent : IEvent
@@ -41,12 +43,13 @@ public interface IEventHandler<in TEvent> where TEvent : IEvent
 /// <summary>
 /// Collects the events a command handler raises, for publishing to their <see cref="IEventHandler{TEvent}"/>s once
 /// the <see cref="ICommand"/> or <see cref="ICommand{TResponse}"/> has succeeded. Take it in the handler's
-/// constructor; there is one collector per request.
+/// constructor; there is one collector per top-level request, shared by the requests nested in it.
 /// </summary>
 /// <remarks>
 /// Events are published in the order they were raised. A command that fails, whether its handler returns a failure,
 /// throws, or an app behaviour turns its result into a failure, publishes none of them. Events raised while a query
-/// is handled are not published.
+/// is handled are not published. The events of a command sent from inside another command's handler wait for that
+/// outer command and are published with its own, only once it succeeds.
 /// </remarks>
 public interface IEventCollector
 {

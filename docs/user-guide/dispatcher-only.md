@@ -43,7 +43,8 @@ All three are **the same singleton**, so the pipeline below is identical whichev
 
 ## What every dispatch guarantees
 
-- Each request runs in its **own DI scope**.
+- Each request runs in its **own DI scope**, except one sent from inside a handler, which shares its caller's
+  (see [Chaining requests](#chaining-requests)).
 - The request's validators (FluentValidation `AbstractValidator<T>`, found by the scan) all run in Commandeer's
   `ValidationBehavior` at `Order` -200. If any rule fails, every failure comes back in one `Validation` error
   with a detail per field, and the behaviours inside it and the handler aren't called.
@@ -149,7 +150,7 @@ internal sealed class OrderTotals(ITotalsStore totals) : IEventHandler<OrderPlac
 ```
 
 - `AddCommandeerCqrs` finds every `IEventHandler<T>` in the scanned assemblies; an event may have any number
-  of them. `IEventCollector` is registered for you, one per request.
+  of them. `IEventCollector` is registered for you, one per request's scope.
 - Commandeer's `EventBehavior` at `Order` -100 publishes the events **after the command succeeded and its
   result passed your behaviours** (which run inside it, at 0): an app behaviour that saves after the command
   has saved before any event handler runs, and if it returns a failure the events are dropped.
@@ -166,7 +167,70 @@ internal sealed class OrderTotals(ITotalsStore totals) : IEventHandler<OrderPlac
 - A command that fails, whether its handler returns a failure or throws, publishes nothing. Events raised
   while a **query** is handled are never published.
 - Raising an event from an event handler is refused: `Raise` throws `InvalidOperationException`, which is
-  logged as that handler's failure. Raise events from a command handler.
+  logged as that handler's failure. Raise events from a command handler. An event handler that sends a command
+  is fine: the command runs nested (see below), and its events are published as soon as it succeeds.
+
+## Chaining requests
+
+When one piece of work needs two requests, such as "book a room, then read the booking", there are four
+places to put the second step. Take the first that fits.
+
+**1. Compose at the call site.** Whoever starts the work (an endpoint, a service, a form) sends each request
+and chains the results; the first failure stops the chain:
+
+```csharp
+Result<BookingDetails> details = await commands.SendAsync(new BookRoomCommand(hotel, stay, type))
+    .BindAsync(id => queries.QueryAsync(new BookingQuery(id)));
+```
+
+`BindAsync`, `MapAsync` and `Ensure` continue a `Task<Result<T>>` (see
+[Composing results](results-and-errors.md#composing-results)). Each request is a top-level one, in its own scope.
+
+**2. Share logic through a domain service.** When two handlers need the same rule or calculation, put it in a
+service both take in their constructors, not in a handler that the other calls.
+
+**3. React with events.** "After X, do Y" belongs in an `IEventHandler<T>` of the event X raises
+(see [Events](#events)), which runs only once X has succeeded.
+
+**4. Nested dispatch, when a handler really needs another request.** A handler may take `ICommandDispatcher` or
+`IQueryDispatcher` and send a request itself:
+
+```csharp
+internal sealed class CheckInHandler(ICommandDispatcher commands, HotelDbContext db)
+    : ICommandHandler<CheckInCommand>
+{
+    public async Task<Result<Unit>> HandleAsync(CheckInCommand command, CancellationToken cancellationToken = default)
+    {
+        var charged = await commands.SendAsync(new ChargeDepositCommand(command.BookingId), cancellationToken);
+        if (charged.IsFailure)
+            return charged.Error;
+
+        db.Bookings.Find(command.BookingId)!.CheckedIn = true;  // the same DbContext ChargeDeposit used
+        return Unit.Value;
+    }
+}
+```
+
+- The nested request runs in **the caller's DI scope**: both handlers get the same scoped services (a
+  `DbContext`, a unit of work), and the scope is disposed once, after the top-level request has ended.
+- Behaviours and validators run for it as for any request, and the logging behaviour writes a line for it.
+  A fault in it comes back to the calling handler as an `Unexpected` failure, never as an exception.
+- **Events:** a command nested in another command (directly or through a query) leaves its events to the
+  outer one; they are published with the outer command's, in raise order, only after the outer command
+  succeeds, and dropped if it fails. A nested command that fails drops the events it raised itself, even
+  when the calling handler carries on and succeeds. A command sent from an event handler publishes its own
+  events as soon as it succeeds, since its outer command already has.
+- **Depth limit:** a request more than 16 requests below the top-level one is refused, before anything runs for
+  it, with an `Unexpected` failure that names the chain: "BookRoom is nested more than 16 requests deep
+  (BookRoom → Charge → … → BookRoom)." Runaway recursion, such as an event handler that sends the command that
+  raised its event, ends there instead of overflowing the stack. Change the limit with
+  `AddCommandeerCqrs(o => o.MaxNestingDepth = 8, assemblies)`; 0 refuses every nested request, and a negative
+  value throws `ArgumentOutOfRangeException` at registration.
+- **Await one nested request at a time.** Nested requests share one scope and its services, so sending two at
+  once (`Task.WhenAll`) is not supported.
+- A request counts as nested only while its caller's request is running in the same flow and goes through the
+  same container. A send left running on a background task after the caller's request has ended, or one through
+  another container's dispatcher, is a top-level request in a new scope of its own.
 
 ## When the type is known only at run time
 
@@ -180,8 +244,12 @@ failure.
 |---|---|
 | `ICommandDispatcher`, `IQueryDispatcher`, `IDispatcher` | one singleton behind all three |
 | handlers, event handlers, validators | transient, resolved in the request's scope |
-| `IEventCollector` | scoped: one per request |
-| behaviours (`AddCommandeerBehavior`) | scoped: one instance per request |
+| `IEventCollector` | scoped: one per top-level request, shared by the requests nested in it |
+| behaviours (`AddCommandeerBehavior`) | scoped: new instances per request, resolved in its scope |
+| `CqrsOptions` | one singleton instance per service collection |
+
+A nested request's scope is its caller's (see [Chaining requests](#chaining-requests)): a scoped service it
+takes is the very instance the calling handler got.
 
 The dispatcher class itself is internal. Depend on `ICommandDispatcher` or `IQueryDispatcher`, or on `IDispatcher` in generic code.
 

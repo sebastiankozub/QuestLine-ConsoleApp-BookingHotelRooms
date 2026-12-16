@@ -1,3 +1,5 @@
+using System.Reflection;
+using Microsoft.Extensions.DependencyInjection;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Commandeer.Cqrs.Abstractions;
@@ -8,8 +10,9 @@ namespace Commandeer.Cqrs;
 /// The built-in <see cref="IPipelineBehavior{TRequest, TResponse}"/> at <see cref="BehaviorOrder.Logging"/> (design
 /// D37): each request ends with one line "BookRoom ended with NotFound in 3 ms." through the app's
 /// <see cref="ILoggerFactory"/>. It runs inside <see cref="ExceptionBehavior{TRequest, TResponse}"/> and outside
-/// <see cref="ValidationBehavior{TRequest, TResponse}"/>; <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs"/>
-/// registers it once for every request.
+/// <see cref="ValidationBehavior{TRequest, TResponse}"/>;
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, Assembly[])"/> registers it once for
+/// every request.
 /// </summary>
 /// <remarks>
 /// The line is at <see cref="LogLevel.Information"/> on success, <see cref="LogLevel.Error"/> for

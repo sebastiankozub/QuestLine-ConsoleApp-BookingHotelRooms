@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Cqrs.Abstractions;
@@ -5,24 +6,39 @@ using Commandeer.Cqrs.Abstractions;
 namespace Commandeer.Cqrs;
 
 /// <summary>
-/// Sends a request to its handler. Each request gets its own DI scope, in which the registered
+/// Sends a request to its handler. Each top-level request gets its own DI scope, in which the registered
 /// <see cref="IPipelineBehavior{TRequest, TResponse}"/>s run in ascending
 /// <see cref="IPipelineBehavior{TRequest, TResponse}.Order"/> around the handler. The dispatcher neither validates
 /// (<see cref="ValidationBehavior{TRequest, TResponse}"/> does) nor catches anything: turning a fault into an
 /// <see cref="Error.UnexpectedCode"/> failure and the caller's cancellation into an
 /// <see cref="Error.CancelledCode"/> one is the job of <see cref="ExceptionBehavior{TRequest, TResponse}"/>, which
-/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs"/> registers.
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, Assembly[])"/>
+/// registers.
 /// </summary>
 /// <remarks>
+/// A request sent from inside a handler of this dispatcher's request, while that request is still running, is nested
+/// (design 4.4): it runs in the caller's scope, through every behaviour, and is refused with an
+/// <see cref="Error.UnexpectedCode"/> failure naming the chain once it is more than
+/// <see cref="CqrsOptions.MaxNestingDepth"/> requests below the top-level one. The caller is tracked in an
+/// <see cref="AsyncLocal{T}"/>, so a send left running after its caller's request ended, or one through another
+/// container's dispatcher, is top-level again.
+/// 
 /// Internal: callers depend on <see cref="ICommandDispatcher"/>, <see cref="IQueryDispatcher"/> or
 /// <see cref="IDispatcher"/>, all three resolved to one instance by
-/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs"/>. Invokers are cached per request type, so the
-/// reflection cost is paid once.
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, Assembly[])"/>.
+/// Invokers are cached per request type, so the reflection cost is paid once.
 /// </remarks>
-/// <param name="scopeFactory">Creates the DI scope each request runs in.</param>
-internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatcher, ICommandDispatcher, IQueryDispatcher
+/// <param name="scopeFactory">Creates the DI scope each top-level request runs in.</param>
+/// <param name="options">The nesting depth limit; the defaults when the app registered the dispatcher by hand.</param>
+internal sealed class Dispatcher(IServiceScopeFactory scopeFactory, CqrsOptions? options = null)
+    : IDispatcher, ICommandDispatcher, IQueryDispatcher
 {
     private static readonly ConcurrentDictionary<(Type Request, Type Response), Invoker> Invokers = new();
+
+    /// <summary>The request being handled in the current async flow, if any; see <see cref="Frame"/>.</summary>
+    private static readonly AsyncLocal<Frame?> Current = new();
+
+    private readonly int _maxNestingDepth = options?.MaxNestingDepth ?? CqrsOptions.DefaultMaxNestingDepth;
 
     /// <inheritdoc />
     public Task<Result<TResponse>> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
@@ -31,7 +47,7 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatche
 
         var invoker = (Invoker<TResponse>)GetInvoker(request.GetType(), typeof(TResponse));
 
-        return InScopeAsync(services => invoker.InvokeAsync(request, services, cancellationToken));
+        return InScopeAsync(request.GetType(), services => invoker.InvokeAsync(request, services, cancellationToken));
     }
 
     /// <inheritdoc />
@@ -59,7 +75,7 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatche
 
         var invoker = GetInvoker(request.GetType(), contract.GetGenericArguments()[0]);
 
-        return InScopeAsync(services => invoker.InvokeUntypedAsync(request, services, cancellationToken));
+        return InScopeAsync(request.GetType(), services => invoker.InvokeUntypedAsync(request, services, cancellationToken));
     }
 
     private static Invoker GetInvoker(Type requestType, Type responseType) => Invokers.GetOrAdd(
@@ -67,13 +83,71 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory) : IDispatche
         key => (Invoker)Activator.CreateInstance(typeof(Invoker<,>).MakeGenericType(key.Request, key.Response))!);
 
     /// <summary>
-    /// Runs <paramref name="send"/> in the request's own DI scope, disposed once the pipeline has finished.
+    /// Runs <paramref name="send"/> nested in the caller's scope when a request of this dispatcher is running in the
+    /// current async flow, or else in a new DI scope, disposed once the pipeline has finished. A nested request past
+    /// the depth limit is refused before anything runs for it.
     /// </summary>
-    private async Task<Result<T>> InScopeAsync<T>(Func<IServiceProvider, Task<Result<T>>> send)
+    /// <param name="requestType">The request's type, whose name goes into the chain.</param>
+    /// <param name="send">Runs the pipeline in the given scope.</param>
+    /// <returns>What <paramref name="send"/> returned, or the depth limit's failure.</returns>
+    private async Task<Result<T>> InScopeAsync<T>(Type requestType, Func<IServiceProvider, Task<Result<T>>> send)
     {
+        var caller = Current.Value;
+        if (caller is not null && caller.Root.Owner == this && !caller.Root.Ended)
+        {
+            var chain = caller.Chain.Append(requestType.Name).ToArray();
+
+            // the top-level request is depth 0, so a chain of n names is n - 1 deep
+            if (chain.Length - 1 > _maxNestingDepth)
+                return Result.Failure<T>(Error.Unexpected(
+                    $"{requestType.Name} is nested more than {_maxNestingDepth} requests deep ({string.Join(" → ", chain)})."));
+
+            // set inside this async method, so the caller's frame is back once it returns
+            Current.Value = new Frame(caller.Root, chain);
+            return await send(caller.Root.Services);
+        }
+
         await using var scope = scopeFactory.CreateAsyncScope();
-        return await send(scope.ServiceProvider);
+        var root = new Root(this, scope.ServiceProvider);
+        Current.Value = new Frame(root, [requestType.Name]);
+        try
+        {
+            return await send(scope.ServiceProvider);
+        }
+        finally
+        {
+            root.Ended = true;
+        }
     }
+
+    /// <summary>
+    /// A top-level request's scope, shared by the requests nested in it, and whether it has ended, after which a send
+    /// that still carries it (one left running on a background task) starts its own scope.
+    /// </summary>
+    /// <param name="owner">The dispatcher that created the scope.</param>
+    /// <param name="services">The scope's provider.</param>
+    private sealed class Root(Dispatcher owner, IServiceProvider services)
+    {
+        private volatile bool _ended;
+
+        /// <summary>The dispatcher that created the scope; another container's dispatcher does not nest in it.</summary>
+        public Dispatcher Owner { get; } = owner;
+
+        /// <summary>The scope's provider, where nested requests resolve their behaviours and handlers.</summary>
+        public IServiceProvider Services { get; } = services;
+
+        /// <summary>True once the top-level request has finished and its scope is being disposed.</summary>
+        public bool Ended
+        {
+            get => _ended;
+            set => _ended = value;
+        }
+    }
+
+    /// <summary>One running request: its top-level <see cref="Root"/> and the names from there down to it.</summary>
+    /// <param name="Root">The top-level request's scope.</param>
+    /// <param name="Chain">The request names from the top-level request to this one.</param>
+    private sealed record Frame(Root Root, string[] Chain);
 
     // Bridges an untyped request to the generic Invoker<TRequest, TResponse> that knows its types.
     private abstract class Invoker

@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using FluentValidation;
 using FluentValidation.Results;
@@ -9,7 +10,8 @@ namespace Commandeer.Cqrs;
 /// The built-in <see cref="IPipelineBehavior{TRequest, TResponse}"/> at <see cref="BehaviorOrder.Validation"/>
 /// (design D37): runs every FluentValidation <see cref="IValidator{T}"/> registered for the request and stops an
 /// invalid one with a single <see cref="Error.Validation"/> that lists every failure.
-/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs"/> registers it once for every request.
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, Assembly[])"/>
+/// registers it once for every request.
 /// </summary>
 /// <remarks>
 /// The validators run in registration order, each to the end of its own rules, so the caller gets all failures at

@@ -50,6 +50,7 @@ public static class CqrsServiceCollectionExtensions
     /// <exception cref="InvalidOperationException">Two handlers answer the same request type.</exception>
     public static IServiceCollection AddCommandeerCqrs(this IServiceCollection services, params Assembly[] assemblies)
     {
+        OptionsOf(services);
         services.AddSingleton<Dispatcher>();
         services.AddSingleton<IDispatcher>(provider => provider.GetRequiredService<Dispatcher>());
         services.AddSingleton<ICommandDispatcher>(provider => provider.GetRequiredService<Dispatcher>());
@@ -91,6 +92,49 @@ public static class CqrsServiceCollectionExtensions
         }
 
         return services;
+    }
+
+    /// <summary>
+    /// Registers the CQRS pipeline as <see cref="AddCommandeerCqrs(IServiceCollection, Assembly[])"/> does, and sets
+    /// its <see cref="CqrsOptions"/>, such as <c>o =&gt; o.MaxNestingDepth = 8</c>.
+    /// </summary>
+    /// <remarks>
+    /// The service collection holds one <see cref="CqrsOptions"/> instance: every call of either overload finds the
+    /// same one, so a later call changes what an earlier one set, and a call without options keeps it.
+    /// </remarks>
+    /// <param name="services">The collection to add to.</param>
+    /// <param name="configure">Sets the options; called once, before anything else is registered.</param>
+    /// <param name="assemblies">Where to look for handlers, event handlers and validators; duplicates are
+    /// ignored.</param>
+    /// <returns><paramref name="services"/>, for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="CqrsOptions.MaxNestingDepth"/> is negative.</exception>
+    /// <exception cref="InvalidOperationException">Two handlers answer the same request type.</exception>
+    public static IServiceCollection AddCommandeerCqrs(
+        this IServiceCollection services, Action<CqrsOptions> configure, params Assembly[] assemblies)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+
+        var options = OptionsOf(services);
+        configure(options);
+        if (options.MaxNestingDepth < 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(configure), options.MaxNestingDepth, "CqrsOptions.MaxNestingDepth must be 0 or more.");
+
+        return services.AddCommandeerCqrs(assemblies);
+    }
+
+    /// <summary>The collection's one <see cref="CqrsOptions"/> instance, registered as a singleton on first use.</summary>
+    /// <param name="services">The collection to look in.</param>
+    /// <returns>The registered instance.</returns>
+    private static CqrsOptions OptionsOf(IServiceCollection services)
+    {
+        if (services.FirstOrDefault(d => d.ServiceType == typeof(CqrsOptions))?.ImplementationInstance is CqrsOptions options)
+            return options;
+
+        options = new CqrsOptions();
+        services.AddSingleton(options);
+        return options;
     }
 
     /// <summary>

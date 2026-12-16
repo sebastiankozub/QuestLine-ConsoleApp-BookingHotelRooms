@@ -145,8 +145,24 @@ only. Saving after each successful command is one example; it belongs to the app
 * ✅ Events from a failed command are dropped, and a query's are never published. A failing event handler is
   logged at Error (category `Commandeer.Cqrs.EventBehavior`) and does not undo the command or stop the other
   handlers. Raising from an event handler is refused.
-* What events are for (projections, notifications, audit) is up to the app. Events of a nested command waiting
-  for the outermost one come with C8.
+* ✅ A command nested in another command leaves its events to the outer one: they are published with its events,
+  only after it succeeds; a nested command that fails drops its own (C8). A command sent from an event handler
+  publishes its own events once it succeeds.
+* What events are for (projections, notifications, audit) is up to the app.
+
+### 3.3 Chaining requests in code (C8, done)
+
+* ✅ Composition at the call site: `BindAsync`, `MapAsync` and `Ensure` on `Task<Result<T>>` in
+  `Commandeer.Cqrs.Abstractions`, so `await commands.SendAsync(a).BindAsync(id => queries.QueryAsync(new B(id)))`
+  stops at the first failure.
+* ✅ Nested dispatch: a request sent from inside a handler runs in the caller's DI scope (tracked with an
+  `AsyncLocal` in the dispatcher), through every behaviour and validator. A send that outlives its caller's
+  request, or goes through another container's dispatcher, is top-level.
+* ✅ Depth limit: `CqrsOptions.MaxNestingDepth` (default 16), set with
+  `AddCommandeerCqrs(o => o.MaxNestingDepth = 8, assemblies)`; past it the nested request is refused with
+  `Unexpected` "BookRoom is nested more than 16 requests deep (BookRoom → … → BookRoom).", the whole chain
+  written out. A negative value throws at registration.
+* Nested requests sent in parallel from one handler are not supported (they would share one scope).
 
 ---
 

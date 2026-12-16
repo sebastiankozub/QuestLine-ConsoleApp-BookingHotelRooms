@@ -35,6 +35,22 @@ Result<HotelSummary> summary = FindHotel(id)            // Result<Hotel>
 
 A failure skips every later `Map` and `Bind` and passes through unchanged.
 
+The same works on a `Task<Result<T>>`, such as the one a dispatcher returns, without awaiting each step:
+
+```csharp
+Result<BookingDetails> details = await commands.SendAsync(new BookRoomCommand(hotel, stay, type)) // Task<Result<int>>
+    .BindAsync(id => queries.QueryAsync(new BookingQuery(id)))  // an asynchronous step that can fail
+    .Ensure(booking => booking.Nights > 0, Error.Conflict("The booking has no nights."))  // a check
+    .MapAsync(booking => new BookingDetails(booking));           // a step that cannot fail
+```
+
+- `BindAsync` takes an asynchronous step that returns `Task<Result<TOut>>`, such as another request.
+- `MapAsync` takes a synchronous map, and `Ensure` a synchronous check and the `Error` to return when it fails.
+- A failure skips every later step, unchanged. A null argument throws `ArgumentNullException` at the call.
+
+See [Chaining requests](dispatcher-only.md#chaining-requests) for when to chain at the call site and when a
+handler should send a request itself.
+
 ## Errors
 
 An `Error` is a `Code` that code can match on, a `Message` for the user, and optional `Details`.

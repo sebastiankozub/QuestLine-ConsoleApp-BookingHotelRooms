@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -9,16 +10,18 @@ namespace Commandeer.Cqrs;
 /// The built-in <see cref="IPipelineBehavior{TRequest, TResponse}"/> at <see cref="BehaviorOrder.Event"/> (design
 /// 4.3, D37): once a command has succeeded, publishes the events its handler raised through
 /// <see cref="IEventCollector"/> to every <see cref="IEventHandler{TEvent}"/> of their exact type.
-/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs"/> registers it once for every request.
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, Assembly[])"/>
+/// registers it once for every request.
 /// </summary>
 /// <remarks>
 /// It runs inside <see cref="ValidationBehavior{TRequest, TResponse}"/> and outside the app's behaviours, so events are
 /// published only when the result leaving those behaviours and the handler is a success; a failure or an exception
-/// leaves them in the <see cref="EventCollector"/>, which is dropped with the request's scope. Events go out in raise
-/// order, each to its handlers in registration order, resolved from the request's scope and called with
+/// drops them with the request's <see cref="EventCollector.Segment"/>. A command nested in another command, directly
+/// or through a query, leaves its events to that command, so they wait for its success (design 4.4). Events go out
+/// in raise order, each to its handlers in registration order, resolved from the request's scope and called with
 /// <see cref="CancellationToken.None"/>, since the command's change has already happened. An exception of an event
 /// handler is logged at <see cref="LogLevel.Error"/> under <see cref="Category"/> and does not stop the other
-/// handlers or change the command's result. A query only passes through.
+/// handlers or change the command's result. A query's events are never published.
 /// </remarks>
 /// <typeparam name="TRequest">The request type.</typeparam>
 /// <typeparam name="TResponse">The handler's response type.</typeparam>
@@ -47,8 +50,9 @@ internal sealed class EventBehavior<TRequest, TResponse>(
     public int Order => BehaviorOrder.Event;
 
     /// <summary>
-    /// Runs <paramref name="next"/> and, for a command whose result is a success, publishes the events its handler
-    /// raised before returning that result.
+    /// Runs <paramref name="next"/> in a segment of its own and, for a command whose result is a success, publishes
+    /// the events its handler and the commands nested in it raised, unless an outer command takes them, before
+    /// returning that result.
     /// </summary>
     /// <param name="request">The request being sent.</param>
     /// <param name="next">The app's behaviours and the handler.</param>
@@ -57,14 +61,22 @@ internal sealed class EventBehavior<TRequest, TResponse>(
     public async Task<Result<TResponse>> HandleAsync(
         TRequest request, Func<Task<Result<TResponse>>> next, CancellationToken cancellationToken)
     {
-        var result = await next();
-        if (!IsCommand || !result.IsSuccess)
+        var segment = events.Open(IsCommand);
+        try
+        {
+            var result = await next();
+            if (IsCommand && result.IsSuccess)
+            {
+                foreach (var @event in events.Complete(segment))
+                    await EventPublisher.For(@event.GetType()).PublishAsync(@event, services, Report);
+            }
+
             return result;
-
-        foreach (var @event in events.TakeAll())
-            await EventPublisher.For(@event.GetType()).PublishAsync(@event, services, Report);
-
-        return result;
+        }
+        finally
+        {
+            events.Close(segment);
+        }
     }
 
     /// <summary>Logs one event handler's failure, if the app has logging.</summary>
