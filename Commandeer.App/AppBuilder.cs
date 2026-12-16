@@ -263,8 +263,9 @@ public class AppBuilder // open for inheritance
     /// A <c>Logging:LogLevel</c> value is not a level name (no <see cref="OnStart"/> action has run), or the builder
     /// was already built: a builder builds once.
     /// </exception>
-    /// <remarks>An exception from an <see cref="OnStart"/> action or a validator comes out unchanged, and the services
-    /// are disposed.</remarks>
+    /// <remarks>The validators are resolved in a scope of their own, disposed before the <see cref="OnStart"/> actions,
+    /// so a validator may be scoped or take scoped services. An exception from an <see cref="OnStart"/> action or a
+    /// validator comes out unchanged, and the services are disposed.</remarks>
     public Task<ServiceProvider> BuildAsync() =>
         BuildCoreAsync(
             "The app was already built: a builder builds once. Create another builder for another app.",
@@ -274,9 +275,9 @@ public class AppBuilder // open for inheritance
     /// <summary>
     /// The one build every builder shares: guards a single build, registers <see cref="Configuration"/> as
     /// <see cref="IConfiguration"/> when the app has not, lets the derived builder register its own services, builds
-    /// the provider, checks the logging levels, runs the startup validators (<see cref="StartupValidation"/>), then
-    /// <paramref name="check"/> and then the <see cref="OnStart"/> actions. On any failure the provider is disposed and
-    /// the exception comes out unchanged.
+    /// the provider, checks the logging levels, runs the startup validators in a scope
+    /// (<see cref="StartupValidation"/>), then <paramref name="check"/> and then the <see cref="OnStart"/> actions. On
+    /// any failure the provider is disposed and the exception comes out unchanged.
     /// </summary>
     /// <param name="alreadyBuilt">The message when the builder was already built.</param>
     /// <param name="register">Adds the derived builder's services; it may throw, after the builder counts as built.</param>

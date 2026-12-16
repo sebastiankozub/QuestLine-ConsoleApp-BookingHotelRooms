@@ -316,6 +316,10 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
 
 ### Changed (December 2026)
 
+* Startup validators in a scope (F32): the validators run when the app is built are resolved in one scope of their
+  own, disposed before any `OnStart` work, as Cqrs's validation behaviour does per request, so a validator may be
+  scoped or take a scoped service such as a `DbContext`, and a provider that validates scopes accepts it.
+
 * Settings files on the fallback (F31): when an app removed Commandeer's settings source from
   `app.Configuration.Sources`, `app.AddSettingsFile` still adds the file last, after the command line, as
   `AddJsonFile` would, and now a file refused there (missing or not valid JSON) changes nothing: values set through

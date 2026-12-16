@@ -138,6 +138,34 @@ public sealed class StartupValidationTests
         }
     }
 
+    /// <summary>A scoped disposable service a scoped validator takes, as a <c>DbContext</c> would be.</summary>
+    private sealed class ScopedStore : IDisposable
+    {
+        /// <summary>Whether its scope disposed it.</summary>
+        public bool Disposed { get; private set; }
+
+        /// <summary>Whether a validator used it.</summary>
+        public bool Used { get; set; }
+
+        /// <inheritdoc />
+        public void Dispose() => Disposed = true;
+    }
+
+    /// <summary>A scoped validator that takes <see cref="ScopedStore"/>, marks it used and checks the title.</summary>
+    private sealed class ScopedTitleValidator : AbstractValidator<PageOptions>
+    {
+        /// <summary>Sets the rule: a title, after marking the store used.</summary>
+        /// <param name="store">The scoped store, resolved with the validator.</param>
+        public ScopedTitleValidator(ScopedStore store) =>
+            RuleFor(o => o.Title)
+                .Must(title =>
+                {
+                    store.Used = true;
+                    return !string.IsNullOrEmpty(title);
+                })
+                .WithMessage("'Title' must not be empty.");
+    }
+
     /// <summary>The usage line's app name under the test runner.</summary>
     private static string App => Assembly.GetEntryAssembly()!.GetName().Name!;
 
@@ -319,6 +347,110 @@ public sealed class StartupValidationTests
             Assert.That(failure!.Message, Is.EqualTo("The disk is gone."));
             Assert.That(store, Is.Not.Null, "the validator was resolved");
             Assert.That(store!.Disposed, Is.True);
+            Assert.That(_started, Is.Zero);
+        });
+    }
+
+    [Test]
+    public void Scoped_validator_taking_a_scoped_service_runs_with_scope_validation_on()
+    {
+        var collection = new ServiceCollection();
+        collection.AddScoped<ScopedStore>();
+        collection.AddScoped<IValidator<PageOptions>, ScopedTitleValidator>();
+        using var provider = collection.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        var options = new PageOptions { Title = "" };
+
+        var failure = Assert.ThrowsAsync<StartupException>(() => StartupValidation.ThrowIfInvalidAsync(
+            provider,
+            [services => StartupValidation.MessagesAsync(services, options, "Orders")],
+            $"Usage: {App}"));
+
+        Assert.That(failure!.Problems, Is.EqualTo(new[] { "Orders: 'Title' must not be empty." }));
+    }
+
+    [Test]
+    public async Task Validation_scope_is_disposed_before_OnStart()
+    {
+        var app = AppBuilder.Create([]);
+        app.Options<PageOptions>("Orders");
+        app.Services.AddScoped<ScopedStore>();
+        ScopedStore? store = null;
+        app.Services.AddScoped<IValidator<PageOptions>>(services =>
+        {
+            store = services.GetRequiredService<ScopedStore>();
+            return new ScopedTitleValidator(store);
+        });
+        bool? disposedAtStart = null;
+        app.OnStart(_ =>
+        {
+            disposedAtStart = store?.Disposed;
+            return Task.CompletedTask;
+        });
+
+        await using var services = await app.BuildAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(store, Is.Not.Null, "the validator was resolved");
+            Assert.That(store!.Used, Is.True, "the validator ran with the store");
+            Assert.That(disposedAtStart, Is.True, "the validation scope ended before OnStart");
+        });
+    }
+
+    [Test]
+    public void Validation_scope_is_disposed_when_validation_fails()
+    {
+        var app = Create("--Orders:Title=");
+        app.Options<PageOptions>("Orders");
+        app.Services.AddScoped<ScopedStore>();
+        ScopedStore? store = null;
+        app.Services.AddScoped<IValidator<PageOptions>>(services =>
+        {
+            store = services.GetRequiredService<ScopedStore>();
+            return new ScopedTitleValidator(store);
+        });
+
+        var failure = Assert.ThrowsAsync<StartupException>(() => app.BuildAsync());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure!.Problems, Is.EqualTo(new[] { "Orders: 'Title' must not be empty." }));
+            Assert.That(store, Is.Not.Null, "the validator was resolved");
+            Assert.That(store!.Disposed, Is.True, "the validation scope ended");
+            Assert.That(_started, Is.Zero);
+        });
+    }
+
+    [Test]
+    public void Value_set_after_Options_is_the_one_validated()
+    {
+        var app = Create("--Orders:PageSize", "50");
+        app.Options<PageOptions>("Orders");
+        app.Configuration["Orders:PageSize"] = "0";
+        app.Services.AddTransient<IValidator<PageOptions>, PageOptionsValidator>();
+
+        var failure = Assert.ThrowsAsync<StartupException>(() => app.BuildAsync());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure!.Problems,
+                Is.EqualTo(new[] { "Orders: 'Page Size' must be between 1 and 100. You entered 0." }));
+            Assert.That(_started, Is.Zero);
+        });
+    }
+
+    [Test]
+    public void Options_configured_in_code_are_validated()
+    {
+        var app = Create("--Orders:PageSize", "50", "--Orders:Title", "Open orders");
+        app.Options<PageOptions>("Orders").Configure(o => o.Title = "");
+        app.Services.AddTransient<IValidator<PageOptions>, PageOptionsValidator>();
+
+        var failure = Assert.ThrowsAsync<StartupException>(() => app.BuildAsync());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failure!.Problems, Is.EqualTo(new[] { "Orders: 'Title' must not be empty." }));
             Assert.That(_started, Is.Zero);
         });
     }

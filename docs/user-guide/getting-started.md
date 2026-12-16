@@ -187,8 +187,11 @@ public sealed class OrdersOptionsValidator : AbstractValidator<OrdersOptions>
 A console app's assembly scan registers them as it registers request validators; with App alone register them in
 `app.Services` ([A tool with App alone](#a-tool-with-app-alone)). Only the record bound with `Arguments<T>()` and the
 classes bound with `Options<T>` are checked, each with every validator registered for it, and async rules
-(`MustAsync`) and validators that take services work. No validator means no check. A validator that throws is a fault,
-not a refused value: its exception comes out unchanged.
+(`MustAsync`) and validators that take services work. The validators are resolved in a scope of their own, disposed
+before any `OnStart` work, so a validator may be scoped or take a scoped service such as a `DbContext`. The options are
+read when the app is built, after your own `Configure` actions, so a value set after `Options<T>` is the one checked.
+No validator means no check. A validator that throws is a fault, not a refused value: its exception comes out
+unchanged.
 
 `app.Environment` is `--environment` on the command line, else the `DOTNET_ENVIRONMENT` variable, else
 `Production`; an empty value counts as not set. Use it to pick a settings file, as above. It is a plain string:
