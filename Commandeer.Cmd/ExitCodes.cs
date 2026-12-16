@@ -7,7 +7,8 @@ namespace Commandeer.Cmd;
 /// <summary>
 /// The exit codes of a <c>-p</c> run and of the <c>-r</c> client (design 6.3, D27): 0, 1, 2 and 70 from each
 /// <see cref="SessionOutcome"/> (<see cref="From"/>) or each reply of the running app (<see cref="FromReply"/>), 64 for
-/// misused switches. 64 and 70 come from the sysexits list.
+/// misused switches, 130 for a run stopped with Ctrl+C. 64 and 70 come from the sysexits list, 130 from the shells'
+/// convention for SIGINT (design D37).
 /// </summary>
 internal static class ExitCodes
 {
@@ -25,6 +26,12 @@ internal static class ExitCodes
 
     /// <summary>An unexpected failure, such as a handler that threw (<see cref="Error.UnexpectedCode"/>).</summary>
     public const int Unexpected = 70;
+
+    /// <summary>
+    /// Ctrl+C stopped the run: a <c>-p</c> run cancelled its line and ran no more, even with <c>--continue</c>, or the
+    /// <c>-r</c> client stopped waiting while the line ran on in the app (design D37).
+    /// </summary>
+    public const int Interrupted = 130;
 
     /// <summary>The exit code one line's outcome stands for.</summary>
     /// <param name="outcome">What the line led to.</param>

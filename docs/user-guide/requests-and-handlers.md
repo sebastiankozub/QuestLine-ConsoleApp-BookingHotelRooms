@@ -82,7 +82,9 @@ public class SearchHandler(IHotelService hotels) : IQueryHandler<SearchQuery, Se
   Don't wrap handlers in `try/catch`. Catch only a specific exception that you want to turn into a
   meaningful `Error`.
 - **Honour the `CancellationToken`.** When the caller cancels, the `OperationCanceledException` you let
-  through becomes a `Cancelled` error "<Name> was cancelled.". A cancellation the handler causes itself,
+  through becomes a `Cancelled` error "<Name> was cancelled.". Passing the token on (to `Task.Delay`, a query, an
+  `HttpClient`) is what makes Ctrl+C stop a long command at the prompt or in a `-p` run; a handler that ignores it
+  runs to its end, and further presses wait for it. A cancellation the handler causes itself,
   such as an `HttpClient` timeout, is reported as `Unexpected`, like any other fault.
 - **Registered by hand.** You can register a handler yourself in `app.Services` instead of relying on the
   scan. It counts toward the one-handler rule.

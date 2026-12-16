@@ -62,7 +62,7 @@ An `Error` is a `Code` that code can match on, a `Message` for the user, and opt
 | `NotFound` | `Error.NotFound(msg)` | your handlers |
 | `Conflict` | `Error.Conflict(msg)` | your handlers: the request clashes with the current state (room already booked) |
 | `Forbidden` | `Error.Forbidden(msg)` | your handlers: the caller may not do this |
-| `Cancelled` | `Error.Cancelled(msg)` | the dispatcher, "<Name> was cancelled." when the caller's own token is cancelled |
+| `Cancelled` | `Error.Cancelled(msg)` | the dispatcher, "<Name> was cancelled." when the caller's own token is cancelled (Ctrl+C at the prompt or in a `-p` run); a session names the command as typed (`Note`), the dispatcher alone the request type (`NoteCommand`). A `Cancelled` failure your handler returns itself keeps its message |
 | `Unexpected` | `Error.Unexpected(msg)` | the dispatcher, for a request with no handler, or "An unexpected error occurred (id 3f2a9c1b)." for an exception thrown by a handler or behaviour, logged under that id |
 | `InvalidFormat` | constant `ConsoleCommands.InvalidFormatCode` | the parser: the line is not `Name(...)` |
 | `UnknownCommand` | constant `ConsoleCommands.UnknownCommandCode` | the parser: no such command or alias; suggests the closest name when it looks like a typo |

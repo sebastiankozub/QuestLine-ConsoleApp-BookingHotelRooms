@@ -190,4 +190,43 @@ public sealed class HostProcessTests
             Assert.That(answer.GetProperty("name").GetString(), Does.EndWith(Environment.UserName).IgnoreCase, "the process's own user");
         });
     }
+
+    [Test]
+    public async Task Interrupt_Exits130()
+    {
+        // Ctrl+C (A2, design D37) through a fake source; Hold(a) ignores its token, so it ends when the test lets it go
+        string[] args = ["-p", "Hold(a)", "-p", "Count()", "--continue"];
+        var host = Build(args);
+        var gate = host.Services.GetRequiredService<HoldGate>();
+        var interrupts = new FakeInterrupts();
+
+        var run = CommandeerHostExtensions.RunOrProcessAsync(host, args, _out, _error, interrupts).WaitAsync(Wait.Patience);
+        await gate.Started.WaitAsync(Wait.Patience);
+        interrupts.Press();
+        gate.Release();
+        var code = await run;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(code, Is.EqualTo(130));
+            Assert.That(Environment.ExitCode, Is.EqualTo(130));
+            Assert.That(OutputLines, Has.Length.EqualTo(1), "Hold(a)'s line; Count() did not run");
+            Assert.That(JsonDocument.Parse(OutputLines[0]).RootElement.GetProperty("line").GetString(), Is.EqualTo("Hold(a)"));
+            Assert.That(interrupts.Listeners, Is.Zero, "the run stopped listening");
+        });
+    }
+
+    /// <summary>Ctrl+C for tests: <see cref="Press"/> raises the event as the console's source would.</summary>
+    private sealed class FakeInterrupts : Commandeer.Console.Core.IInterruptSource
+    {
+        public event EventHandler? Interrupted;
+
+        public int Listeners => Interrupted?.GetInvocationList().Length ?? 0;
+
+        public void Press() => Interrupted?.Invoke(this, EventArgs.Empty);
+
+        public void Dispose()
+        {
+        }
+    }
 }

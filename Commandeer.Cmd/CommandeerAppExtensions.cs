@@ -1,5 +1,6 @@
 using System.Reflection;
 using Commandeer.Console;
+using Commandeer.Console.Core;
 
 namespace Commandeer.Cmd;
 
@@ -27,7 +28,8 @@ public static class CommandeerAppExtensions
     /// Where requests, handlers and validators are, as for <see cref="CommandeerApp.RunAsync"/>. Defaults to the entry assembly.
     /// </param>
     /// <returns>
-    /// The exit code: 0, 1, 2 or 70 from the lines, or 64 when Commandeer's switches are misused (a message is
+    /// The exit code: 0, 1, 2 or 70 from the lines, 130 when Ctrl+C stopped a <c>-p</c> run (its line is cancelled and no
+    /// further line runs, even with <c>--continue</c>), or 64 when Commandeer's switches are misused (a message is
     /// written to <see cref="System.Console.Error"/> and nothing is built, <see cref="CommandeerApp.OnStart"/> included).
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="app"/> is null.</exception>
@@ -72,7 +74,9 @@ public static class CommandeerAppExtensions
         await using var session = await app.BuildHostSessionAsync(RunMode.Process, outputs, assemblies);
         var lines = arguments.Items.SelectMany(item => item.Lines());
 
-        return await ProcessRunner.RunAsync(session, lines, arguments.ContinueOnFailure);
+        // Ctrl+C cancels the running line and stops the run with 130 (D37)
+        using var interrupt = new InterruptToken(app.Interrupts);
+        return await ProcessRunner.RunAsync(session, lines, arguments.ContinueOnFailure, interrupt.Token);
     }
 
     /// <summary>

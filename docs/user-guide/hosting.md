@@ -50,6 +50,7 @@ await host.RunOrProcessAsync(args);                                      // -p: 
 | `app -p "PendingOrders()"` | the line runs with the host's container and configuration; the host is **not** started | 0, 1, 2 or 70 |
 | `app -p --script s.cmdr --continue` | the lines of the file, as in [Runs and scripts](runs-and-scripts.md) | the first failure's code |
 | `app -p=X()` | nothing runs; the hint goes to stderr | 64 |
+| Ctrl+C during `app -p ...` | the running line's token is cancelled and no further line runs, even with `--continue` | 130 |
 | `app` | `host.RunAsync()`: the host runs until it stops (Ctrl+C, `StopApplication()`) | 0, or throws the pipe's `IOException` when it could not listen |
 
 The codes are a console app's (see [Runs and scripts](runs-and-scripts.md)). For `-p` and for misuse,

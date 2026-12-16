@@ -36,7 +36,7 @@ internal static class AttachClient
     /// <param name="appAccount">The app account trusted besides the user (R11); none when null.</param>
     /// <param name="output">Where each reply line goes (stdout).</param>
     /// <param name="error">Where the client's own messages go (stderr).</param>
-    /// <param name="cancellationToken">Cancels the connection and the wait for a reply.</param>
+    /// <param name="cancellationToken">Cancels the connection and the wait for a reply (Ctrl+C).</param>
     /// <returns>
     /// The first failing line's code (1, 2 or 70) or 0; 70 when no instance listens (or not the one <c>--pid</c> names),
     /// the instance is busy (<see cref="BusyMessage"/>), a reply does not come within
@@ -44,6 +44,9 @@ internal static class AttachClient
     /// (with <c>--continue</c> after a failed line, that line's code); 64 when several instances listen and no
     /// <c>--pid</c> chooses one.
     /// </returns>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was cancelled; the caller turns it into <see cref="ExitCodes.Interrupted"/>.
+    /// </exception>
     public static async Task<int> RunAsync(
         ClientArguments arguments, string appName, AttachAccount? appAccount, TextWriter output, TextWriter error,
         CancellationToken cancellationToken = default)
@@ -177,8 +180,10 @@ internal static class AttachClient
                 if (IsExit(line))
                     break;
 
-                // a cancelled pipe read can end as a closed stream rather than throw
-                if (wait.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                // a cancelled pipe read can end as a closed stream rather than throw: the caller's cancellation (Ctrl+C)
+                // is the caller's, the reply timeout's is the timeout
+                cancellationToken.ThrowIfCancellationRequested();
+                if (wait.IsCancellationRequested)
                     return await FailAsync(error, TimeoutMessage(arguments.ReplyTimeout), ExitCodes.Unexpected);
 
                 // with --continue after a failed line, that line's code stays the run's (D27, D34)

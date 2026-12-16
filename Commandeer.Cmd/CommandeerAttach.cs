@@ -40,7 +40,8 @@ public static class CommandeerAttach
     /// True when the client ran (<c>Main</c> returns at once): <see cref="Environment.ExitCode"/> is set to A3's code,
     /// 0, 1, 2 or 70 from the replies (0 when the prompt ends, whatever its lines did), 70 when no instance accepts
     /// <c>-r</c>, the instance is busy (it did not accept within 5 s), a reply does not come within <c>--timeout</c> or
-    /// the connection closes (with <c>--continue</c> after a failed line, that line's code), 64 when the switches are
+    /// the connection closes (with <c>--continue</c> after a failed line, that line's code), 130 when Ctrl+C stopped the
+    /// client (lines and prompt alike; a line already sent runs on in the app), 64 when the switches are
     /// misused (a script that cannot be read included), the app account names no account the system knows or one that
     /// is not a user or service account (a group), or several instances run without <c>--pid</c>; a <c>Main</c> that
     /// returns an <c>int</c> returns <see cref="Environment.ExitCode"/> then. False, with nothing done, without <c>-r</c>.
@@ -56,7 +57,11 @@ public static class CommandeerAttach
         // only the prompt reads input, so only the prompt may attach for it (a misuse is never the prompt)
         var arguments = ClientArguments.Parse(args);
         var (input, output, error) = ParentConsole.Streams(arguments.IsPrompt);
-        Environment.ExitCode = await RunClientAsync(arguments, configure, input, output, error);
+
+        // Ctrl+C stops waiting and exits 130; a line already sent runs on in the app (D37)
+        using var interrupts = new ConsoleInterruptSource();
+        using var interrupt = new InterruptToken(interrupts);
+        Environment.ExitCode = await RunClientAsync(arguments, configure, input, output, error, interrupt.Token);
         return true;
     }
 
@@ -94,7 +99,9 @@ public static class CommandeerAttach
     /// <param name="input">Where the prompt reads its lines; not read for <c>-r "line"</c> or <c>-r --script</c>.</param>
     /// <param name="output">Where each reply line goes.</param>
     /// <param name="error">Where the client's messages go.</param>
-    /// <param name="cancellationToken">Cancels the connection, the read of input and the wait for a reply.</param>
+    /// <param name="cancellationToken">
+    /// Cancels the connection, the read of input and the wait for a reply, as Ctrl+C does: the exit code is then 130.
+    /// </param>
     /// <returns>The exit code; null without <c>-r</c>, when nothing was done.</returns>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="args"/>, <paramref name="input"/>, <paramref name="output"/> or <paramref name="error"/> is null.
@@ -126,7 +133,10 @@ public static class CommandeerAttach
     /// <param name="input">Where the prompt reads its lines; not read for <c>-r "line"</c> or <c>-r --script</c>.</param>
     /// <param name="output">Where each reply line goes.</param>
     /// <param name="error">Where the client's messages go.</param>
-    /// <param name="cancellationToken">Cancels the connection, the read of input and the wait for a reply.</param>
+    /// <param name="cancellationToken">
+    /// Cancels the connection, the read of input and the wait for a reply, as Ctrl+C does: the exit code is then
+    /// <see cref="ExitCodes.Interrupted"/>.
+    /// </param>
     /// <returns>The exit code.</returns>
     private static async Task<int> RunClientAsync(
         ClientArguments arguments, Action<AttachOptions>? configure, TextReader input, TextWriter output, TextWriter error,
@@ -159,8 +169,16 @@ public static class CommandeerAttach
             }
         }
 
-        return arguments.IsPrompt
-            ? await AttachPrompt.RunAsync(arguments, options.AppName, appAccount, input, output, error, cancellationToken)
-            : await AttachClient.RunAsync(arguments, options.AppName, appAccount, output, error, cancellationToken);
+        try
+        {
+            return arguments.IsPrompt
+                ? await AttachPrompt.RunAsync(arguments, options.AppName, appAccount, input, output, error, cancellationToken)
+                : await AttachClient.RunAsync(arguments, options.AppName, appAccount, output, error, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Ctrl+C: the client stops waiting with nothing more on stdout; a line it sent runs on in the app (D37)
+            return ExitCodes.Interrupted;
+        }
     }
 }

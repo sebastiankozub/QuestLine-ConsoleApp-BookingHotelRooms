@@ -101,7 +101,8 @@ the container. See [Generic-host and ASP.NET apps](hosting.md).
   in a field and check `IsClosed` before each line.
 * **Cancelling.** A cancelled token stops a line that is still waiting with `OperationCanceledException`,
   and it reaches no output. A line cancelled while its request runs comes back as a `Cancelled` outcome
-  ("<Name> was cancelled.") that reaches every output like any other. Once a line has run, its outcome
+  ("Note was cancelled.", with the command's name, not the request type's) that reaches every output like any
+  other. Your host passes its own token: the session does not listen to Ctrl+C. Once a line has run, its outcome
   reaches every output.
 
 ## Attaching from another window

@@ -42,6 +42,10 @@ internal static class AttachPrompt
     /// <see cref="ClientArguments.ReplyTimeout"/>; 64 when several instances listen and no <c>--pid</c> chooses one. No
     /// instance, busy and several come before any prompt.
     /// </returns>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="cancellationToken"/> was cancelled (Ctrl+C), also while the prompt waited for input or a reply; the
+    /// caller turns it into <see cref="ExitCodes.Interrupted"/>.
+    /// </exception>
     public static async Task<int> RunAsync(
         ClientArguments arguments, string appName, AttachAccount? appAccount, TextReader input, TextWriter output,
         TextWriter error, CancellationToken cancellationToken = default)
@@ -61,7 +65,9 @@ internal static class AttachPrompt
                 await output.WriteAsync(prompt);
                 await output.FlushAsync();
 
-                var line = await input.ReadLineAsync(cancellationToken);
+                // a console read does not watch the token once it started: Ctrl+C stops the wait instead
+                var line = await input.ReadLineAsync(cancellationToken).AsTask().WaitAsync(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
                 if (line is null)
                     return ExitCodes.Success;
 
@@ -103,6 +109,9 @@ internal static class AttachPrompt
                     return await AttachClient.FailAsync(
                         error, AttachClient.TimeoutMessage(arguments.ReplyTimeout), ExitCodes.Unexpected);
                 }
+
+                // a cancelled read can end as a closed connection rather than throw
+                cancellationToken.ThrowIfCancellationRequested();
 
                 if (reply is null)
                 {

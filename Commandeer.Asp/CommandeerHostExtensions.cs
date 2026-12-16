@@ -102,7 +102,8 @@ public static class CommandeerHostExtensions
     /// <returns>
     /// The exit code, also set as <see cref="Environment.ExitCode"/> for a <c>-p</c> run and for misuse, so a top-level
     /// <c>await host.RunOrProcessAsync(args);</c> exits with it: 0, 1 for a failed result, 2 for a parse error, 70 for
-    /// an unexpected one, or 64 when Commandeer's switches are misused (a message on stderr, nothing run). Without
+    /// an unexpected one, 130 when Ctrl+C stopped the run (its line is cancelled and no further line runs, even with
+    /// <c>--continue</c>), or 64 when Commandeer's switches are misused (a message on stderr, nothing run). Without
     /// <c>-p</c>, 0 once the host has stopped; <see cref="Environment.ExitCode"/> is left to the app and the host.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="host"/> or <paramref name="args"/> is null.</exception>
@@ -131,8 +132,26 @@ public static class CommandeerHostExtensions
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">As for <see cref="RunOrProcessAsync(IHost, string[])"/>.</exception>
     /// <exception cref="IOException">As for <see cref="RunOrProcessAsync(IHost, string[])"/>.</exception>
-    internal static async Task<int> RunOrProcessAsync(IHost host, string[] args, TextWriter output, TextWriter error)
+    internal static Task<int> RunOrProcessAsync(IHost host, string[] args, TextWriter output, TextWriter error) =>
+        RunOrProcessAsync(host, args, output, error, new ConsoleInterruptSource());
+
+    /// <summary>
+    /// <see cref="RunOrProcessAsync(IHost, string[], TextWriter, TextWriter)"/> with the source of Ctrl+C given, so tests
+    /// can press it (design D37).
+    /// </summary>
+    /// <param name="host">The built host, not yet started.</param>
+    /// <param name="args">The command-line arguments.</param>
+    /// <param name="output">Where the JSON default goes, and the console that <c>--output json</c> replaces.</param>
+    /// <param name="error">Where the message for misused switches goes.</param>
+    /// <param name="interrupts">Where Ctrl+C comes from; listened to only while a <c>-p</c> run's lines run.</param>
+    /// <returns>The exit code.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="InvalidOperationException">As for <see cref="RunOrProcessAsync(IHost, string[])"/>.</exception>
+    /// <exception cref="IOException">As for <see cref="RunOrProcessAsync(IHost, string[])"/>.</exception>
+    internal static async Task<int> RunOrProcessAsync(
+        IHost host, string[] args, TextWriter output, TextWriter error, IInterruptSource interrupts)
     {
+        ArgumentNullException.ThrowIfNull(interrupts);
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(args);
         ArgumentNullException.ThrowIfNull(output);
@@ -181,7 +200,9 @@ public static class CommandeerHostExtensions
         await using var session = services.GetRequiredService<CommandSessionFactory>().Create(outputs, owned: null);
         var lines = arguments.Items.SelectMany(item => item.Lines());
 
-        var code = await ProcessRunner.RunAsync(session, lines, arguments.ContinueOnFailure);
+        // Ctrl+C cancels the running line and stops the run with 130, as in a console app (D37)
+        using var interrupt = new InterruptToken(interrupts);
+        var code = await ProcessRunner.RunAsync(session, lines, arguments.ContinueOnFailure, interrupt.Token);
         Environment.ExitCode = code;
         return code;
     }

@@ -83,6 +83,18 @@ public sealed class CommandeerApp
     /// <summary>Where command lines are read from; <see cref="System.Console.In"/> by default. Set it to script the app in tests.</summary>
     public TextReader Input { get; set; } = System.Console.In;
 
+    /// <summary>
+    /// Where Ctrl+C comes from for the prompt (<see cref="RunAsync"/>) and for <c>Commandeer.Cmd</c>'s <c>-p</c> run:
+    /// <see cref="ConsoleInterruptSource"/> by default, which listens only while one of them runs. Set by tests, like
+    /// <see cref="Input"/>.
+    /// </summary>
+    internal IInterruptSource Interrupts { get; set; } = new ConsoleInterruptSource();
+
+    /// <summary>
+    /// Times the two Ctrl+C presses at an idle prompt; <see cref="TimeProvider.System"/> by default. Set by tests.
+    /// </summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+
     /// <summary>The console host's settings: the prompt written before each line, and where it goes.</summary>
     public ConsoleHostOptions Console { get; } = new();
 
@@ -227,7 +239,7 @@ public sealed class CommandeerApp
         ConsoleHost? host = null;
         await using var session = await StartAsync(assemblies, outputs, RunMode.Prompt,
             (run, cancellationToken) => host is null ? run() : host.RunElsewhereAsync(run, cancellationToken));
-        host = new ConsoleHost(Input, session, Console);
+        host = new ConsoleHost(Input, session, Console, Interrupts, Clock);
         await host.RunAsync();
     }
 

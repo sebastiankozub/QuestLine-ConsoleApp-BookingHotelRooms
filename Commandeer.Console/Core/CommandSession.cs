@@ -223,7 +223,21 @@ internal sealed class CommandSession(
             result = Result.Failure<object>(Error.Unexpected(ex.Message));
         }
 
+        // the caller's own cancellation names the command as the user typed it, not its request type (D37); a handler's
+        // own Cancelled failure keeps its message
+        if (result is { IsFailure: true, Error.Code: Error.CancelledCode } && cancellationToken.IsCancellationRequested)
+            result = Result.Failure<object>(Error.Cancelled($"{NameOf(request)} was cancelled."));
+
         return new SessionOutcome(line, OutcomeKind.Result, request, result);
+    }
+
+    /// <summary>
+    /// The command name the parser knows for the request's type; the type's name for a request it does not know.
+    /// </summary>
+    private string NameOf(object request)
+    {
+        var type = request.GetType();
+        return commands.Descriptors.FirstOrDefault(d => d.RequestType == type)?.Name ?? type.Name;
     }
 
     // No ConfigureAwait(false): sinks run on the caller's context (design 6.1, H3).

@@ -219,7 +219,8 @@ public sealed class ExceptionBehaviorTests
         Assert.Multiple(() =>
         {
             Assert.That(outcome.Kind, Is.EqualTo(OutcomeKind.Result));
-            Assert.That(outcome.Result.Error, Is.EqualTo(Error.Cancelled("SlowCommand was cancelled.")));
+            // the dispatcher says SlowCommand; the session names the command as typed (A2, D37)
+            Assert.That(outcome.Result.Error, Is.EqualTo(Error.Cancelled("Slow was cancelled.")));
             Assert.That(sink.Outcomes, Is.EqualTo(new[] { outcome }));
         });
     }
