@@ -340,7 +340,11 @@ in a test (S6), and a second terminal drives the running booking console (S6) an
   fails drops its own). Past `CqrsOptions.MaxNestingDepth` (16 by default, set with
   `AddCommandeerCqrs(o => o.MaxNestingDepth = 8, assemblies)`) a nested request is refused with `Unexpected` "X is
   nested more than 16 requests deep (A → … → X).". A command sent from an event handler now runs and publishes its
-  own events; raising directly from an event handler is still refused.
+  own events; raising directly from an event handler is still refused. Since F28 a negative depth leaves the options
+  unchanged and an app's own negative instance stops the dispatcher, `CqrsOptions` registered by factory or type is
+  refused, `Raise` outside a request's handler throws instead of dropping the event, and a flow that captured a
+  request's context no longer keeps its scope alive; sends on another task while the caller runs, and a behaviour
+  calling `next()` concurrently, are documented as not supported.
 
 * Commands can announce what happened (C6, design 4.3, D37): a command handler takes `IEventCollector` and calls
   `events.Raise(new RoomBooked(...))` with a record that implements `IEvent`; once the command has succeeded and its

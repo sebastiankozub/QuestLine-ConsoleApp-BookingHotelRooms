@@ -1,5 +1,3 @@
-using System.Reflection;
-using Microsoft.Extensions.DependencyInjection;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using Commandeer.Cqrs.Abstractions;
@@ -10,7 +8,8 @@ namespace Commandeer.Cqrs;
 /// The outermost built-in <see cref="IPipelineBehavior{TRequest, TResponse}"/> (<see cref="BehaviorOrder.Exception"/>,
 /// design D37): a fault from a behaviour inside it or from the handler becomes an <see cref="Error.UnexpectedCode"/>
 /// failure with a short id, and the caller's own cancellation becomes an <see cref="Error.CancelledCode"/> failure.
-/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, Assembly[])"/>
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(
+///     Microsoft.Extensions.DependencyInjection.IServiceCollection, System.Reflection.Assembly[])"/>
 /// registers it once for every request.
 /// </summary>
 /// <remarks>

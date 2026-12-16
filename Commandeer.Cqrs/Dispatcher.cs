@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Cqrs.Abstractions;
@@ -12,7 +11,7 @@ namespace Commandeer.Cqrs;
 /// (<see cref="ValidationBehavior{TRequest, TResponse}"/> does) nor catches anything: turning a fault into an
 /// <see cref="Error.UnexpectedCode"/> failure and the caller's cancellation into an
 /// <see cref="Error.CancelledCode"/> one is the job of <see cref="ExceptionBehavior{TRequest, TResponse}"/>, which
-/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, Assembly[])"/>
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, System.Reflection.Assembly[])"/>
 /// registers.
 /// </summary>
 /// <remarks>
@@ -21,15 +20,21 @@ namespace Commandeer.Cqrs;
 /// <see cref="Error.UnexpectedCode"/> failure naming the chain once it is more than
 /// <see cref="CqrsOptions.MaxNestingDepth"/> requests below the top-level one. The caller is tracked in an
 /// <see cref="AsyncLocal{T}"/>, so a send left running after its caller's request ended, or one through another
-/// container's dispatcher, is top-level again.
+/// container's dispatcher, is top-level again; a top-level request drops its scope's provider when it ends, so a flow
+/// that captured its <see cref="ExecutionContext"/> (a timer, a background loop) does not keep the scope alive. A send
+/// started on another task while the caller's request is still running is nested too, and not supported: it shares
+/// the caller's scope, which can be disposed under it, and its events, as with <c>Task.WhenAll</c>.
 /// 
 /// Internal: callers depend on <see cref="ICommandDispatcher"/>, <see cref="IQueryDispatcher"/> or
 /// <see cref="IDispatcher"/>, all three resolved to one instance by
-/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, Assembly[])"/>.
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, System.Reflection.Assembly[])"/>.
 /// Invokers are cached per request type, so the reflection cost is paid once.
 /// </remarks>
 /// <param name="scopeFactory">Creates the DI scope each top-level request runs in.</param>
-/// <param name="options">The nesting depth limit; the defaults when the app registered the dispatcher by hand.</param>
+/// <param name="options">The nesting depth limit, read once, here; the container's <see cref="CqrsOptions"/>, which
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, System.Reflection.Assembly[])"/>
+/// always registers. Null (a test that registers the dispatcher alone) means the defaults.</param>
+/// <exception cref="ArgumentOutOfRangeException"><see cref="CqrsOptions.MaxNestingDepth"/> is negative.</exception>
 internal sealed class Dispatcher(IServiceScopeFactory scopeFactory, CqrsOptions? options = null)
     : IDispatcher, ICommandDispatcher, IQueryDispatcher
 {
@@ -38,7 +43,7 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory, CqrsOptions?
     /// <summary>The request being handled in the current async flow, if any; see <see cref="Frame"/>.</summary>
     private static readonly AsyncLocal<Frame?> Current = new();
 
-    private readonly int _maxNestingDepth = options?.MaxNestingDepth ?? CqrsOptions.DefaultMaxNestingDepth;
+    private readonly int _maxNestingDepth = DepthOf(options);
 
     /// <inheritdoc />
     public Task<Result<TResponse>> SendAsync<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
@@ -78,6 +83,18 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory, CqrsOptions?
         return InScopeAsync(request.GetType(), services => invoker.InvokeUntypedAsync(request, services, cancellationToken));
     }
 
+    /// <summary>Reads the nesting depth limit from <paramref name="options"/>, refusing a negative one.</summary>
+    /// <param name="options">The container's options, or null for the defaults.</param>
+    /// <returns>The limit, 0 or more.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="CqrsOptions.MaxNestingDepth"/> is negative.</exception>
+    private static int DepthOf(CqrsOptions? options)
+    {
+        var depth = options?.MaxNestingDepth ?? CqrsOptions.DefaultMaxNestingDepth;
+        return depth >= 0
+            ? depth
+            : throw new ArgumentOutOfRangeException(nameof(options), depth, "CqrsOptions.MaxNestingDepth must be 0 or more.");
+    }
+
     private static Invoker GetInvoker(Type requestType, Type responseType) => Invokers.GetOrAdd(
         (requestType, responseType),
         key => (Invoker)Activator.CreateInstance(typeof(Invoker<,>).MakeGenericType(key.Request, key.Response))!);
@@ -93,7 +110,8 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory, CqrsOptions?
     private async Task<Result<T>> InScopeAsync<T>(Type requestType, Func<IServiceProvider, Task<Result<T>>> send)
     {
         var caller = Current.Value;
-        if (caller is not null && caller.Root.Owner == this && !caller.Root.Ended)
+        var callerServices = caller?.Root.Owner == this ? caller.Root.Services : null;
+        if (caller is not null && callerServices is not null)
         {
             var chain = caller.Chain.Append(requestType.Name).ToArray();
 
@@ -104,7 +122,7 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory, CqrsOptions?
 
             // set inside this async method, so the caller's frame is back once it returns
             Current.Value = new Frame(caller.Root, chain);
-            return await send(caller.Root.Services);
+            return await send(callerServices);
         }
 
         await using var scope = scopeFactory.CreateAsyncScope();
@@ -116,32 +134,32 @@ internal sealed class Dispatcher(IServiceScopeFactory scopeFactory, CqrsOptions?
         }
         finally
         {
-            root.Ended = true;
+            root.End();
         }
     }
 
     /// <summary>
-    /// A top-level request's scope, shared by the requests nested in it, and whether it has ended, after which a send
-    /// that still carries it (one left running on a background task) starts its own scope.
+    /// A top-level request's scope, shared by the requests nested in it, until the request ends: then the provider is
+    /// dropped, so a send that still carries the root (one left running on a background task, or a flow that captured
+    /// the <see cref="ExecutionContext"/>) starts its own scope, and the disposed scope is not kept reachable.
     /// </summary>
     /// <param name="owner">The dispatcher that created the scope.</param>
     /// <param name="services">The scope's provider.</param>
     private sealed class Root(Dispatcher owner, IServiceProvider services)
     {
-        private volatile bool _ended;
+        private volatile IServiceProvider? _services = services;
 
         /// <summary>The dispatcher that created the scope; another container's dispatcher does not nest in it.</summary>
         public Dispatcher Owner { get; } = owner;
 
-        /// <summary>The scope's provider, where nested requests resolve their behaviours and handlers.</summary>
-        public IServiceProvider Services { get; } = services;
+        /// <summary>
+        /// The scope's provider, where nested requests resolve their behaviours and handlers; null once the top-level
+        /// request has ended.
+        /// </summary>
+        public IServiceProvider? Services => _services;
 
-        /// <summary>True once the top-level request has finished and its scope is being disposed.</summary>
-        public bool Ended
-        {
-            get => _ended;
-            set => _ended = value;
-        }
+        /// <summary>Marks the top-level request as ended by dropping its provider, before its scope is disposed.</summary>
+        public void End() => _services = null;
     }
 
     /// <summary>One running request: its top-level <see cref="Root"/> and the names from there down to it.</summary>

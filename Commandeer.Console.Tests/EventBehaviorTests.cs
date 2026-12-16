@@ -16,6 +16,9 @@ public sealed class EventBehaviorTests
 {
     private const string Category = "Commandeer.Cqrs.EventBehavior";
 
+    private const string RaisedOutside =
+        "A was raised outside a request's handler, where it would never be published; raise events from a command handler.";
+
     private Probe probe = null!;
     private RecordingLoggerFactory logs = null!;
 
@@ -405,6 +408,35 @@ public sealed class EventBehaviorTests
         });
     }
 
+    [Test]
+    public async Task Raise_outside_a_request_is_refused()
+    {
+        using var services = Build(configure: s => s.AddCommandeerBehavior<EarlyRaiseBehavior>());
+
+        var result = await services.GetRequiredService<ICommandDispatcher>().SendAsync(new RaiseOneCommand());
+
+        var fault = logs.Entries.Single(e => e.Category == "Commandeer.Cqrs.ExceptionBehavior");
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Error.Code, Is.EqualTo(Error.UnexpectedCode));
+            Assert.That(fault.Exception, Is.TypeOf<InvalidOperationException>());
+            Assert.That(fault.Exception!.Message, Is.EqualTo(RaisedOutside));
+            Assert.That(probe.Calls, Is.Empty, "the handler never ran");
+        });
+    }
+
+    [Test]
+    public void Raise_in_a_scope_without_a_request_is_refused()
+    {
+        using var services = Build();
+        using var scope = services.CreateScope();
+        var events = scope.ServiceProvider.GetRequiredService<IEventCollector>();
+
+        Assert.That(() => events.Raise(new A(1)),
+            Throws.InvalidOperationException.With.Message.EqualTo(RaisedOutside));
+    }
+
     public enum FailMode
     {
         Conflict,
@@ -706,6 +738,19 @@ public sealed class EventBehaviorTests
         {
             var result = await next();
             return ++_calls == 1 ? Error.Conflict("save failed") : result;
+        }
+    }
+
+    /// <summary>Order -150, outside the event behaviour: raises <see cref="A"/> before calling <c>next</c>.</summary>
+    private sealed class EarlyRaiseBehavior(IEventCollector events) : IPipelineBehavior<RaiseOneCommand, string>
+    {
+        public int Order => -150;
+
+        public Task<Result<string>> HandleAsync(
+            RaiseOneCommand request, Func<Task<Result<string>>> next, CancellationToken cancellationToken)
+        {
+            events.Raise(new A(1));
+            return next();
         }
     }
 

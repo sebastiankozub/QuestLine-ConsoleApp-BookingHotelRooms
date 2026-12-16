@@ -1,5 +1,3 @@
-using System.Reflection;
-using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Cqrs.Abstractions;
 
 namespace Commandeer.Cqrs;
@@ -10,7 +8,9 @@ namespace Commandeer.Cqrs;
 /// <see cref="EventBehavior{TRequest, TResponse}"/> opens a <see cref="Segment"/> for each request it wraps and
 /// closes it when the request ends, and <see cref="Dispatcher"/> runs each attempt of an app behaviour inside it
 /// through <see cref="AttemptAsync{T}"/>;
-/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, Assembly[])"/> registers it.
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(
+///     Microsoft.Extensions.DependencyInjection.IServiceCollection, System.Reflection.Assembly[])"/>
+/// registers it.
 /// </summary>
 /// <remarks>
 /// The open segments form a stack, one per running request and one per running attempt, and <see cref="Raise"/> adds
@@ -19,8 +19,10 @@ namespace Commandeer.Cqrs;
 /// closes, and so is a failed command's. A command that succeeds hands its events to the nearest command, or attempt
 /// of a command, below it that is still collecting, so they are published with that one's (design 4.4) and dropped
 /// with a failed attempt; with none, it publishes them itself, and its segment then refuses <see cref="Raise"/> until
-/// it closes, which is what keeps an <see cref="IEventHandler{TEvent}"/> from raising. Every member takes a lock, so
-/// a handler may raise from tasks it runs in parallel.
+/// it closes, which is what keeps an <see cref="IEventHandler{TEvent}"/> from raising. With no segment open (an app
+/// behaviour outside <see cref="EventBehavior{TRequest, TResponse}"/> of a top-level request, or a scope the app
+/// created) <see cref="Raise"/> throws, since the event would never be published (D42). Every member takes a lock,
+/// so a handler may raise from tasks it runs in parallel.
 /// </remarks>
 internal sealed class EventCollector : IEventCollector
 {
@@ -34,7 +36,8 @@ internal sealed class EventCollector : IEventCollector
         lock (_gate)
         {
             if (_segments.Count == 0)
-                return;
+                throw new InvalidOperationException(
+                    $"{@event.GetType().Name} was raised outside a request's handler, where it would never be published; raise events from a command handler.");
 
             var top = _segments[^1];
             if (top.Publishing)

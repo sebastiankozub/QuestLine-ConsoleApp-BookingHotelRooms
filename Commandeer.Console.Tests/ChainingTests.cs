@@ -36,6 +36,7 @@ public sealed class ChainingTests
             .AddSingleton(probe)
             .AddSingleton(new ContainerTag(tag))
             .AddScoped<UnitOfWork>()
+            .AddScoped<Marker>()
             .AddSingleton<ILoggerFactory>(logs);
         if (options is null)
             services.AddCommandeerCqrs(typeof(ChainingTests).Assembly);
@@ -274,6 +275,128 @@ public sealed class ChainingTests
         });
     }
 
+    [Test]
+    public async Task Failed_configure_leaves_the_options_unchanged()
+    {
+        var services = new ServiceCollection()
+            .AddSingleton(probe)
+            .AddSingleton(new ContainerTag("A"))
+            .AddScoped<UnitOfWork>()
+            .AddCommandeerCqrs(o => o.MaxNestingDepth = 2, typeof(ChainingTests).Assembly);
+
+        Assert.That(
+            () => services.AddCommandeerCqrs(o => o.MaxNestingDepth = -1, typeof(ChainingTests).Assembly),
+            Throws.TypeOf<ArgumentOutOfRangeException>());
+
+        using var provider = services.BuildServiceProvider();
+        var result = await provider.GetRequiredService<ICommandDispatcher>().SendAsync(new ACommand());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(provider.GetRequiredService<CqrsOptions>().MaxNestingDepth, Is.EqualTo(2));
+            Assert.That(result.Error, Is.EqualTo(Error.Unexpected(
+                "DCommand is nested more than 2 requests deep (ACommand → BCommand → CCommand → DCommand).")));
+        });
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Dispatcher_refuses_a_negative_depth(bool changedAfterRegistration)
+    {
+        var services = new ServiceCollection();
+        if (changedAfterRegistration)
+        {
+            services.AddCommandeerCqrs(typeof(ChainingTests).Assembly);
+            ((CqrsOptions)services.Single(d => d.ServiceType == typeof(CqrsOptions)).ImplementationInstance!)
+                .MaxNestingDepth = -1;
+        }
+        else
+        {
+            services.AddSingleton(new CqrsOptions { MaxNestingDepth = -1 });
+            services.AddCommandeerCqrs(typeof(ChainingTests).Assembly);
+        }
+
+        using var provider = services.BuildServiceProvider();
+
+        var thrown = Assert.Throws<ArgumentOutOfRangeException>(() => provider.GetRequiredService<IDispatcher>());
+        Assert.Multiple(() =>
+        {
+            Assert.That(thrown!.ParamName, Is.EqualTo("options"));
+            Assert.That(thrown.ActualValue, Is.EqualTo(-1));
+            Assert.That(thrown.Message, Does.StartWith("CqrsOptions.MaxNestingDepth must be 0 or more."));
+        });
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Options_registered_by_factory_or_type_are_refused(bool byFactory)
+    {
+        const string message = "CqrsOptions is registered by the app with a factory or a type, so AddCommandeerCqrs " +
+            "cannot set it; register an instance, or set the options with AddCommandeerCqrs(o => ...).";
+        var services = new ServiceCollection();
+        if (byFactory)
+            services.AddSingleton(_ => new CqrsOptions());
+        else
+            services.AddSingleton<CqrsOptions>();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(() => services.AddCommandeerCqrs(typeof(ChainingTests).Assembly),
+                Throws.InvalidOperationException.With.Message.EqualTo(message));
+            Assert.That(() => services.AddCommandeerCqrs(o => o.MaxNestingDepth = 2, typeof(ChainingTests).Assembly),
+                Throws.InvalidOperationException.With.Message.EqualTo(message));
+            Assert.That(services.Count(d => d.ServiceType == typeof(CqrsOptions)), Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public void CqrsOptions_exposes_only_MaxNestingDepth()
+    {
+        var members = typeof(CqrsOptions)
+            .GetMembers(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly)
+            .Where(m => m is System.Reflection.FieldInfo or System.Reflection.PropertyInfo)
+            .Select(m => m.Name)
+            .ToArray();
+
+        Assert.That(members, Is.EqualTo(new[] { nameof(CqrsOptions.MaxNestingDepth) }));
+    }
+
+    [Test]
+    public async Task Captured_flow_does_not_keep_the_scope_alive()
+    {
+        using var services = Build(o => o.MaxNestingDepth = 0);
+        var commands = services.GetRequiredService<ICommandDispatcher>();
+
+        var marker = await CaptureAsync(commands);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        var collected = !marker.IsAlive;
+
+        Task<Result<Unit>>? late = null;
+        ExecutionContext.Run(probe.Captured!, _ => late = commands.SendAsync(new LateCommand()), null);
+        var result = await late!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(collected, Is.True, "the captured context no longer reaches the scope's provider");
+            Assert.That(result.IsSuccess, Is.True, "a top-level request, not refused as nested");
+            Assert.That(probe.Units.Single(u => u.Who == "late").Unit,
+                Is.Not.SameAs(probe.Units.Single(u => u.Who == "capture").Unit), "a new scope");
+            Assert.That(probe.DisposedWhenSeen, Is.EqualTo(new[] { false, false }));
+        });
+    }
+
+    /// <summary>Sends <see cref="CaptureCommand"/> and returns its scoped marker by weak reference only.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private async Task<WeakReference> CaptureAsync(ICommandDispatcher commands)
+    {
+        var result = await commands.SendAsync(new CaptureCommand());
+        Assert.That(result.IsSuccess, Is.True);
+        return probe.Marker!;
+    }
+
     public enum FailMode
     {
         None,
@@ -309,6 +432,10 @@ public sealed class ChainingTests
         public Task<Result<Unit>>? Background { get; set; }
 
         public ICommandDispatcher? OtherContainer { get; set; }
+
+        public ExecutionContext? Captured { get; set; }
+
+        public WeakReference? Marker { get; set; }
 
         public void Saw(string who, UnitOfWork unit)
         {
@@ -428,6 +555,8 @@ public sealed class ChainingTests
     private sealed record CrossCommand : ICommand;
 
     private sealed record CrossInnerCommand : ICommand;
+
+    private sealed record CaptureCommand : ICommand;
 
     private sealed class CreateHandler : ICommandHandler<CreateCommand, int>
     {
@@ -664,6 +793,21 @@ public sealed class ChainingTests
         public Task<Result<Unit>> HandleAsync(CrossInnerCommand command, CancellationToken cancellationToken = default)
         {
             probe.Saw("cross inner", unit);
+            return Task.FromResult<Result<Unit>>(Unit.Value);
+        }
+    }
+
+    /// <summary>A scoped service that nothing but the request's scope holds.</summary>
+    private sealed class Marker;
+
+    /// <summary>Captures the request's <see cref="ExecutionContext"/>, as a timer or a background loop would.</summary>
+    private sealed class CaptureHandler(Probe probe, UnitOfWork unit, Marker marker) : ICommandHandler<CaptureCommand>
+    {
+        public Task<Result<Unit>> HandleAsync(CaptureCommand command, CancellationToken cancellationToken = default)
+        {
+            probe.Saw("capture", unit);
+            probe.Marker = new WeakReference(marker);
+            probe.Captured = ExecutionContext.Capture();
             return Task.FromResult<Result<Unit>>(Unit.Value);
         }
     }

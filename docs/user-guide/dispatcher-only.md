@@ -186,6 +186,15 @@ internal sealed class OrderTotals(ITotalsStore totals) : IEventHandler<OrderPlac
 - Raising an event from an event handler is refused: `Raise` throws `InvalidOperationException`, which is
   logged as that handler's failure. Raise events from a command handler. An event handler that sends a command
   is fine: the command runs nested (see below), and its events are published as soon as it succeeds.
+- Raising outside a request's handler is refused too, since the event would never be published: from an app
+  behaviour running outside `EventBehavior` (`Order` below -100) of a top-level request, or from a scope your code
+  created itself. `Raise` throws `InvalidOperationException` "OrderPlaced was raised outside a request's handler,
+  where it would never be published; raise events from a command handler."; in a behaviour the request then fails
+  with `Unexpected`, before its handler runs if it raised before `next()`, or after it, with the command's events
+  already published, if it raised after `next()` returned. In a nested request the caller's events are still being
+  collected, so such a behaviour's event goes out with the caller's.
+- An app behaviour must not call `next()` concurrently (hedging: two attempts at once). Its attempts share the
+  request's scope and events, as nested requests do, so call `next()` again only after the previous call ended.
 
 ## Chaining requests
 
@@ -196,7 +205,7 @@ places to put the second step. Take the first that fits.
 and chains the results; the first failure stops the chain:
 
 ```csharp
-Result<BookingDetails> details = await commands.SendAsync(new BookRoomCommand(hotel, stay, type))
+Result<Booking> booking = await commands.SendAsync(new BookRoomCommand(hotel, stay, type))
     .BindAsync(id => queries.QueryAsync(new BookingQuery(id)));
 ```
 
@@ -242,12 +251,21 @@ internal sealed class CheckInHandler(ICommandDispatcher commands, HotelDbContext
   (BookRoom → Charge → … → BookRoom)." Runaway recursion, such as an event handler that sends the command that
   raised its event, ends there instead of overflowing the stack. Change the limit with
   `AddCommandeerCqrs(o => o.MaxNestingDepth = 8, assemblies)`; 0 refuses every nested request, and a negative
-  value throws `ArgumentOutOfRangeException` at registration.
+  value throws `ArgumentOutOfRangeException` at registration and leaves the options as they were. A
+  `CqrsOptions` instance you register yourself, before `AddCommandeerCqrs`, is the one it sets; a negative depth
+  in it stops the dispatcher from being built with the same exception. Registering `CqrsOptions` with a factory
+  or a type before `AddCommandeerCqrs` is refused with `InvalidOperationException`: register an instance, or set
+  the options with `AddCommandeerCqrs(o => ...)`.
 - **Await one nested request at a time.** Nested requests share one scope and its services, so sending two at
-  once (`Task.WhenAll`) is not supported.
+  once (`Task.WhenAll`) is not supported. The same goes for a send started on another task while the calling
+  handler's request is still running (`_ = Task.Run(() => commands.SendAsync(...))`): it is nested too, shares the
+  caller's scope, which can be disposed under it, and its events, and is not supported. Send it after the
+  request has ended, or from code outside the request.
 - A request counts as nested only while its caller's request is running in the same flow and goes through the
   same container. A send left running on a background task after the caller's request has ended, or one through
-  another container's dispatcher, is a top-level request in a new scope of its own.
+  another container's dispatcher, is a top-level request in a new scope of its own. A timer or background loop
+  started during a request carries its flow, but not its scope: once the request has ended, the scope is released
+  and a send from there is top-level.
 
 ## When the type is known only at run time
 

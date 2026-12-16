@@ -168,8 +168,15 @@ only. Saving after each successful command is one example; it belongs to the app
 * ✅ Depth limit: `CqrsOptions.MaxNestingDepth` (default 16), set with
   `AddCommandeerCqrs(o => o.MaxNestingDepth = 8, assemblies)`; past it the nested request is refused with
   `Unexpected` "BookRoom is nested more than 16 requests deep (BookRoom → … → BookRoom).", the whole chain
-  written out. A negative value throws at registration.
-* Nested requests sent in parallel from one handler are not supported (they would share one scope).
+  written out. A negative value throws at registration and leaves the options unchanged; an app's own
+  `CqrsOptions` instance with a negative depth stops the dispatcher from being built, and `CqrsOptions` registered
+  by factory or type is refused at registration (F28, D48).
+* ✅ `IEventCollector.Raise` outside a request's handler (an app behaviour outside `EventBehavior` of a top-level
+  request, or a scope the app created) throws instead of dropping the event, and a flow that captured a request's
+  `ExecutionContext` (a timer, a background loop) no longer keeps its disposed scope alive (F28, D48).
+* Nested requests sent in parallel from one handler, a send started on another task while the caller's request
+  runs, and a behaviour calling `next()` concurrently are not supported (they would share one scope and its
+  events); the user guide says so (F28).
 
 ---
 

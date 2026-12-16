@@ -1,18 +1,19 @@
-using System.Reflection;
-using Microsoft.Extensions.DependencyInjection;
 using Commandeer.Cqrs.Abstractions;
 
 namespace Commandeer.Cqrs;
 
 /// <summary>
 /// Settings of the CQRS pipeline, set with
-/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, Action{CqrsOptions}, Assembly[])"/>.
-/// One instance per service collection, read by the dispatcher.
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(
+///     Microsoft.Extensions.DependencyInjection.IServiceCollection, Action{CqrsOptions},
+///     System.Reflection.Assembly[])"/>.
+/// One instance per service collection, read once by the dispatcher, which refuses a negative
+/// <see cref="MaxNestingDepth"/>.
 /// </summary>
 public sealed class CqrsOptions
 {
     /// <summary>The <see cref="MaxNestingDepth"/> when the app sets none.</summary>
-    public const int DefaultMaxNestingDepth = 16;
+    internal const int DefaultMaxNestingDepth = 16;
 
     /// <summary>
     /// How many requests deep a request sent from inside a handler may be nested below the top-level request; the

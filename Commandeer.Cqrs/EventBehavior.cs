@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -10,7 +9,8 @@ namespace Commandeer.Cqrs;
 /// The built-in <see cref="IPipelineBehavior{TRequest, TResponse}"/> at <see cref="BehaviorOrder.Event"/> (design
 /// 4.3, D37): once a command has succeeded, publishes the events its handler raised through
 /// <see cref="IEventCollector"/> to every <see cref="IEventHandler{TEvent}"/> of their exact type.
-/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(IServiceCollection, Assembly[])"/>
+/// <see cref="CqrsServiceCollectionExtensions.AddCommandeerCqrs(
+///     Microsoft.Extensions.DependencyInjection.IServiceCollection, System.Reflection.Assembly[])"/>
 /// registers it once for every request.
 /// </summary>
 /// <remarks>

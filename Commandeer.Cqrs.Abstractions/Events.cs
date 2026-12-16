@@ -57,6 +57,8 @@ public interface IEventCollector
     /// <param name="event">What happened.</param>
     /// <exception cref="ArgumentNullException"><paramref name="event"/> is null.</exception>
     /// <exception cref="InvalidOperationException">The request's events are already being published, that is, an
-    /// <see cref="IEventHandler{TEvent}"/> is raising it.</exception>
+    /// <see cref="IEventHandler{TEvent}"/> is raising it; or it is raised outside a request's handler (an app
+    /// behaviour running outside the built-in event behaviour, or a scope the app created), where it would never be
+    /// published.</exception>
     void Raise(IEvent @event);
 }

@@ -50,7 +50,8 @@ public static class CqrsServiceCollectionExtensions
     /// <param name="assemblies">Where to look for handlers, event handlers and validators; duplicates are
     /// ignored.</param>
     /// <returns><paramref name="services"/>, for chaining.</returns>
-    /// <exception cref="InvalidOperationException">Two handlers answer the same request type.</exception>
+    /// <exception cref="InvalidOperationException">Two handlers answer the same request type, or the app registered
+    /// <see cref="CqrsOptions"/> with a factory or a type instead of an instance.</exception>
     public static IServiceCollection AddCommandeerCqrs(this IServiceCollection services, params Assembly[] assemblies)
     {
         OptionsOf(services);
@@ -103,26 +104,33 @@ public static class CqrsServiceCollectionExtensions
     /// </summary>
     /// <remarks>
     /// The service collection holds one <see cref="CqrsOptions"/> instance: every call of either overload finds the
-    /// same one, so a later call changes what an earlier one set, and a call without options keeps it.
+    /// same one, so a later call changes what an earlier one set, and a call without options keeps it. An instance the
+    /// app registered before this call is the one set; one registered with a factory or a type is refused, since this
+    /// call cannot set it. <paramref name="configure"/> runs on a copy, and the instance takes its values only once
+    /// they are valid, so a call that throws leaves the options as they were.
     /// </remarks>
     /// <param name="services">The collection to add to.</param>
-    /// <param name="configure">Sets the options; called once, before anything else is registered.</param>
+    /// <param name="configure">Sets the options; called once, on a copy, before anything else is registered.</param>
     /// <param name="assemblies">Where to look for handlers, event handlers and validators; duplicates are
     /// ignored.</param>
     /// <returns><paramref name="services"/>, for chaining.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="configure"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><see cref="CqrsOptions.MaxNestingDepth"/> is negative.</exception>
-    /// <exception cref="InvalidOperationException">Two handlers answer the same request type.</exception>
+    /// <exception cref="InvalidOperationException">Two handlers answer the same request type, or the app registered
+    /// <see cref="CqrsOptions"/> with a factory or a type instead of an instance.</exception>
     public static IServiceCollection AddCommandeerCqrs(
         this IServiceCollection services, Action<CqrsOptions> configure, params Assembly[] assemblies)
     {
         ArgumentNullException.ThrowIfNull(configure);
 
         var options = OptionsOf(services);
-        configure(options);
-        if (options.MaxNestingDepth < 0)
+        var copy = new CqrsOptions { MaxNestingDepth = options.MaxNestingDepth };
+        configure(copy);
+        if (copy.MaxNestingDepth < 0)
             throw new ArgumentOutOfRangeException(
-                nameof(configure), options.MaxNestingDepth, "CqrsOptions.MaxNestingDepth must be 0 or more.");
+                nameof(configure), copy.MaxNestingDepth, "CqrsOptions.MaxNestingDepth must be 0 or more.");
+
+        options.MaxNestingDepth = copy.MaxNestingDepth;
 
         return services.AddCommandeerCqrs(assemblies);
     }
@@ -130,10 +138,17 @@ public static class CqrsServiceCollectionExtensions
     /// <summary>The collection's one <see cref="CqrsOptions"/> instance, registered as a singleton on first use.</summary>
     /// <param name="services">The collection to look in.</param>
     /// <returns>The registered instance.</returns>
+    /// <exception cref="InvalidOperationException">The app registered <see cref="CqrsOptions"/> with a factory or a
+    /// type, so there is no instance to set.</exception>
     private static CqrsOptions OptionsOf(IServiceCollection services)
     {
-        if (services.FirstOrDefault(d => d.ServiceType == typeof(CqrsOptions))?.ImplementationInstance is CqrsOptions options)
+        var registered = services.FirstOrDefault(d => d.ServiceType == typeof(CqrsOptions));
+        if (registered?.ImplementationInstance is CqrsOptions options)
             return options;
+        if (registered is not null)
+            throw new InvalidOperationException(
+                "CqrsOptions is registered by the app with a factory or a type, so AddCommandeerCqrs cannot set it; " +
+                "register an instance, or set the options with AddCommandeerCqrs(o => ...).");
 
         options = new CqrsOptions();
         services.AddSingleton(options);
